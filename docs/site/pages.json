@@ -26,7 +26,7 @@
   "software": {
     "description": "Free local AI studio for images and video: create and edit images, make video clips, upscale, remove backgrounds, build datasets and train LoRAs with the latest open models, in one browser tab.",
     "category": "MultimediaApplication",
-    "operating_system": "Windows 10, Windows 11 (full local stack); Linux and macOS (API-only or manual environment); Docker",
+    "operating_system": "Windows 10, Windows 11 (full local stack); Linux and macOS (start.sh, API-only use); Docker",
     "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/",
     "screenshots": [
       "docs/screenshots/02-workspace.png",
@@ -38,7 +38,7 @@
   "llms_facts": [
     "License: PolyForm Noncommercial 1.0.0. Noncommercial use is free; commercial use requires separate permission from the licensor. LDS is not MIT-licensed.",
     "Source code, issues and downloads: https://github.com/perfectgf/lora-dataset-studio (Windows ZIP, Git checkout, Docker, Pinokio).",
-    "Windows 10/11 runs the full local stack; Linux and macOS work for API-only use and a manual virtual environment; GPU Docker depends on host NVIDIA support.",
+    "Windows 10/11 runs the full local stack; Linux and macOS start with start.sh, or a manual virtual environment, for API-only use; GPU Docker depends on host NVIDIA support.",
     "Image creation, video generation, upscaling, background removal, dataset tools and LoRA training are separate tools that each work on their own; optional ones install as plugins from the in-app Store.",
     "Training uses ai-toolkit and local generation uses ComfyUI. Importing, sorting and manual captioning need no GPU or API key.",
     "The public edition is free and keeps working without a membership. New features and member plugins are for Patreon members; bug fixes also reach the public edition.",
