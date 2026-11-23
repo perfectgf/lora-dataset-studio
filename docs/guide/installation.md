@@ -38,6 +38,22 @@ git switch v2
 git branch --set-upstream-to=origin/v2 v2
 ```
 
+## Linux and macOS
+
+Clone the repository, then run the launcher from its folder:
+
+```bash
+git clone https://github.com/perfectgf/lora-dataset-studio.git
+cd lora-dataset-studio
+./start.sh
+```
+
+`start.sh` is the counterpart of `start.bat`. It picks Python 3.12 or 3.11 from your PATH, creates `.venv`, installs the core requirements and starts the server on `http://127.0.0.1:5050/`. It installs nothing system-wide and does not download Python: when it finds no Python 3.11 or newer, it says so and stops. A newer Python also runs the core app, without the optional ML extras. On Debian and Ubuntu the venv module is a separate package (`sudo apt install python3-venv`).
+
+The app runs under the same supervisor as on Windows, so **Update & restart** and plugin changes relaunch it by themselves. Stop it with Ctrl+C. A browser tab opens only on a desktop session: on a server, open the printed address yourself, or read [Network access](network-access.md) to reach the app from another computer.
+
+The launcher only starts the app. What runs locally still depends on the machine: see [Requirements](requirements.md).
+
 ## Manual installation
 
 Clone the default branch as above or download its [source archive](https://github.com/perfectgf/lora-dataset-studio/archive/refs/heads/v2.zip), open a terminal in its root, then run:

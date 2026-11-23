@@ -40,6 +40,20 @@ def test_the_message_names_the_way_out_for_this_install(tmp_path, monkeypatch, r
     assert expected in text and '3.10.11' in text and 'Nothing was changed' in text
 
 
+@pytest.mark.parametrize('executable,expected', [
+    ('.venv/bin/python', 'run ./start.sh again'),
+    ('elsewhere/bin/python', 'Recreate the virtual environment'),
+])
+def test_start_sh_is_the_way_out_only_for_the_venv_it_manages(tmp_path, monkeypatch, executable, expected):
+    """Issue #78. An interpreter kept somewhere else belongs to a manual install:
+    sending it to start.sh would build a second environment next to it."""
+    monkeypatch.setattr(python_floor.os, 'name', 'posix')
+    (tmp_path / 'start.sh').write_text('#!/bin/sh\n')
+    text = python_floor.refusal(repo_root=str(tmp_path), executable=str(tmp_path / executable),
+                                version='3.10.11')
+    assert expected in text and '3.10.11' in text and 'Nothing was changed' in text
+
+
 class _Stop(Exception):
     pass
 
@@ -79,3 +93,15 @@ def test_under_the_start_bat_supervisor_it_waits_instead_of_exiting(monkeypatch,
     with pytest.raises(_Stop):
         python_floor.enforce(str(tmp_path), sleep=sleep, version_info=OLD)
     assert naps and 'needs Python 3.11 or newer' in capsys.readouterr().out
+
+
+def test_ctrl_c_ends_that_wait_without_a_traceback(monkeypatch, tmp_path):
+    """The start.sh message asks for Ctrl+C: the terminal sends it to this process too."""
+    monkeypatch.setenv('LDS_RESTART_MODE', 'supervisor')
+
+    def sleep(_seconds):
+        raise KeyboardInterrupt
+
+    with pytest.raises(SystemExit) as stop:
+        python_floor.enforce(str(tmp_path), sleep=sleep, version_info=OLD)
+    assert stop.value.code == 1

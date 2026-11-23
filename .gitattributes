@@ -5,3 +5,7 @@ docs/** text=auto eol=lf
 # These scripts execute inside a Linux container. A CRLF shebang fails before
 # the launcher can log anything, so keep Docker shell launchers explicitly LF.
 packaging/docker/*.sh text eol=lf
+
+# start.sh runs on Linux and macOS, also from a Windows checkout (WSL, a shared
+# folder): the same CRLF shebang failure, so it stays LF in every checkout.
+/start.sh text eol=lf

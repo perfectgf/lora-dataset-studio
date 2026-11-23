@@ -12,6 +12,8 @@ and the message says how this kind of install gets a supported Python:
 * start.bat (Windows ZIP or Git install): run it again. It rebuilds .venv on
   Python 3.11-3.12, downloading 3.12 when none is installed, and keeps data/,
   config.json and the Image Bank.
+* start.sh (Linux, macOS), when the app runs from the .venv it manages: run it
+  again. It rebuilds .venv on a Python 3.11 or newer from PATH; the data stays.
 * Pinokio: Stop, Update (it rebuilds env/ on Python 3.12), Start.
 * Anything else: recreate the virtual environment on Python 3.11 or newer.
 
@@ -31,18 +33,34 @@ def supported(version_info=None) -> bool:
     return tuple((version_info or sys.version_info)[:2]) >= MINIMUM
 
 
-def _install_kind(repo_root, runtime) -> str:
+def _in_repo_venv(repo_root, executable) -> bool:
+    """Whether this interpreter is the one of <repo>/.venv, which start.sh manages."""
+    venv = os.path.join(os.path.abspath(repo_root), '.venv') + os.sep
+    return os.path.abspath(executable or '').startswith(venv)
+
+
+def _install_kind(repo_root, runtime, executable=None) -> str:
     if (runtime or '').strip().lower() == 'pinokio':
         return 'pinokio'
     if os.name == 'nt' and os.path.isfile(os.path.join(repo_root, 'start.bat')):
         return 'start.bat'
+    if (os.name != 'nt' and os.path.isfile(os.path.join(repo_root, 'start.sh'))
+            and _in_repo_venv(repo_root, executable)):
+        return 'start.sh'
     return 'other'
 
 
 def refusal(*, repo_root, executable, version, runtime=None) -> str:
     """What to say, for this kind of install. Plain text, one paragraph."""
     floor = '.'.join(map(str, MINIMUM))
-    kind = _install_kind(repo_root, runtime)
+    kind = _install_kind(repo_root, runtime, executable)
+    if kind == 'start.sh':
+        return (f'[LDS] This version of LoRA Dataset Studio needs Python {floor} or newer,\n'
+                f'      and its environment (.venv) still runs Python {version}. Nothing was changed.\n'
+                f'      Stop the app (Ctrl+C), then run ./start.sh again: it rebuilds .venv on a\n'
+                f'      Python {floor} or newer from your PATH and starts the app. Datasets,\n'
+                f'      settings and the Image Bank are kept; optional ML extras that were\n'
+                f'      installed into .venv are installed again from Setup.')
     if kind == 'start.bat':
         return (f'[LDS] This version of LoRA Dataset Studio needs Python {floor} or newer,\n'
                 f'      and its environment (.venv) still runs Python {version}. Nothing was changed.\n'
@@ -71,8 +89,11 @@ def enforce(repo_root, *, sleep=time.sleep, stdin=None, version_info=None):
     print(refusal(repo_root=repo_root, executable=sys.executable,
                   version='.'.join(map(str, version_info[:3])), runtime=runtime), flush=True)
     if os.environ.get('LDS_RESTART_MODE', '').strip().lower() == 'supervisor':
-        while True:            # the window stays readable; closing it ends the process tree
-            sleep(3600)
+        try:
+            while True:        # the window stays readable; closing it ends the process tree
+                sleep(3600)
+        except KeyboardInterrupt:      # Ctrl+C in a terminal (start.sh): leave without a traceback
+            sys.exit(1)
     stdin = sys.stdin if stdin is None else stdin
     if (runtime or '').strip().lower() != 'pinokio' and stdin is not None and stdin.isatty():
         try:

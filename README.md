@@ -41,6 +41,7 @@ Complete **Setup**, then create a dataset or install the plugins you need. Impor
 | Installation | Instructions |
 |---|---|
 | Git checkout or manual Python environment | [Native installation](docs/guide/installation.md#windows) |
+| Linux or macOS | [`start.sh` launcher](docs/guide/installation.md#linux-and-macos) |
 | Docker with an existing or fresh ComfyUI | [Docker guide](docs/guide/docker.md) |
 | Docker without a GPU | [API-only setup](docs/guide/installation.md#docker-without-a-gpu) |
 | Pinokio | [One-click installation](docs/guide/installation.md#pinokio) |
