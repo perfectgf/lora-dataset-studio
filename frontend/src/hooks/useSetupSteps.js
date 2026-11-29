@@ -642,7 +642,7 @@ function coreCapabilitySummary(caps) {
   // different: something is genuinely absent from disk (install it) vs everything
   // is installed and ComfyUI simply has not loaded the node pack yet (restart).
   const kreaDiskGap = !!(Array.isArray(cu.krea_missing) && cu.krea_missing.length)
-    || !cu.krea_nodes_installed
+    || !cu.krea_nodes_installed || !!cu.krea_nodes_outdated
   const kreaRestartPending = kreaNeedsComfyuiRestart(c)
   return [
     // The API engines' rows come from the catalog (label, sentence, topic) —
@@ -834,8 +834,11 @@ export function kreaInstallPlan(caps) {
   // name, never clone a duplicate. No answer at all (ComfyUI stopped: the node
   // probe fails OPEN) -> install it, rather than silently dropping it.
   const nodesMissing = Array.isArray(cu.krea_nodes_missing) ? cu.krea_nodes_missing : []
-  const needsPack = cu.krea_nodes_installed ? false
-    : (nodesMissing.length ? true : !cu.reachable)
+  // Loaded but older than the V2 LoRA needs -> install: it upgrades an
+  // unmodified copy (setup_installer.install_group_plan, same rule).
+  const needsPack = cu.krea_nodes_outdated ? true
+    : cu.krea_nodes_installed ? false
+      : (nodesMissing.length ? true : !cu.reachable)
   return KREA_INSTALL_ORDER.filter(
     (a) => (a === 'krea_nodes' ? needsPack : missing.includes(a)))
 }

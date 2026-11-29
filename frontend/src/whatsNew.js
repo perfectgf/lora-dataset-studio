@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-11-29-krea-identity-edit-v2', date: '2026-11-29',
+    title: 'Krea 2 Edit keeps faces much closer to your reference',
+    blurb: 'Krea 2 Edit now uses the Identity Edit V2 LoRA, with clearly better likeness, sharpness and skin texture. Open Setup and install Krea 2 Edit: it downloads the new LoRA and updates the comfyui-krea2edit nodes to 2.0.0, keeping the old copy aside. Then restart ComfyUI.',
+    to: '/setup',
+  },
+  {
     id: '2026-11-25-zz-late-comfyui-renders', date: '2026-11-25',
     title: 'A render that finishes late is no longer lost',
     blurb: 'When ComfyUI finishes an image or a clip after the waiting time, its result now joins its place by itself, even with the Studio page closed. If ComfyUI reports an error instead, you see which node failed.',

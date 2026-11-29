@@ -998,6 +998,9 @@ def object_info_health() -> dict:
 _VERSION_SENSITIVE_INPUTS = frozenset({
     'scheduler', 'sampler_name', 'weight_dtype', 'dtype', 'type', 'device',
     'precision', 'upscale_method', 'downscale_method', 'crop',
+    # Not a value our graphs pin: its PRESENCE on Krea2EditModelPatch is how
+    # krea_edit_helper.krea_nodes_outdated tells the v2.0 nodes from older ones.
+    'ref_position',
 })
 
 # Values our shipped graphs require that a STOCK ComfyUI does not provide, mapped

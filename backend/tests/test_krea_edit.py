@@ -4,7 +4,7 @@ WHAT THESE TESTS ARE FOR
 ------------------------
 The engine was validated by hand on ONE machine, against ONE ComfyUI. Everything
 that made it work there is a fact about that install: a `Krea` folder, a
-`krea2_identity_edit_v1_2.safetensors`, a node pack, a Qwen3-VL encoder sitting
+`krea2_identity_edit_v2.safetensors`, a node pack, a Qwen3-VL encoder sitting
 next to two other Qwen encoders that would silently produce garbage. Nobody else
 has that machine. So these tests pin the parts that have to survive a DIFFERENT
 install: resolution (canonical first, narrow tokens after, never a blind guess,
@@ -232,14 +232,14 @@ def test_the_identity_lora_is_found_even_when_renamed_or_moved(krea):
     loras = base / 'models' / 'loras'
     assert keh.resolve_krea_identity_lora() == (None, None)
     # Not at the configured path, and renamed — the by-name scan still finds it.
-    _write(loras / 'edits' / 'krea2_identity_edit_v1.3.safetensors')
+    _write(loras / 'edits' / 'krea2_identity_edit_v2.1.safetensors')
     rel, path = keh.resolve_krea_identity_lora()
-    assert rel == os.path.join('edits', 'krea2_identity_edit_v1.3.safetensors')
+    assert rel == os.path.join('edits', 'krea2_identity_edit_v2.1.safetensors')
     assert os.path.isfile(path)
     # The canonical location wins once it exists.
-    _write(loras / 'krea' / 'krea2_identity_edit_v1_2.safetensors')
+    _write(loras / 'krea' / 'krea2_identity_edit_v2.safetensors')
     rel, _ = keh.resolve_krea_identity_lora()
-    assert rel == os.path.join('krea', 'krea2_identity_edit_v1_2.safetensors')
+    assert rel == os.path.join('krea', 'krea2_identity_edit_v2.safetensors')
 
 
 def test_extra_model_paths_roots_are_searched_like_comfyui_does(krea, tmp_path):
@@ -248,7 +248,7 @@ def test_extra_model_paths_roots_are_searched_like_comfyui_does(krea, tmp_path):
     keh, base, _ = krea
     external = tmp_path / 'A_drive' / 'models'
     _write(external / 'diffusion_models' / 'Krea' / 'krea2_turbo_fp8.safetensors')
-    _write(external / 'loras' / 'krea2_identity_edit_v1_2.safetensors')
+    _write(external / 'loras' / 'krea2_identity_edit_v2.safetensors')
     (base / 'extra_model_paths.yaml').write_text(
         'mine:\n'
         f'  base_path: {external.parent.as_posix()}\n'
@@ -264,7 +264,7 @@ def test_extra_model_paths_roots_are_searched_like_comfyui_does(krea, tmp_path):
 
 def _install_everything(base):
     _write(base / 'models' / 'diffusion_models' / 'Krea' / 'krea2_turbo_fp8.safetensors')
-    _write(base / 'models' / 'loras' / 'krea' / 'krea2_identity_edit_v1_2.safetensors')
+    _write(base / 'models' / 'loras' / 'krea' / 'krea2_identity_edit_v2.safetensors')
     _write(base / 'models' / 'text_encoders' / 'qwen3vl_4b_fp8_scaled.safetensors')
     _write(base / 'models' / 'vae' / 'qwen_image_vae.safetensors')
 
@@ -310,9 +310,9 @@ def test_every_asset_source_points_at_the_canonical_repo(krea):
         src = keh.KREA_ASSETS[key]['source']
         assert src.startswith(KREA_WEIGHTS_REPO), (
             f'{key} source {src!r} is not in the canonical weights repo')
-    # The identity LoRA is the one piece that is NOT on Hugging Face.
-    assert keh.KREA_ASSETS['krea_identity_lora']['source'].startswith(
-        'https://civitai.com/')
+    # The identity LoRA is the author's own repo, not the Comfy-Org weights repo.
+    assert keh.KREA_ASSETS['krea_identity_lora']['source'] == (
+        'https://huggingface.co/conradlocke/krea2-identity-edit')
     for meta in keh.KREA_ASSETS.values():
         for dead in KREA_DEAD_SOURCES:
             assert dead not in meta['source'], f'{dead} is a dead end for a user'
@@ -365,7 +365,7 @@ def test_a_truncated_identity_lora_is_flagged_too(krea):
     from app.services import model_integrity
     keh, base, _ = krea
     _install_everything(base)
-    _write(base / 'models' / 'loras' / 'krea' / 'krea2_identity_edit_v1_2.safetensors',
+    _write(base / 'models' / 'loras' / 'krea' / 'krea2_identity_edit_v2.safetensors',
            data=b'\0' * 16)
     model_integrity.clear_cache()
     inv = {i['asset']: i for i in keh.krea_invalid_assets()}
@@ -1216,3 +1216,62 @@ def test_the_outfit_palette_spreads_over_the_catalog():
     assert max(counts.values()) <= 4, (
         f'garment overload: {counts.most_common(3)} over {len(eligible)} shots')
     assert len(counts) >= 20, f'only {len(counts)} distinct garments used'
+
+
+def test_only_a_v2_identity_lora_is_elected_and_the_newest_wins(krea):
+    """v1 weights are a different render profile: an install holding only those
+    reports the LoRA missing (Setup then fetches V2), and V2 wins when both are
+    there."""
+    keh, base, _ = krea
+    loras = base / 'models' / 'loras'
+    _write(loras / 'krea' / 'krea2_identity_edit_v1_2.safetensors')
+    assert keh.resolve_krea_identity_lora() == (None, None)
+    assert 'krea_identity_lora' in keh.krea_missing_assets()
+    _write(loras / 'other' / 'krea2_identity_edit_v2_final.safetensors')
+    assert keh.resolve_krea_identity_lora()[0] == os.path.join(
+        'other', 'krea2_identity_edit_v2_final.safetensors')
+
+
+def test_the_old_shipped_lora_default_is_not_a_user_pin(krea, monkeypatch):
+    """A config written by an older LDS holds the v1_2 default nobody chose. It
+    must resolve like the current default, not refuse as a missing pin."""
+    keh, base, config = krea
+    config.save_config({'krea': {'identity_lora': 'krea/krea2_identity_edit_v1_2.safetensors'}})
+    _write(base / 'models' / 'loras' / 'krea' / 'krea2_identity_edit_v2.safetensors')
+    assert keh.resolve_krea_identity_lora()[0] == os.path.join(
+        'krea', 'krea2_identity_edit_v2.safetensors')
+    assert keh.krea_pin_gaps() == []
+
+
+def test_a_user_pinned_v1_lora_is_still_used(krea, monkeypatch):
+    keh, base, config = krea
+    config.save_config({'krea': {'identity_lora': 'krea/krea2_identity_edit_v1_1.safetensors'}})
+    _write(base / 'models' / 'loras' / 'krea' / 'krea2_identity_edit_v1_1.safetensors')
+    assert keh.resolve_krea_identity_lora()[0] == os.path.join(
+        'krea', 'krea2_identity_edit_v1_1.safetensors')
+
+
+@pytest.mark.parametrize('patch_inputs, lora, outdated', [
+    ({}, 'krea2_identity_edit_v2.safetensors', True),
+    ({'ref_position': frozenset({'aligned (trained)'})}, 'krea2_identity_edit_v2.safetensors', False),
+    ({}, None, True),
+    ({}, 'krea2_identity_edit_v1_1.safetensors', False),
+])
+def test_nodes_older_than_v2_are_outdated_only_for_a_v2_lora(krea, monkeypatch,
+                                                              patch_inputs, lora, outdated):
+    keh, _base, _ = krea
+    from app.utils import comfyui
+    monkeypatch.setattr(comfyui, 'fetch_object_info_enums',
+                        lambda *a, **k: {'Krea2EditModelPatch': patch_inputs})
+    monkeypatch.setattr(keh, 'resolve_krea_identity_lora',
+                        lambda: (lora, 'x') if lora else (None, None))
+    assert keh.krea_nodes_outdated() is outdated
+
+
+def test_outdated_nodes_fail_open_when_comfyui_cannot_answer(krea, monkeypatch):
+    keh, _base, _ = krea
+    from app.utils import comfyui
+    monkeypatch.setattr(comfyui, 'fetch_object_info_enums', lambda *a, **k: None)
+    assert keh.krea_nodes_outdated() is False
+    monkeypatch.setattr(comfyui, 'fetch_object_info_enums', lambda *a, **k: {'Other': {}})
+    assert keh.krea_nodes_outdated() is False

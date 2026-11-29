@@ -129,22 +129,23 @@ def _pin_identity_lora_to(monkeypatch, payload):
     monkeypatch.setitem(spec, 'sha256', hashlib.sha256(payload).hexdigest())
 
 
-def test_the_identity_lora_is_the_published_file_served_by_the_lds_server():
-    """The identity LoRA comes from the LDS download server, pinned to the size
-    and SHA256 of the file its author publishes. The author's page stays the
-    reference for the terms."""
+def test_the_identity_lora_is_the_v2_file_its_author_publishes():
+    """The Identity Edit V2 LoRA comes from its author's public Hugging Face repo,
+    pinned to the size and SHA256 Hugging Face publishes for that file."""
     from app import setup_installer
     spec = setup_installer._MODEL_DOWNLOADS['krea_identity_lora']
-    assert spec['url'] == 'https://lds.perfectgf.fr/models/krea/krea2_identity_edit_v1_2.safetensors'
-    assert spec['auth'] == 'none'
-    assert spec['expected_bytes'] == 1828256432
-    assert spec['sha256'] == '6adf9a69cc9502d286db7b69964d37da7e9cfe4b05b4d004bc275f087d3fd3cf'
-    assert spec['license_url'] == 'https://civitai.com/models/2761113'
+    assert spec['url'] == ('https://huggingface.co/conradlocke/krea2-identity-edit/'
+                           'resolve/main/krea2_identity_edit_v2.safetensors')
+    assert spec['dest'] == ('loras', 'krea', 'krea2_identity_edit_v2.safetensors')
+    assert spec.get('auth', 'hf') == 'hf'
+    assert spec['expected_bytes'] == 1828285728
+    assert spec['sha256'] == 'c53843f9451963a6cb3c22dc4975205056b93a6575fb9347dd2bc6e055ef9877'
+    assert spec['license_url'] == 'https://huggingface.co/conradlocke/krea2-identity-edit'
 
 
-def test_the_identity_lora_download_sends_no_credential_at_all(app, tmp_path, monkeypatch):
-    """Neither the Hugging Face token nor a Civitai key belongs to the LDS
-    download server: per-host auth is the rule, and this host takes none."""
+def test_the_identity_lora_download_never_sends_a_civitai_key(app, tmp_path, monkeypatch):
+    """Per-host auth: the file is on Hugging Face, so a Civitai key never goes
+    there; at most the user's own Hugging Face token does."""
     from app import setup_installer, config
     base = _make_comfyui(tmp_path)
     cap, payload = {}, _safetensors()
@@ -158,8 +159,8 @@ def test_the_identity_lora_download_sends_no_credential_at_all(app, tmp_path, mo
         setup_installer._runs['krea_identity_lora'] = setup_installer._new_run()
         rc = setup_installer._run_model_download('krea_identity_lora')
     assert rc == 0
-    assert cap['url'].startswith('https://lds.perfectgf.fr/models/')
-    assert not (cap['headers'] or {}).get('Authorization')
+    assert cap['url'].startswith('https://huggingface.co/conradlocke/krea2-identity-edit/')
+    assert (cap['headers'] or {}).get('Authorization') in (None, 'Bearer hf_secret_value')
 
 
 def test_a_file_that_is_not_the_published_identity_lora_is_refused(app, tmp_path, monkeypatch):
@@ -180,9 +181,9 @@ def test_a_file_that_is_not_the_published_identity_lora_is_refused(app, tmp_path
     assert 'download verification failed' in log
 
 
-def test_the_lds_server_refusing_the_identity_lora_asks_for_no_key(app, tmp_path, monkeypatch):
-    """A 401/403 from the LDS download server is not a credential problem: the
-    message sends nobody to create a Civitai key or a Hugging Face token."""
+def test_a_refused_identity_lora_download_never_asks_for_a_civitai_key(app, tmp_path, monkeypatch):
+    """A 401/403 from Hugging Face is answered with Hugging Face's own recovery,
+    never with a Civitai key the file does not need."""
     from app import setup_installer, config
     base = _make_comfyui(tmp_path)
     with app.app_context():
@@ -192,8 +193,7 @@ def test_the_lds_server_refusing_the_identity_lora_asks_for_no_key(app, tmp_path
         rc = setup_installer._run_model_download('krea_identity_lora')
     log = ' '.join(setup_installer._runs['krea_identity_lora']['log'])
     assert rc == 1
-    assert 'LDS download server' in log
-    assert 'CIVITAI_API_KEY' not in log and 'HF_TOKEN' not in log
+    assert 'CIVITAI_API_KEY' not in log
 
 
 def test_a_civitai_download_keeps_its_own_key_and_never_the_hugging_face_token(monkeypatch):
@@ -244,7 +244,7 @@ def test_a_krea_asset_the_user_already_placed_is_never_re_downloaded(app, tmp_pa
     mine = base / 'models' / 'loras' / 'my-stuff'
     mine.mkdir(parents=True)
     _hdr = json.dumps({'w': {'dtype': 'F16', 'shape': [1], 'data_offsets': [0, 2]}}).encode()
-    (mine / 'krea2_identity_edit_renamed.safetensors').write_bytes(
+    (mine / 'krea2_identity_edit_v2_renamed.safetensors').write_bytes(
         struct.pack('<Q', len(_hdr)) + _hdr + b'\x00' * 64)
 
     def _boom(*a, **kw):
@@ -303,6 +303,10 @@ def test_the_krea_group_is_one_click_and_skips_what_is_there(app):
     # Nothing missing, ComfyUI up -> nothing queued.
     assert setup_installer.install_group_plan(
         'krea', {'comfyui': {'dir_valid': True, 'reachable': True}}) == []
+    # Loaded but older than the V2 LoRA needs: the install IS the fix (it
+    # upgrades an unmodified reviewed copy), even though the pack is on disk.
+    caps['comfyui'].update(krea_missing=[], krea_nodes_missing=[], krea_nodes_outdated=True)
+    assert setup_installer.install_group_plan('krea', caps) == ['krea_nodes']
     # No validated ComfyUI -> nowhere to install; never guess a path.
     assert setup_installer.install_group_plan(
         'krea', {'comfyui': {'dir_valid': False, 'krea_missing': ['krea_vae']}}) == []
@@ -384,7 +388,7 @@ def test_node_pack_installs_into_this_comfyui_and_demands_a_restart(app, tmp_pat
     This layout is not the portable one: a pack that is only files still installs."""
     from app import setup_installer, config
     base = _make_comfyui(tmp_path)
-    top = 'comfyui-krea2edit-86f886dac23013d88996e3a2e99093ba44d322fb'
+    top = 'comfyui-krea2edit-13ef60f20828949becada815d3cbc371eb5ccaab'
     payload = _zip_bytes(top)
     _pin_krea_to(monkeypatch, payload, top)
     fetch = _PinnedGet(payload)
@@ -398,7 +402,7 @@ def test_node_pack_installs_into_this_comfyui_and_demands_a_restart(app, tmp_pat
     assert (base / 'custom_nodes' / 'comfyui-krea2edit' / '__init__.py').is_file()
     assert 'RESTART ComfyUI' in log
     assert fetch.urls == ['https://lds.perfectgf.fr/models/tools/'
-                          'ff1102a1d17f597d8b100afd17bd489a7910325729483398f1385c541f18c171/comfyui-krea2edit.zip']
+                          '1ec523a4d96fd099b9e8b97db3b4a337576077e0e06775b8cfd000b2b8e7b19d/comfyui-krea2edit.zip']
     # No stray temp folder left next to the pack (a POSIX filelock keeps its
     # inert lock file, which ComfyUI's loader skips).
     from app.services.comfyui_node_install import LOCK_NAME
@@ -423,7 +427,7 @@ def test_node_pack_never_clones_a_branch_or_runs_a_command(app, tmp_path, monkey
     clone of a moving branch, and on this layout no process at all (no pip)."""
     from app import setup_installer, config
     base = _make_comfyui(tmp_path)
-    top = 'comfyui-krea2edit-86f886dac23013d88996e3a2e99093ba44d322fb'
+    top = 'comfyui-krea2edit-13ef60f20828949becada815d3cbc371eb5ccaab'
     payload = _zip_bytes(top)
     _pin_krea_to(monkeypatch, payload, top)
     monkeypatch.setattr(setup_installer.requests, 'get', _PinnedGet(payload))
@@ -525,3 +529,116 @@ def test_krea_node_cache_is_cleared_after_an_install(app):
     keh._nodes_ok_until = time.time() + 999
     keh.clear_nodes_cache()
     assert keh._nodes_ok_until == 0.0
+
+
+# --- The reviewed 1.2.5 -> 2.0.0 node-pack upgrade ---------------------------
+
+_OLD_FILES = {'__init__.py': 'NODE_CLASS_MAPPINGS = {}  # 1.2.5\n', 'README.md': 'old\n'}
+
+
+def _old_pack(base, files=_OLD_FILES):
+    dest = base / 'custom_nodes' / 'comfyui-krea2edit'
+    dest.mkdir(parents=True)
+    for name, text in files.items():
+        (dest / name).write_text(text, encoding='utf-8', newline='')
+    return dest
+
+
+def _reviewed_predecessor(monkeypatch, dest):
+    """Register the folder as it is now as the reviewed predecessor, the way
+    comfyui_node_recipes.UPGRADES pins the real 1.2.5 archive's inventory."""
+    from app.services import comfyui_node_install as nodes, comfyui_node_recipes
+    digest = nodes._digest(nodes._files(dest))
+    monkeypatch.setitem(comfyui_node_recipes.UPGRADES, 'krea_nodes',
+                        ((comfyui_node_recipes.KREA_1_2_5, digest),))
+
+
+def _new_archive(monkeypatch):
+    top = 'comfyui-krea2edit-13ef60f20828949becada815d3cbc371eb5ccaab'
+    payload = _zip_bytes(top)
+    _pin_krea_to(monkeypatch, payload, top)
+    return payload
+
+
+def test_an_unmodified_reviewed_predecessor_is_upgraded_and_kept_aside(app, tmp_path, monkeypatch):
+    from app import setup_installer, config
+    base = _make_comfyui(tmp_path)
+    dest = _old_pack(base)
+    _reviewed_predecessor(monkeypatch, dest)
+    monkeypatch.setattr(setup_installer.requests, 'get', _PinnedGet(_new_archive(monkeypatch)))
+    with app.app_context():
+        config.save_config({'comfyui': {'base_dir': str(base)}})
+        setup_installer._runs['krea_nodes'] = setup_installer._new_run()
+        rc = setup_installer._run_node_pack('krea_nodes')
+    log = ' '.join(setup_installer._runs['krea_nodes']['log'])
+    assert rc == 0, log
+    assert (dest / '__init__.py').read_text(encoding='utf-8') == 'NODE_CLASS_MAPPINGS = {}\n'
+    assert not (dest / 'README.md').exists()
+    # Kept, outside custom_nodes, so ComfyUI never imports two copies.
+    backup = base / '.lds-node-backups' / 'comfyui-krea2edit-1.2.5'
+    assert (backup / 'README.md').is_file()
+    assert {p.name for p in (base / 'custom_nodes').iterdir()} <= {'comfyui-krea2edit', '.lds-node-install.lock'}
+    assert 'RESTART ComfyUI' in log
+
+
+def test_a_modified_predecessor_is_never_replaced(app, tmp_path, monkeypatch):
+    from app import setup_installer, config
+    base = _make_comfyui(tmp_path)
+    dest = _old_pack(base)
+    _reviewed_predecessor(monkeypatch, dest)
+    (dest / 'README.md').write_text('patched by the user\n', encoding='utf-8')
+
+    def _no_download(*a, **k):
+        raise AssertionError('a patched pack must not trigger a download')
+
+    monkeypatch.setattr(setup_installer.requests, 'get', _no_download)
+    _new_archive(monkeypatch)
+    with app.app_context():
+        config.save_config({'comfyui': {'base_dir': str(base)}})
+        setup_installer._runs['krea_nodes'] = setup_installer._new_run()
+        rc = setup_installer._run_node_pack('krea_nodes')
+    assert rc == 0
+    assert (dest / 'README.md').read_text(encoding='utf-8') == 'patched by the user\n'
+    assert not (base / '.lds-node-backups').exists()
+    assert 'left untouched' in ' '.join(setup_installer._runs['krea_nodes']['log'])
+
+
+def test_a_failed_upgrade_puts_the_previous_version_back(app, tmp_path, monkeypatch):
+    from app import setup_installer, config
+    base = _make_comfyui(tmp_path)
+    dest = _old_pack(base)
+    _reviewed_predecessor(monkeypatch, dest)
+    _new_archive(monkeypatch)
+    monkeypatch.setattr(setup_installer.requests, 'get', _PinnedGet(b'not the pinned bytes'))
+    with app.app_context():
+        config.save_config({'comfyui': {'base_dir': str(base)}})
+        setup_installer._runs['krea_nodes'] = setup_installer._new_run()
+        rc = setup_installer._run_node_pack('krea_nodes')
+    assert rc == 1
+    assert (dest / 'README.md').read_text(encoding='utf-8') == 'old\n'
+    assert 'put back' in ' '.join(setup_installer._runs['krea_nodes']['log'])
+
+
+def test_a_predecessor_owned_by_a_plugin_is_not_a_replacement_candidate(tmp_path):
+    import json
+    from app.services import comfyui_node_install as nodes, comfyui_node_recipes
+    dest = _old_pack(_make_comfyui(tmp_path))
+    digest = nodes._digest(nodes._files(dest))
+    steps = ((comfyui_node_recipes.KREA_1_2_5, digest),)
+    assert nodes.replaceable_predecessor(dest, steps) is comfyui_node_recipes.KREA_1_2_5
+    receipt = {'recipe_id': 'comfyui-krea2edit', 'version': '1.2.5', 'owners': ['lds.core']}
+    (dest / nodes.RECEIPT).write_text(json.dumps(receipt), encoding='utf-8')
+    assert nodes.replaceable_predecessor(dest, steps) is comfyui_node_recipes.KREA_1_2_5
+    receipt['owners'] = ['lds.core', 'some.plugin']
+    (dest / nodes.RECEIPT).write_text(json.dumps(receipt), encoding='utf-8')
+    assert nodes.replaceable_predecessor(dest, steps) is None
+
+
+def test_the_pinned_predecessor_inventory_is_the_real_1_2_5_archive():
+    """The UPGRADES row must name the 1.2.5 recipe that older LDS releases
+    installed, so its digest matches the folders actually on users' disks."""
+    from app.services import comfyui_node_recipes as recipes
+    (previous, digest), = recipes.UPGRADES['krea_nodes']
+    assert previous.version == '1.2.5'
+    assert previous.sha256 == 'ff1102a1d17f597d8b100afd17bd489a7910325729483398f1385c541f18c171'
+    assert digest == '9675adf50e99950c028ff4e43bad373fc7a5686932322644f5960c487ab7d534'

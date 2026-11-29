@@ -22,7 +22,7 @@ def test_core_preparation_uses_the_immutable_recipe_and_prepared_verdict(action,
     calls = []
     def plan(recipe, *, owner):
         assert recipe.url == f'https://lds.perfectgf.fr/models/tools/{recipe.sha256}/comfyui-krea2edit.zip'
-        assert recipe.sha256 == 'ff1102a1d17f597d8b100afd17bd489a7910325729483398f1385c541f18c171'
+        assert recipe.sha256 == '1ec523a4d96fd099b9e8b97db3b4a337576077e0e06775b8cfd000b2b8e7b19d'
         assert recipe.requirements == ()
         calls.append(('plan', owner))
         return {'plan_id': 'reviewed'}

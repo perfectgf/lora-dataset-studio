@@ -16,10 +16,11 @@ from app import setup_installer as installer
 from app.services import comfyui_node_install as nodes
 from app.services import comfyui_node_recipes as recipes
 
-# The pins, each archive downloaded twice and hashed (2026-11-24).
+# The pins, each archive downloaded twice and hashed (2026-11-24; Krea 2.0.0 on
+# 2026-11-29).
 PINS = {
-    'krea_nodes': ('lbouaraba/comfyui-krea2edit', '86f886dac23013d88996e3a2e99093ba44d322fb',
-                   'ff1102a1d17f597d8b100afd17bd489a7910325729483398f1385c541f18c171'),
+    'krea_nodes': ('lbouaraba/comfyui-krea2edit', '13ef60f20828949becada815d3cbc371eb5ccaab',
+                   '1ec523a4d96fd099b9e8b97db3b4a337576077e0e06775b8cfd000b2b8e7b19d'),
     'lanpaint_nodes': ('scraed/LanPaint', '2d7912f9a5efe5ece8de334c7ca18317b8288c39',
                        'bc79a3466fb607d7ee70076b03059d11c14391cee25ad40f6afefc4604628d2f'),
     'detail_daemon_nodes': ('Jonseed/ComfyUI-Detail-Daemon', '3394e44afea04ed0188fb37b21f0d9952469766b',
@@ -115,7 +116,7 @@ def test_every_core_pack_is_pinned_to_one_verified_commit_archive():
         assert recipe.archive_prefix == f"{repo.split('/')[1]}-{commit}"
         assert recipe.folder == spec['folder']
         nodes._validate(recipe, 'lds.core')
-    assert recipes.KREA.requirements == () and recipes.KREA.version == '1.2.5'
+    assert recipes.KREA.requirements == () and recipes.KREA.version == '2.0.0'
     assert recipes.DETAIL_DAEMON.requirements == ('matplotlib==3.11.2',)
     assert 'detail_daemon_nodes' in installer.INSTALL_ACTIONS
     assert not hasattr(installer, '_clone_node_pack')

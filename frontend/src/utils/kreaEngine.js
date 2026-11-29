@@ -45,6 +45,7 @@ export function kreaUnavailableReason({
   enabledInSettings = true, comfyuiReachable = true,
   missingAssets = [], missingNodes = [], invalidAssets = [],
   nodePackInstalled = false, comfyui = null, pinGaps = [], unsupportedEnums = [],
+  nodesOutdated = false,
 } = {}) {
   if (!enabledInSettings) return '⚠ Krea 2 Edit is disabled in Settings (engines)';
   // `comfyui` is the raw capabilities block. Passing it is what lets this say
@@ -72,6 +73,12 @@ export function kreaUnavailableReason({
         + 'it yet — restart ComfyUI';
     }
     return '⚠ Install the comfyui-krea2edit node pack in ComfyUI, then restart it';
+  }
+  // Loaded, but older than the Identity Edit V2 LoRA needs. An install action,
+  // not a restart: Setup updates an unmodified copy it installed.
+  if (nodesOutdated) {
+    return '⚠ The Krea 2 Identity Edit V2 LoRA needs comfyui-krea2edit 2.0.0 — '
+      + 'update it in Setup, then restart ComfyUI';
   }
   const words = kreaMissingLabels(missingAssets);
   // This line has now been wrong in BOTH directions, which is why the test next

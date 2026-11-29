@@ -90,6 +90,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import re
 import time
 import uuid
 
@@ -114,6 +115,11 @@ KREA_NODE_PACK = {
     'url': 'https://github.com/lbouaraba/comfyui-krea2edit',
     'search': 'krea2edit',
 }
+# The Identity Edit V2 LoRA renders well only with the v2.0.0 nodes. The input
+# that release added to the patch node is what tells the two apart on a live
+# ComfyUI (utils.comfyui distills it from /object_info).
+KREA_NODES_MIN_FOR_V2 = '2.0.0'
+_V2_NODE_INPUT = ('Krea2EditModelPatch', 'ref_position')
 
 # Where each asset belongs inside a ComfyUI install, for the "place it here"
 # message. Display paths only — the real lookup goes through comfy_model_paths,
@@ -126,8 +132,8 @@ KREA_ASSETS = {
     },
     'krea_identity_lora': {
         'kind': 'Krea 2 Identity Edit LoRA',
-        'path': 'models/loras/krea/krea2_identity_edit_v1_2.safetensors',
-        'source': 'https://civitai.com/models/2761113',
+        'path': 'models/loras/krea/krea2_identity_edit_v2.safetensors',
+        'source': 'https://huggingface.co/conradlocke/krea2-identity-edit',
     },
     'krea_text_encoder': {
         'kind': 'Qwen3-VL 4B text encoder',
@@ -154,11 +160,15 @@ class KreaModelsMissing(Exception):
     `.missing` = asset keys (subset of KREA_REQUIRED); `.missing_nodes` =
     class_type strings the target ComfyUI does not expose."""
 
-    def __init__(self, missing, missing_nodes=None):
+    def __init__(self, missing, missing_nodes=None, outdated_nodes=False):
         self.missing = list(missing or [])
         self.missing_nodes = list(missing_nodes or [])
-        super().__init__('Krea 2 Edit assets missing: '
-                         + ', '.join(self.missing + self.missing_nodes))
+        # The pack is loaded but older than the identity LoRA needs.
+        self.outdated_nodes = bool(outdated_nodes)
+        gaps = self.missing + self.missing_nodes
+        if self.outdated_nodes:
+            gaps.append(f'{KREA_NODE_PACK["pack"]} >= {KREA_NODES_MIN_FOR_V2}')
+        super().__init__('Krea 2 Edit assets missing: ' + ', '.join(gaps))
 
 
 class KreaPinnedModelMissing(Exception):
@@ -387,6 +397,32 @@ def resolve_krea_vae():
 _IDENTITY_LORA_TOKENS = ('krea2_identity_edit', 'krea2-identity-edit',
                          'krea2_identity', 'identity_edit')
 
+# Values LDS shipped as the `krea.identity_lora` default before the current one.
+# A config saved by an older LDS can hold one of them although nobody chose it,
+# so it is read as the current default, never as a user pin.
+_LEGACY_IDENTITY_LORA_DEFAULTS = ('krea/krea2_identity_edit_v1_2.safetensors',)
+
+_LORA_VERSION_RE = re.compile(r'identity[_-]?edit[_-]?v(\d+)', re.IGNORECASE)
+
+
+def identity_lora_major(rel_name) -> int:
+    """The Identity Edit LoRA generation a file name declares (`..._v2` -> 2), 1
+    when it names none (the v1 / v1.1 / v1_2 files). Used to prefer the newest
+    file in the fallback scan and to know which nodes the file needs."""
+    m = _LORA_VERSION_RE.search(os.path.basename(str(rel_name or '')))
+    if not m:
+        return 1
+    major = int(m.group(1))
+    # `v1_2` / `v1.2` read as major 1; a bare `v12` would be odd but is still >= 2.
+    return max(1, major)
+
+
+def _configured_identity_lora() -> str:
+    raw = str(cfg.get('krea.identity_lora') or '').strip()
+    if raw.replace('\\', '/') in _LEGACY_IDENTITY_LORA_DEFAULTS:
+        raw = str((cfg.DEFAULTS.get('krea') or {}).get('identity_lora') or '')
+    return raw
+
 
 def _lora_abs(rel_name):
     if not rel_name:
@@ -402,7 +438,7 @@ def resolve_krea_identity_lora():
     """(relative_name, absolute_path) of the Krea 2 Identity Edit LoRA, or
     (None, None) when it isn't on disk. The relative name is what a LoraLoader
     wants (it stays relative to whichever registered loras root holds it)."""
-    configured = (cfg.get('krea.identity_lora') or '').replace('/', os.sep)
+    configured = _configured_identity_lora().replace('/', os.sep)
     if configured:
         found = _lora_abs(configured)
         if found:
@@ -422,9 +458,18 @@ def resolve_krea_identity_lora():
     # list_models mirrors ComfyUI's own get_filename_list: every loras search
     # root, recursive, de-duplicated, in priority order — so the rel_name we
     # return is exactly the string a LoraLoader accepts, wherever the file lives.
-    for rel, path in sorted(comfy_model_paths.list_models('loras')):
-        if any(tok in os.path.basename(rel).lower() for tok in _IDENTITY_LORA_TOKENS):
-            return rel, path
+    # Newest generation first (V2 before v1_2) when an install holds several;
+    # within one generation the stable sorted order keeps a regenerate on the
+    # same file.
+    # Only a V2-or-newer file is elected automatically: v1 weights are a different
+    # render profile, so an install holding only those reports the LoRA missing
+    # and Setup fetches V2. A v1 file still works when the user names it in
+    # krea.identity_lora (the configured branch above).
+    found = [(rel, path) for rel, path in sorted(comfy_model_paths.list_models('loras'))
+             if any(tok in os.path.basename(rel).lower() for tok in _IDENTITY_LORA_TOKENS)
+             and identity_lora_major(rel) >= 2]
+    if found:
+        return max(found, key=lambda item: identity_lora_major(item[0]))
     return None, None
 
 
@@ -548,6 +593,26 @@ def krea_missing_nodes():
     return out
 
 
+def krea_nodes_outdated():
+    """True when the loaded Krea nodes are older than the identity LoRA needs.
+
+    That is: the patch node is exposed WITHOUT the v2.0 `ref_position` input,
+    and the LoRA this run would use is V2 or newer, or none is on disk yet (Setup
+    then installs V2, so the nodes must follow). A v1 LoRA the user pinned keeps
+    working with the old nodes. False when /object_info cannot be read or the
+    node is absent (krea_missing_nodes reports that), the same fail-open rule."""
+    from ..utils.comfyui import fetch_object_info_enums
+    enums = fetch_object_info_enums()
+    if not enums:
+        return False
+    node_class, node_input = _V2_NODE_INPUT
+    inputs = enums.get(node_class)
+    if inputs is None or node_input in inputs:
+        return False
+    rel = resolve_krea_identity_lora()[0]
+    return rel is None or identity_lora_major(rel) >= 2
+
+
 def clear_nodes_cache():
     """Drop the success-TTL so the next probe re-asks /object_info. Called right
     after the node pack is installed: the cache only ever holds a POSITIVE result,
@@ -655,6 +720,8 @@ def _is_user_pin(key: str) -> bool:
     raw = str(cfg.get(key) or '').strip()
     if not raw:
         return False
+    if key == 'krea.identity_lora' and raw.replace('\\', '/') in _LEGACY_IDENTITY_LORA_DEFAULTS:
+        return False
     shipped = str((cfg.DEFAULTS.get(section) or {}).get(field, '') or '').strip()
     return raw != shipped
 
@@ -691,8 +758,9 @@ def preflight():
         raise KreaPinnedModelMissing(gaps)
     missing = krea_missing_assets()
     nodes = krea_missing_nodes()
-    if missing or nodes:
-        raise KreaModelsMissing(missing, nodes)
+    outdated = not nodes and krea_nodes_outdated()
+    if missing or nodes or outdated:
+        raise KreaModelsMissing(missing, nodes, outdated_nodes=outdated)
 
 
 # --- Output geometry ---------------------------------------------------------

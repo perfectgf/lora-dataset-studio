@@ -150,20 +150,21 @@ _KREA_DOWNLOADS = {
         'min_free_gb': 1, 'gated': False, 'min_bytes': 8 * 1024 ** 2,
         'license_url': 'https://huggingface.co/Comfy-Org/Krea-2',
     },
-    # The identity LoRA is a community file published on Civitai. LDS serves its
-    # own unmodified copy of it, so installing Krea 2 Edit depends on no other
-    # site's login; the author's page (`license_url`) stays the reference for the
-    # terms. `auth: 'none'`: neither the Hugging Face token nor a Civitai key is
-    # ever sent to the LDS server. The size and the SHA256 are the published
-    # file's, checked before the download takes its place. The filename matches
-    # the krea.identity_lora default so the resolver finds it by canonical name.
+    # The Identity Edit V2 LoRA, from its author's public, non-gated Hugging Face
+    # repo (anonymous HTTP 200, measured 2026-11-29), so no copy on another
+    # server is needed; like the other Hugging Face files it uses the default
+    # 'hf' auth, which sends a configured token to Hugging Face only. The size and the SHA256 are the published file's (Hugging Face's own
+    # X-Linked-Size / X-Linked-ETag), checked before the download takes its place.
+    # The filename matches the krea.identity_lora default so the resolver finds it
+    # by canonical name. V2 needs the v2.0.0 nodes (comfyui_node_recipes.KREA);
+    # krea_edit_helper.preflight refuses the pair with older nodes.
     'krea_identity_lora': {
-        'url': 'https://lds.perfectgf.fr/models/krea/krea2_identity_edit_v1_2.safetensors',
-        'dest': ('loras', 'krea', 'krea2_identity_edit_v1_2.safetensors'),
-        'min_free_gb': 3, 'gated': False, 'auth': 'none',
-        'min_bytes': 512 * 1024, 'expected_bytes': 1828256432,
-        'sha256': '6adf9a69cc9502d286db7b69964d37da7e9cfe4b05b4d004bc275f087d3fd3cf',
-        'license_url': 'https://civitai.com/models/2761113',
+        'url': 'https://huggingface.co/conradlocke/krea2-identity-edit/resolve/main/krea2_identity_edit_v2.safetensors',
+        'dest': ('loras', 'krea', 'krea2_identity_edit_v2.safetensors'),
+        'min_free_gb': 3, 'gated': False,
+        'min_bytes': 512 * 1024, 'expected_bytes': 1828285728,
+        'sha256': 'c53843f9451963a6cb3c22dc4975205056b93a6575fb9347dd2bc6e055ef9877',
+        'license_url': 'https://huggingface.co/conradlocke/krea2-identity-edit',
     },
 }
 
@@ -1233,7 +1234,8 @@ _INSTALL_GROUPS = {'krea': ('krea_nodes', 'krea_model', 'krea_text_encoder',
 # group name, so adding the next engine is one row.
 _GROUP_CAPS_KEYS = {'krea': {
     'missing': 'krea_missing', 'invalid': 'krea_invalid', 'pack_action': 'krea_nodes',
-    'nodes_missing': 'krea_nodes_missing', 'nodes_installed': 'krea_nodes_installed'}}
+    'nodes_missing': 'krea_nodes_missing', 'nodes_installed': 'krea_nodes_installed',
+    'nodes_outdated': 'krea_nodes_outdated'}}
 
 
 def install_group_plan(group, caps=None) -> list:
@@ -1264,8 +1266,13 @@ def install_group_plan(group, caps=None) -> list:
     #                             no answer = install it; a stopped ComfyUI must not
     #                             silently drop the pack from a one-click install.
     #   no pack action        -> the group installs weights only.
+    #   loaded but outdated   -> yes: the install upgrades an unmodified reviewed
+    #                             copy (comfyui_node_recipes.UPGRADES), and leaves
+    #                             any other folder alone with the manual steps.
     if not keys['pack_action']:
         needs_pack = False
+    elif keys.get('nodes_outdated') and c.get(keys['nodes_outdated']):
+        needs_pack = True
     elif c.get(keys['nodes_installed']):
         needs_pack = False
     elif c.get(keys['nodes_missing']):
@@ -2707,8 +2714,61 @@ def _run_node_pack(action) -> int:
         _append(action, "the pack has to go inside YOUR ComfyUI's custom_nodes folder, and "
                         "the app doesn't know where that is yet — nothing was installed.")
         return 1
-    from .services import comfyui_control, comfyui_node_install, comfyui_node_recipes
+    from .services import comfyui_node_recipes
     recipe = comfyui_node_recipes.CORE_RECIPES.get(action)
+    backup = _set_aside_reviewed_predecessor(action, dest)
+    rc = 1
+    try:
+        rc = _install_node_pack_at(action, spec, dest, recipe)
+    finally:
+        # Also on an unexpected exception: a pack moved aside and never replaced
+        # would leave Krea with no nodes at all.
+        if backup is not None:
+            if rc == 0:
+                _append(action, f'The previous version was kept at {backup}. Delete it once '
+                                'the new nodes work.')
+            elif not os.path.lexists(dest):
+                try:
+                    os.rename(backup, dest)
+                    _append(action, 'The previous version was put back; nothing changed.')
+                except OSError as e:
+                    _append(action, f'Could not put the previous version back ({e}). '
+                                    f'It is at {backup}.')
+    return rc
+
+
+def _set_aside_reviewed_predecessor(action, dest):
+    """Move an UNMODIFIED copy of a reviewed older release out of custom_nodes.
+
+    The one defined node-pack upgrade (comfyui_node_recipes.UPGRADES). The folder
+    must hash to that release's exact file inventory, so a patched copy, a git
+    clone or a plugin-owned folder is never touched and keeps the "left
+    untouched" answer. It is moved, not deleted, to
+    <ComfyUI>/.lds-node-backups/, outside custom_nodes so ComfyUI does not
+    import two copies. Returns the backup path, or None when nothing moved."""
+    from .services import comfyui_node_install, comfyui_node_recipes
+    steps = comfyui_node_recipes.UPGRADES.get(action)
+    if not steps or not _node_pack_already_there(action, dest):
+        return None
+    previous = comfyui_node_install.replaceable_predecessor(dest, steps)
+    if previous is None:
+        return None
+    root = os.path.join(_comfyui_root(), '.lds-node-backups')
+    backup = os.path.join(root, f'{os.path.basename(dest)}-{previous.version}')
+    if os.path.lexists(backup):
+        backup += time.strftime('-%Y%m%d-%H%M%S')
+    try:
+        os.makedirs(root, exist_ok=True)
+        os.rename(dest, backup)
+    except OSError as e:
+        _append(action, f'Could not move the previous version aside ({e}); it was left untouched.')
+        return None
+    _append(action, f'Upgrading the unmodified {previous.version} copy; it was moved to {backup}.')
+    return backup
+
+
+def _install_node_pack_at(action, spec, dest, recipe):
+    from .services import comfyui_control, comfyui_node_install
     # The managed worker owns the portable layout, and any recipe that adds Python
     # packages (elsewhere it answers with the exact steps). A files-only pack on
     # another layout takes the pinned archive straight into custom_nodes, exactly
@@ -2718,8 +2778,9 @@ def _run_node_pack(action) -> int:
         comfyui_control._validated_portable_layout() is not None
         or bool(recipe.requirements) or bool(recipe.wheels))
     # The worker re-verifies a folder it prepared at THIS version. Any other
-    # folder is left as it is, an older prepared version included: managed
-    # upgrades are not supported, and that copy kept working where it was.
+    # folder is left as it is: an unmodified reviewed predecessor was already
+    # moved aside by _set_aside_reviewed_predecessor, and anything else (a
+    # patched copy, a clone, another version) kept working where it was.
     if _node_pack_already_there(action, dest) and not (
             managed and comfyui_node_install.prepared_version(recipe, dest) == recipe.version):
         _append(action, f'already installed: {dest}')
@@ -3263,7 +3324,7 @@ def group_caps_keys(group) -> dict:
         spec = registry.install_groups.get(group) if registry else None
         keys = spec['caps_keys'] if spec else {}
     return {'missing': None, 'invalid': None, 'pack_action': None,
-            'nodes_missing': None, 'nodes_installed': None, **keys}
+            'nodes_missing': None, 'nodes_installed': None, 'nodes_outdated': None, **keys}
 
 
 def _worker_for(action):

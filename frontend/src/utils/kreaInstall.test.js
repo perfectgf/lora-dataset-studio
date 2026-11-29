@@ -166,3 +166,14 @@ test('the per-piece repair menu covers Krea too, pack included', () => {
   // exists at all — it was missing entirely, which is what made Krea invisible.
   assert.ok(cat.krea_nodes);
 });
+
+test('nodes older than the V2 LoRA needs are an install, not a restart', () => {
+  const outdated = caps({
+    dir_valid: true, reachable: true, krea_missing: [],
+    krea_nodes_missing: [], krea_nodes_installed: true, krea_nodes_outdated: true,
+  });
+  assert.deepEqual(kreaInstallPlan(outdated), ['krea_nodes']);
+  assert.equal(kreaNeedsComfyuiRestart(outdated), false);
+  assert.match(kreaUnavailableReason({ nodePackInstalled: true, nodesOutdated: true }),
+    /2\.0\.0.*Setup/);
+});

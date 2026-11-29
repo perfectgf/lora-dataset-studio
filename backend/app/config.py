@@ -945,10 +945,12 @@ DEFAULTS = {
         # Blank = auto-resolve a Krea 2 base under any 'krea'-named model folder,
         # preferring a Turbo then a Raw build. Set it to a filename to pin one.
         'base_model': '',
-        # The edit LoRA the whole engine hangs on. Not found under this name ->
-        # the resolver scans the loras roots for a krea2_identity_edit* file, so a
-        # renamed download still works.
-        'identity_lora': 'krea/krea2_identity_edit_v1_2.safetensors',
+        # The edit LoRA the whole engine hangs on: Identity Edit V2, which needs
+        # the comfyui-krea2edit 2.0.0 nodes. Not found under this name -> the
+        # resolver scans the loras roots for a V2-or-newer krea2_identity_edit*
+        # file, so a renamed download still works. A v1 file is used only when
+        # named here.
+        'identity_lora': 'krea/krea2_identity_edit_v2.safetensors',
         # Optional always-on generation LoRAs, as NAMED presets (mirrors
         # klein.generation_lora_presets — the mechanism is @waltm's idea). Pure
         # user data: [{name, loras: [{file, strength}]}], empty by default, and

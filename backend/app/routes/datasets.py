@@ -638,7 +638,9 @@ def _krea_missing_response(e):
     # the same intent Klein's 409 acts on. Nothing can be downloaded without a real
     # ComfyUI tree to put it in, so that case keeps the "configure it first" answer.
     dir_valid = capabilities.resolve_comfyui_base(cfg.get('comfyui.base_dir') or '')['valid']
-    started = _autostart_krea_install(e.missing, e.missing_nodes) if dir_valid else []
+    outdated = getattr(e, 'outdated_nodes', False)
+    started = (_autostart_krea_install(e.missing, e.missing_nodes, outdated=outdated)
+               if dir_valid else [])
     parts = ["Krea 2 Edit can't run yet."]
     if not dir_valid:
         parts.append('Point the app at your ComfyUI install folder in Setup ▸ ComfyUI '
@@ -660,6 +662,18 @@ def _krea_missing_response(e):
                 f"Install the “{keh.KREA_NODE_PACK['pack']}” custom-node pack "
                 f"({keh.KREA_NODE_PACK['url']}) into ComfyUI/custom_nodes and restart "
                 f"ComfyUI — it provides {', '.join(e.missing_nodes)}.")
+    if outdated:
+        pack = keh.KREA_NODE_PACK['pack']
+        if 'krea_nodes' in started:
+            parts.append(
+                f"The Krea 2 Identity Edit V2 LoRA needs the “{pack}” "
+                f"{keh.KREA_NODES_MIN_FOR_V2} nodes. I'm updating them — RESTART ComfyUI "
+                "once Setup ▸ ComfyUI shows the update finished.")
+        else:
+            parts.append(
+                f"The Krea 2 Identity Edit V2 LoRA needs the “{pack}” "
+                f"{keh.KREA_NODES_MIN_FOR_V2} nodes or newer. Update the pack "
+                f"({keh.KREA_NODE_PACK['url']}) in ComfyUI/custom_nodes and restart ComfyUI.")
     downloading = [a for a in started if a != 'krea_nodes']
     if downloading:
         names = ', '.join(keh.KREA_ASSETS[a]['kind'] for a in downloading
@@ -676,6 +690,7 @@ def _krea_missing_response(e):
                     'downloading': started,
                     'krea_missing': {'assets': e.missing, 'files': files,
                                      'nodes': e.missing_nodes,
+                                     'nodes_outdated': outdated,
                                      'node_packs': node_packs}}), 409
 
 
@@ -767,7 +782,7 @@ def _improve_engine_error(e):
     return None
 
 
-def _autostart_krea_install(missing, missing_nodes):
+def _autostart_krea_install(missing, missing_nodes, outdated=False):
     """Kick off the installs that close a Krea preflight miss: the node pack (a
     small pinned archive) and each missing weight. Returns the action names actually
     started. Never raises — an install that can't start (already running, disk
@@ -779,7 +794,9 @@ def _autostart_krea_install(missing, missing_nodes):
     # A pack already ON DISK but not exposed by /object_info needs a ComfyUI
     # restart, not another install — re-running it would only log "already
     # installed" and teach the user nothing.
-    want_pack = bool(missing_nodes) and not keh.krea_node_pack_installed()
+    # Outdated nodes are ON disk too, but there the install IS the fix: it
+    # upgrades an unmodified reviewed copy (comfyui_node_recipes.UPGRADES).
+    want_pack = outdated or (bool(missing_nodes) and not keh.krea_node_pack_installed())
     actions = (['krea_nodes'] if want_pack else []) + list(missing or [])
     for action in actions:
         if action not in setup_installer.INSTALL_ACTIONS:

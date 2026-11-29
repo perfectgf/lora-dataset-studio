@@ -109,6 +109,7 @@ export function localEngineUnavailableReason(engine, caps, enabledEngines = null
       missingNodes: comfy.krea_nodes_missing,
       invalidAssets: comfy.krea_invalid,
       nodePackInstalled: comfy.krea_nodes_installed,
+      nodesOutdated: !!comfy.krea_nodes_outdated,
       pinGaps: comfy.krea_pin_gaps,
       unsupportedEnums: comfy.krea_unsupported_enums,
     });

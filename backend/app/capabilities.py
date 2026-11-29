@@ -2216,12 +2216,17 @@ def _probe_krea(comfy):
     # `type='krea2'` on a ComfyUI older than Krea 2 support. Klein's net, one
     # engine over: without it Setup went green and the first edit was refused.
     krea_unsupported_enums = _krh.krea_unsupported_enums() if comfy['ok'] else []
+    # Nodes loaded but older than the Identity Edit V2 LoRA needs (no
+    # `ref_position`): a pack UPDATE, not a restart and not a fresh install.
+    krea_nodes_outdated = (bool(comfy['ok']) and not krea_nodes_missing
+                           and _krh.krea_nodes_outdated())
     krea_ready = (comfy['ok'] and not krea_missing and not krea_nodes_missing
+                  and not krea_nodes_outdated
                   and not krea_blocking_invalid and not krea_pin_gaps
                   and not krea_unsupported_enums)
     return (krea_missing, krea_nodes_missing, krea_nodes_installed,
-            krea_invalid, krea_pin_gaps, krea_base_resolved, krea_ready,
-            krea_unsupported_enums)
+            krea_invalid, krea_pin_gaps, krea_base_resolved, krea_nodes_outdated,
+            krea_ready, krea_unsupported_enums)
 
 
 def _detail_daemon_nodes(comfy):
@@ -2281,7 +2286,8 @@ def _comfyui_caps_section(comfy, base_dir, comfy_dir, comfy_launcher,
                           klein_unsupported_enums, klein_invalid,
                           krea_missing, krea_base_resolved,
                           krea_nodes_missing, krea_nodes_installed,
-                          krea_invalid, krea_pin_gaps, krea_unsupported_enums=()):
+                          krea_invalid, krea_pin_gaps, krea_unsupported_enums=(),
+                          krea_nodes_outdated=False):
     """The probe payload's ComfyUI card — the largest section of the caps
     dict, moved verbatim: reachability with its honest hint, directory
     validity, launcher support, the model scan, and every per-engine gap
@@ -2333,6 +2339,9 @@ def _comfyui_caps_section(comfy, base_dir, comfy_dir, comfy_launcher,
         'krea_base_resolved': krea_base_resolved,
         'krea_nodes_missing': krea_nodes_missing,
         'krea_nodes_installed': krea_nodes_installed,
+        # The pack is loaded but older than the Identity Edit V2 LoRA needs:
+        # Setup's Krea install updates it (comfyui_node_recipes.UPGRADES).
+        'krea_nodes_outdated': bool(krea_nodes_outdated),
         # Same shape and same fail-open rule as klein_unsupported_enums.
         'krea_unsupported_enums': list(krea_unsupported_enums),
         # Krea assets PRESENT on disk but not real, loadable weights — same
@@ -2606,7 +2615,8 @@ def _probe_uncached():
     (_keh, klein_missing, klein_invalid, klein_unsupported_enums,
      klein_ready) = klein
     (krea_missing, krea_nodes_missing, krea_nodes_installed, krea_invalid,
-     krea_pin_gaps, krea_base_resolved, krea_ready, krea_unsupported_enums) = krea
+     krea_pin_gaps, krea_base_resolved, krea_nodes_outdated, krea_ready,
+     krea_unsupported_enums) = krea
     base_dir = cfg.get('comfyui.base_dir') or ''
     from .services import comfyui_control
     comfy_launcher = comfyui_control.launcher_status()
@@ -2652,7 +2662,8 @@ def _probe_uncached():
             models, _keh, klein_missing, klein_unsupported_enums,
             klein_invalid, krea_missing, krea_base_resolved,
             krea_nodes_missing, krea_nodes_installed, krea_invalid,
-            krea_pin_gaps, krea_unsupported_enums=krea_unsupported_enums),
+            krea_pin_gaps, krea_unsupported_enums=krea_unsupported_enums,
+            krea_nodes_outdated=krea_nodes_outdated),
         'ollama': {
             'reachable': ollama['ok'],
             # Installed = binary on disk, even when the server is stopped. The UI

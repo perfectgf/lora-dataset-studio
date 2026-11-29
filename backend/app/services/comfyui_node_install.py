@@ -10,7 +10,10 @@ files, so it is prepared into the custom_nodes folder of any configured layout
 on another layout installs nothing: its plan lists the exact steps instead.
 A disk receipt means prepared, not that node classes have loaded.
 The caller must re-probe those classes after its separately controlled restart.
-Managed node upgrades are deliberately refused until their migration is defined.
+Managed node upgrades are refused here. The only defined migration is a reviewed
+step in comfyui_node_recipes.UPGRADES: Setup moves an unmodified predecessor
+(see replaceable_predecessor) out of custom_nodes, then prepares the new recipe
+as a fresh installation.
 """
 from __future__ import annotations
 from ..timeout_settings import network_timeout, processing_timeout
@@ -199,6 +202,40 @@ def prepared_version(recipe, destination):
         return None
     if isinstance(value, dict) and value.get('recipe_id') == recipe.id and isinstance(value.get('version'), str):
         return value['version']
+    return None
+
+
+def replaceable_predecessor(destination, predecessors):
+    """The reviewed predecessor recipe `destination` is an unmodified copy of, else None.
+
+    Read-only. `predecessors` is ((recipe, inventory_digest), ...) from
+    comfyui_node_recipes.UPGRADES. A folder qualifies only when its files (the
+    receipt and bytecode excluded, as _files reads them) hash to that exact
+    inventory, and any LDS receipt in it names that recipe at that version with
+    the core as its only owner. A plugin-owned, patched, cloned or unknown
+    folder is never a replacement candidate."""
+    destination = Path(destination)
+    try:
+        if not destination.is_dir():
+            return None
+        inventory = _digest(_files(destination))
+        marker = _safe(destination / RECEIPT)
+        receipt = None
+        if marker.is_file():
+            if marker.stat().st_size > 1024 * 1024:
+                return None
+            receipt = json.loads(marker.read_text(encoding='utf-8'))
+    except (OSError, ValueError, NodeInstallError):
+        return None
+    for recipe, expected in predecessors:
+        if inventory != expected:
+            continue
+        if receipt is not None and not (
+                isinstance(receipt, dict) and receipt.get('recipe_id') == recipe.id
+                and receipt.get('version') == recipe.version
+                and receipt.get('owners') == ['lds.core']):
+            return None
+        return recipe
     return None
 
 
