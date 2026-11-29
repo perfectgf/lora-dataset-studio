@@ -52,9 +52,12 @@ DEFAULT_THUMB_SIDE = 512
 THUMB_FORMAT = 'WEBP'
 THUMB_QUALITY = 72
 
-# Raw byte cap before Pillow is handed the file at all — same number the Bank
-# uses for its live sources. A thumbnail is never worth unbounded I/O.
-SOURCE_MAX_BYTES = 96 * 1024 * 1024
+# NO byte cap on the source. What a thumbnail costs to make is bounded by the
+# image size budget, checked on the header before a single pixel is decoded;
+# the file's weight adds nothing to that bound. And the heaviest files are the
+# ones a thumbnail matters most for: without one, every tile showing a 100 MB
+# render transfers and decodes the whole file, on every open, which is the
+# cost this module exists to remove.
 
 
 def clamp_thumb_side(raw) -> int:
@@ -146,7 +149,7 @@ def ensure_thumb(bucket, src_path: str, filename: str, side: int) -> Path | None
         stat = os.stat(src_path)
     except OSError:
         return None
-    if not os.path.isfile(src_path) or stat.st_size > SOURCE_MAX_BYTES:
+    if not os.path.isfile(src_path):
         return None
     cached = _cache_path(bucket, filename, side, stat)
     if cached.is_file():
