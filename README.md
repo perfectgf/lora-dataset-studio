@@ -1,8 +1,15 @@
 # LoRA Dataset Studio V2
 
-**From one reference photo to a trained, ranked LoRA, on your own PC.**
+**One local studio for AI images and video: create, edit, upscale, animate and train, on your own PC.**
 
-LDS builds the dataset for you: it generates the shots your photos are missing, sorts a big image folder, cleans watermarks and writes the captions. It then trains the LoRA with [ai-toolkit](https://github.com/ostris/ai-toolkit) and renders your checkpoints side by side at the same seed, with votes and a face similarity ranking, so you can pick the best one. Character, style and concept LoRAs for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima. Free and local, with no account, in one browser tab: [ComfyUI](https://github.com/comfyanonymous/ComfyUI) runs behind it for local generation and checkpoint testing, without a node graph to wire.
+LDS puts the latest open image and video models behind one browser tab. [ComfyUI](https://github.com/comfyanonymous/ComfyUI) runs underneath, without a node graph to wire, and the models download from **Setup** and each plugin's preparation page.
+
+- **Create images** from a reference photo with Krea 2 Edit, FLUX.2 Klein and Qwen-Image 2.1 on your GPU, or with Gemini, ChatGPT and OpenRouter, then render prompt batches with your LoRAs.
+- **Create video**: MiniMax H3 clips from a start frame, up to 15 seconds, smoothed to twice the frame rate or re-rendered with DLSS 5 on Windows.
+- **Edit and enhance**: upscale and restore with SeedVR2 and Klein, cut out any subject with SAM 3.1, remove watermarks, and re-shoot a picture from another camera angle.
+- **Train your own models**: LDS builds the dataset from one photo or a big folder, writes the captions, trains the LoRA with [ai-toolkit](https://github.com/ostris/ai-toolkit) and ranks the checkpoints side by side, for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima.
+
+Free and local, with no account. The [member edition](#latest-member-updates) adds an H3 Image studio, character and face swaps in video and datasets, multi-subject scenes and more.
 
 [Install](#setup--install) · [Which GPU do I need?](#minimum-requirements) · [What it does](#what-it-does) · [Plugins](#plugins) · [Member edition](#latest-member-updates) · [Documentation](docs/README.md) · [Releases](https://github.com/perfectgf/lora-dataset-studio/releases) · [Discord](https://discord.gg/j6hnJBFtXE)
 
@@ -10,7 +17,7 @@ LDS builds the dataset for you: it generates the shots your photos are missing, 
 
 <table>
   <tr>
-    <td width="50%" align="center"><a href="docs/screenshots/generate/generate-variations.png"><img src="docs/screenshots/generate/generate-variations.png" alt="Generation engines for LoRA dataset images" width="100%"></a><br><sub>Generation engines</sub></td>
+    <td width="50%" align="center"><a href="docs/screenshots/generate/generate-variations.png"><img src="docs/screenshots/generate/generate-variations.png" alt="Image generation engines in LoRA Dataset Studio" width="100%"></a><br><sub>Image generation engines</sub></td>
     <td width="50%" align="center"><a href="docs/screenshots/02-workspace.png"><img src="docs/screenshots/02-workspace.png" alt="LoRA dataset workspace" width="100%"></a><br><sub>Dataset workspace</sub></td>
   </tr>
 </table>
@@ -61,7 +68,7 @@ These floors come from a 24 GB reference card; training below 16 GB has not been
 
 ## What it does
 
-**81 tools, from a few pictures to a LoRA you can trust.** Each one works on its own, and they hand off to each other. The [feature reference](docs/guide/features.md) describes every one in detail.
+**81 tools for images, video and LoRAs, in one place.** Each one works on its own, and they hand off to each other: a generated picture becomes a video start frame, a dataset image or a training example. The [feature reference](docs/guide/features.md) describes every one in detail.
 
 [Build a dataset from one photo](#build-a-dataset-from-one-photo) (10) · [Sort a big folder with the Image Bank](#sort-a-big-folder-with-the-image-bank) (15) · [Curate, caption and clean](#curate-caption-and-clean) (8) · [Train without writing a config](#train-without-writing-a-config) (9) · [Pick the best checkpoint with evidence](#pick-the-best-checkpoint-with-evidence) (10) · [Keep control of your files](#keep-control-of-your-files) (7) · [Build video datasets (beta)](#build-video-datasets-beta) (22)
 

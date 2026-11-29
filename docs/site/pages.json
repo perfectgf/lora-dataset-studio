@@ -24,7 +24,7 @@
     {"label": "Download", "link": "download", "primary": true}
   ],
   "software": {
-    "description": "Free local LoRA training studio: build captioned character, style and concept datasets from one photo or an image folder, train LoRAs with ai-toolkit and compare checkpoints side by side.",
+    "description": "Free local AI studio for images and video: create and edit images, make video clips, upscale, remove backgrounds, build datasets and train LoRAs with the latest open models, in one browser tab.",
     "category": "MultimediaApplication",
     "operating_system": "Windows 10, Windows 11 (full local stack); Linux and macOS (API-only or manual environment); Docker",
     "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/",
@@ -34,13 +34,14 @@
       "docs/screenshots/studio/studio-grid.png"
     ]
   },
-  "llms_summary": "LoRA Dataset Studio (LDS) is a free, self-hosted LoRA training studio. It builds character, style and concept datasets from one reference photo or an image folder, captions them (JoyCaption or a local vision model, prose or booru tags), trains LoRAs with ai-toolkit for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima, and compares checkpoints side by side. It runs on your machine in one browser tab and uses ComfyUI for local generation and checkpoint tests.",
+  "llms_summary": "LoRA Dataset Studio (LDS) is a free, self-hosted AI studio for images and video, not only a LoRA trainer. In one browser tab it creates images from a reference photo (Krea 2 Edit, FLUX.2 Klein and Qwen-Image 2.1 locally, or Gemini, ChatGPT and OpenRouter), makes MiniMax H3 video clips from a start frame, upscales and restores pictures (SeedVR2, Klein), removes backgrounds (SAM 3.1) and watermarks, and re-shoots a picture from another camera angle. It also builds character, style and concept datasets from one reference photo or an image folder, captions them (JoyCaption or a local vision model, prose or booru tags), trains LoRAs with ai-toolkit for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima, and compares checkpoints side by side. It runs on your machine and uses ComfyUI for local generation, without a node graph to wire.",
   "llms_facts": [
     "License: PolyForm Noncommercial 1.0.0. Noncommercial use is free; commercial use requires separate permission from the licensor. LDS is not MIT-licensed.",
     "Source code, issues and downloads: https://github.com/perfectgf/lora-dataset-studio (Windows ZIP, Git checkout, Docker, Pinokio).",
     "Windows 10/11 runs the full local stack; Linux and macOS work for API-only use and a manual virtual environment; GPU Docker depends on host NVIDIA support.",
+    "Image creation, video generation, upscaling, background removal, dataset tools and LoRA training are separate tools that each work on their own; optional ones install as plugins from the in-app Store.",
     "Training uses ai-toolkit and local generation uses ComfyUI. Importing, sorting and manual captioning need no GPU or API key.",
-    "New versions reach Patreon members first, then everyone; the installed version stays free and keeps working.",
+    "The public edition is free and keeps working without a membership. New features and member plugins are for Patreon members; bug fixes also reach the public edition.",
     "LDS is not affiliated with loradataset.com."
   ],
   "sections": [
@@ -51,8 +52,8 @@
           "source": "README.md",
           "path": "index.html",
           "nav_label": "Overview",
-          "title": "LoRA Dataset Studio: free local LoRA training studio",
-          "description": "Free local LoRA training studio: turn a photo or folder into a captioned dataset, train Krea 2, FLUX, Qwen-Image, Z-Image or SDXL LoRAs, compare checkpoints."
+          "title": "LoRA Dataset Studio: local AI studio for images, video and LoRAs",
+          "description": "Free local AI studio: create and edit images, make video clips, upscale, remove backgrounds and train LoRAs with Krea 2, FLUX, Qwen-Image and MiniMax H3."
         },
         {
           "source": "docs/README.md",
