@@ -277,7 +277,7 @@ The public core and public plugins are free under the [PolyForm Noncommercial li
 
 The [member edition](#latest-member-updates) also trains and tests **MOSS-Image** and **MiniMax H3-Image** LoRAs, with additional editing, refinement and workflow tools.
 
-The following improvements are available in the **2026.11.29.3 member update**. Install the member core from **Settings → Maintenance → Updates** and member plugins from **Plugins → Store / Updates**. The public GitHub download has its own release schedule.
+The following improvements are available in the **2026.11.29.4 member update**. Install the member core from **Settings → Maintenance → Updates** and member plugins from **Plugins → Store / Updates**. The public GitHub download has its own release schedule.
 
 | Area | What's new |
 |---|---|
