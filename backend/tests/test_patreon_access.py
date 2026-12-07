@@ -1,5 +1,5 @@
 """Patreon access client and routes: shipped configuration, strict reading of
-the membership object, pinned Patreon addresses, administration + CSRF, and
+the membership object, pinned Patreon addresses, LDS access + CSRF, and
 the routing of Patreon products to the Patreon service. No network."""
 import hashlib
 import json
@@ -388,21 +388,20 @@ def routes_client():
     return app.test_client()
 
 
-def test_routes_require_admin_and_csrf_and_never_return_credentials(remote):
+def test_routes_allow_lan_with_csrf_and_never_return_credentials(remote):
     client = routes_client()
     url = 'https://www.patreon.com/oauth2/authorize?state=abc'
     remote[0].extend([Response({'client_id': CLIENT_ID, 'client_secret': SECRET}, 201), link_reply(url)])
     assert client.post('/api/plugins/store/patreon/link', json={}).status_code == 400
     token = client.get('/csrf').json['token']
-    # Reading needs no administration (Docker bridge, LAN browser); every change does.
+    # LAN and Docker use the same session and CSRF protection as local browsers.
     remote_read = client.get('/api/plugins/store/patreon', environ_base={'REMOTE_ADDR': '198.51.100.8'})
-    assert remote_read.status_code == 200 and remote_read.json['can_manage'] is False
+    assert remote_read.status_code == 200 and remote_read.json['can_manage'] is True
     assert remote_read.json['patreon']['linked'] is False
-    assert client.post('/api/plugins/store/patreon/link', json={}, headers={'X-CSRFToken': token},
-                       environ_base={'REMOTE_ADDR': '198.51.100.8'}).status_code == 403
     assert client.post('/api/plugins/store/patreon/link', json={'next': 'x'},
                        headers={'X-CSRFToken': token}).status_code == 409
-    response = client.post('/api/plugins/store/patreon/link', json={}, headers={'X-CSRFToken': token})
+    response = client.post('/api/plugins/store/patreon/link', json={}, headers={'X-CSRFToken': token},
+                           environ_base={'REMOTE_ADDR': '198.51.100.8'})
     assert response.status_code == 200 and response.json['authorize_url'] == url
     assert SECRET not in response.get_data(as_text=True)
     assert response.headers['Cache-Control'] == 'no-store'
@@ -410,21 +409,21 @@ def test_routes_require_admin_and_csrf_and_never_return_credentials(remote):
     assert status.status_code == 409 and status.json['status'] == 'unavailable'  # No reply queued.
 
 
-def test_confirm_route_requires_admin_and_csrf_and_names_the_refusal(remote):
+def test_confirm_route_requires_csrf_and_names_the_refusal_on_lan(remote):
     client = routes_client()
     connected(remote)
     path = '/api/plugins/store/patreon/confirm'
     assert client.post(path, json={'code': 'ABCD-2345'}).status_code == 400  # No CSRF token.
     headers = {'X-CSRFToken': client.get('/csrf').json['token']}
-    assert client.post(path, json={'code': 'ABCD-2345'}, headers=headers,
-                       environ_base={'REMOTE_ADDR': '198.51.100.8'}).status_code == 403
     assert client.post(path, json={'code': 'ABCD-2345', 'next': 'x'}, headers=headers).status_code == 409
     remote[0].append(Response({'error': 'code_expired'}, 403))
-    refused = client.post(path, json={'code': 'ABCD-2345'}, headers=headers)
+    refused = client.post(path, json={'code': 'ABCD-2345'}, headers=headers,
+                          environ_base={'REMOTE_ADDR': '198.51.100.8'})
     assert refused.status_code == 409 and refused.json['code'] == 'code_expired'
     assert refused.json['error'] == patreon.CONFIRM_ERRORS['code_expired']
     remote[0].append(Response({'status': 'linked'}))
-    linked = client.post(path, json={'code': 'abcd2345'}, headers=headers)
+    linked = client.post(path, json={'code': 'abcd2345'}, headers=headers,
+                         environ_base={'REMOTE_ADDR': '198.51.100.8'})
     assert linked.status_code == 200 and linked.json['status'] == 'linked'
     assert linked.headers['Cache-Control'] == 'no-store' and SECRET not in linked.get_data(as_text=True)
     assert remote[1][-1][2]['json'] == {'code': 'ABCD2345'}

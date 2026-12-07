@@ -25,11 +25,6 @@ export const CODE_PROMPT = 'Enter the code shown on the Patreon page';
 export const FREE_TRIAL_TEXT = 'Patreon free trials do not include LDS access. '
   + 'Access starts with your first payment on Patreon.';
 
-// Reading the membership needs no administration; changing it does (Docker's
-// bridge and LAN browsers are not local administration).
-export const ADMIN_HINT = 'Connecting Patreon needs local administration: use the computer that runs LDS, '
-  + 'or unlock installation with the plugin admin token under Plugins.';
-
 // One offered tier. The service reports `pro` only for an operator-configured
 // pro tier, none since 2026-10-11; it keeps its request link but no name.
 const TIERS = Object.freeze({ member: 'LDS Member' });
@@ -65,12 +60,12 @@ export function safeRequestUrl(value) {
 
 /* One line for the membership state; `access` is the backend's
    {status, patreon} summary (status: ready | not_connected | not_configured |
-   unavailable, or not_permitted when the request lacked administration). */
+   unavailable, or not_permitted when the LDS session was refused). */
 export function membershipLabel(access) {
   const patreon = access?.patreon;
   if (access?.status === 'not_configured') return 'Patreon access is not available on this installation yet.';
   if (access?.status === 'not_permitted') {
-    return 'Patreon membership is managed from this computer, or with the plugin admin token.';
+    return 'Sign in to LDS again to manage your Patreon membership.';
   }
   if (!patreon) return 'Patreon could not be reached. Members-only plugins require verification; your files are kept.';
   if (patreon.status === 'active') return `Active Patreon membership${tierLabel(patreon.tier) ? ` · ${tierLabel(patreon.tier)}` : ''}`;

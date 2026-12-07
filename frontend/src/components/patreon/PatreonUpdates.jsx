@@ -5,9 +5,9 @@ import { PATREON_ACCESS_SUMMARY, membershipLabel } from './patreonModel'
 
 /* Patreon channel without an active membership: say a release exists, offer
    Connect / Join, and leave the installed version alone. The plugin cards'
-   membership features reuse it, with the Store's plugin-admin token. */
-export function PatreonJoin({ access, onChanged, adminToken = '' }) {
-  const state = usePatreonAccess(adminToken, access)
+   membership features reuse it, with the current LDS session. */
+export function PatreonJoin({ access, onChanged }) {
+  const state = usePatreonAccess(access)
   // A refresh or a confirmed code can make the update available: re-read the channel.
   const confirm = async (code) => {
     const done = await state.confirm(code)

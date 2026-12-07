@@ -8,7 +8,6 @@ import { useSearchParams } from 'react-router';
 import Catalog, { InstallPlan } from './store/Catalog.jsx';
 import { useCapabilities } from '../context/CapabilitiesContext';
 import Library from './store/Library.jsx';
-import Administration from './store/Administration.jsx';
 import { catalogView } from './store/catalogModel.js';
 
 // Store packages bring their screens, services and help together. The running
@@ -44,13 +43,10 @@ export default function PluginsPage() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [storePlan, setStorePlan] = useState(null);
   const [purchaseId, setPurchaseId] = useState('');
-  const [adminToken, setAdminToken] = useState('');
-  const [adminDraft, setAdminDraft] = useState('');
   const fileRef = useRef(null);
   const restartAbort = useRef(null);
   const scrolledPlugin = useRef('');
   const catalogRequest = useRef(null);
-  const catalogAdminToken = useRef('');
   const requestedPlugin = searchParams.get('plugin') || '';
   useEffect(() => {
     if (tab === 'plugins' && requestedPlugin && data && scrolledPlugin.current !== requestedPlugin) {
@@ -74,16 +70,13 @@ export default function PluginsPage() {
   }, []);
 
   const loadCatalog = useCallback(async () => {
-    // A completed mutation may still hold the callback for an older token.
-    if (adminToken !== catalogAdminToken.current) return;
     const request = {};
     catalogRequest.current = request;
     setCatalogLoading(true);
     try {
       // A catalog outage belongs to this panel, not LDS's shared connection
       // indicator. Keep the usual API error handling for every other request.
-      const response = await fetchWithCsrfRetry('/api/plugins/store/catalog', { cache: 'no-store',
-        headers: adminToken ? { 'X-LDS-Plugin-Admin': adminToken } : {} });
+      const response = await fetchWithCsrfRetry('/api/plugins/store/catalog', { cache: 'no-store' });
       if (!response.ok) throw new Error('Catalog request failed');
       const next = await response.json();
       if (!next || !Array.isArray(next.products) || typeof next.status !== 'string') throw new Error('Invalid catalog response');
@@ -95,20 +88,9 @@ export default function PluginsPage() {
     } finally {
       if (request === catalogRequest.current) setCatalogLoading(false);
     }
-  }, [adminToken]);
-  const unlockAdministration = (event) => {
-    event.preventDefault();
-    catalogAdminToken.current = adminDraft;
-    catalogRequest.current = null;
-    // Old permissions must not survive a change of credentials, even while the
-    // new request is pending. Product descriptions remain safe to browse.
-    setCatalog(previous => previous ? { ...previous, status: 'unavailable', can_manage: false } : null);
-    if (adminToken === adminDraft) loadCatalog();
-    else setAdminToken(adminDraft);
-  };
-  const adminOptions = { headers: adminToken ? { 'X-LDS-Plugin-Admin': adminToken } : {} };
-  const mutation = (url, body) => postJson(url, body, adminOptions);
-  const upload = (form) => postForm('/api/plugins/install', form, adminOptions);
+  }, []);
+  const mutation = (url, body) => postJson(url, body);
+  const upload = (form) => postForm('/api/plugins/install', form);
 
   const planInstall = async (id, version, updateOnly = false) => {
     setBusy(true);
@@ -189,7 +171,7 @@ export default function PluginsPage() {
     if (!window.confirm(`Remove ${plugin.name} after restarting? Its data will be kept and reused when you reinstall it.`)) return;
     setBusy(true);
     try {
-      await del(`/api/plugins/${encodeURIComponent(plugin.id)}`, adminOptions);
+      await del(`/api/plugins/${encodeURIComponent(plugin.id)}`);
       setApplyError('');
       await load();
     } catch (e) {
@@ -283,12 +265,8 @@ export default function PluginsPage() {
             className={tab === key ? BTN_PRIMARY : BTN} onClick={() => setTab(key)}>{label}</button>)}
       </div>
 
-      {catalog?.can_manage === false && <Administration value={adminDraft} onChange={setAdminDraft}
-        onUnlock={unlockAdministration} checking={catalogLoading}
-        rejected={Boolean(adminToken) && adminToken === adminDraft && !catalogLoading && catalog.status === 'ready'} />}
-
       {storePlan && <InstallPlan plan={storePlan} busy={busy} onConfirm={installFromStore} onCancel={() => setStorePlan(null)}
-        restart={data?.restart} adminToken={adminToken}
+        restart={data?.restart}
         onRecheck={() => planInstall(storePlan.requested, storePlan.version, Boolean(storePlan.update_only))}
         onAcquire={id => { setPurchaseId(id); setStorePlan(null); setTab('purchases'); }} />}
 
@@ -323,13 +301,12 @@ export default function PluginsPage() {
           onUpdateAll={ids => planInstall(ids, undefined, true)} pendingRestart={pendingRestart}
           loading={catalogLoading} onRetry={loadCatalog}
           onToggle={toggle} onRemove={remove} onInstalled={() => { load(); refreshCaps(true); }} caps={caps} capsKnown={capsKnown}
-          onUnlock={() => document.getElementById('plugin-admin-token')?.focus()} adminToken={adminToken}
           selectedId={requestedPlugin} onClearSelection={() => {
             const next = new URLSearchParams(searchParams); next.delete('plugin'); next.set('tab', 'plugins'); next.set('filter', 'all'); setSearchParams(next, { replace: true });
           }} />
       </div>}
       {tab === 'purchases' && <div role="tabpanel" id="store-purchases" aria-labelledby="store-tab-purchases">
-        <Library key={purchaseId} catalog={catalog} initialPluginId={purchaseId} adminToken={adminToken}
+        <Library key={purchaseId} catalog={catalog} initialPluginId={purchaseId}
           onPlan={planInstall} onChanges={() => { load(); loadCatalog(); }} />
       </div>}
 

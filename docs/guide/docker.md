@@ -152,15 +152,9 @@ Both Docker images include the public Store configuration and trust root. No
 `./store` bind mount is needed. If an older V2 image reports **The store has not
 been connected to a trusted catalog yet**, update the source and rebuild the image.
 
-Docker forwards browser connections across its bridge, so even a browser opened
-on the host's localhost address can require plugin administrator authorization:
-
-1. Generate a random secret of at least 32 characters, for example with
-   `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-2. Set `LDS_PLUGIN_ADMIN_TOKEN=<your generated secret>` in the host `.env` file
-   mounted at `/app/.env`, then restart LDS when no work is running. If you pass
-   it as container environment instead, recreate the container to apply it.
-3. In **Plugins**, choose **Unlock installation** and enter the same secret.
+Plugin installation uses the same access token as the rest of LDS, including
+through Docker's bridge and from another computer. No separate plugin admin
+token is required. An old `LDS_PLUGIN_ADMIN_TOKEN` setting is ignored.
 
 The installed packages, their data and the verified catalog cache live under
 `/data`, so keep that volume when rebuilding or recreating the container.

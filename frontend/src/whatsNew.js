@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-07-plugin-access', date: '2026-12-07',
+    title: 'Manage plugins with your LDS session',
+    blurb: 'Install and update plugins without a separate administrator token, including over your local network or through Docker. Plugin changes use the same access controls as the rest of LDS.',
+    to: '/plugins',
+  },
+  {
     id: '2026-11-25-zz-late-comfyui-renders', date: '2026-11-25',
     title: 'A render that finishes late is no longer lost',
     blurb: 'When ComfyUI finishes an image or a clip after the waiting time, its result now joins its place by itself, even with the Studio page closed. If ComfyUI reports an error instead, you see which node failed.',

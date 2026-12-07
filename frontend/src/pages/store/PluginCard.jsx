@@ -26,7 +26,7 @@ function stateClass(state) {
 
 /* What Patreon members get from this plugin and free users do not: what this
    installation has, or what it would get, next to Connect / Join. */
-function MembershipFeatures({ name, membership, access, adminToken, onChanged }) {
+function MembershipFeatures({ name, membership, access, onChanged }) {
   const { whole, version, items, owned, needsCore } = membership;
   const active = access?.patreon?.status === 'active';
   const lead = whole
@@ -39,13 +39,13 @@ function MembershipFeatures({ name, membership, access, adminToken, onChanged })
     <p className="text-content-muted">{lead}</p>
     {items.length > 0 && <ul className="list-disc space-y-1 pl-5">{items.map((item, index) => <li key={index}>{item}</li>)}</ul>}
     {active && needsCore && <p className="text-xs text-content-muted">Install the members version of LDS from Settings › Maintenance › Updates.</p>}
-    {access && !owned && !active && <PatreonJoin access={access} onChanged={onChanged} adminToken={adminToken} />}
+    {access && !owned && !active && <PatreonJoin access={access} onChanged={onChanged} />}
   </section>;
 }
 
 export default function PluginCard({ plugin, release, mediaKey, updateAvailable, storeActions, reinstallAction,
   onToggle, onRemove, onInstalled, busy, caps, capsKnown = false, membersReleases, patreonAccess = null,
-  onPatreonChanged, adminToken = '', publicRelease = null }) {
+  onPatreonChanged, publicRelease = null }) {
   const installed = plugin;
   plugin = plugin || release.manifest;
   const memberAccess = pluginMembership(plugin.id, plugin.membership);
@@ -98,7 +98,7 @@ export default function PluginCard({ plugin, release, mediaKey, updateAvailable,
           {freeRelease.manifest.description && <p className="leading-relaxed text-content-muted">{freeRelease.manifest.description}</p>}
         </section> : plugin.description && <p className="text-sm leading-relaxed text-content-muted">{plugin.description}</p>}
         {membership && <MembershipFeatures name={plugin.name} membership={membership} access={patreonAccess}
-          adminToken={adminToken} onChanged={onPatreonChanged} />}
+          onChanged={onPatreonChanged} />}
         <div className="flex flex-wrap items-center gap-2">
           {experience?.entrypoints?.length > 0 && <div className="flex flex-wrap gap-2">
             {experience.entrypoints.map((entry, index) => <Link key={entry.path} to={entry.path}

@@ -143,8 +143,8 @@ def test_invalid_group_is_refused_before_catalog_access(selection, monkeypatch):
     app.register_blueprint(bp)
     client = app.test_client()
     assert client.post('/api/plugins/store/plan', json={'ids': selection}).status_code == 409
-    assert client.post('/api/plugins/store/plan', json={'ids': ['video']},
-                       environ_overrides={'REMOTE_ADDR': '192.0.2.1'}).status_code == 403
+    assert client.post('/api/plugins/store/plan', json={'ids': selection},
+                       environ_overrides={'REMOTE_ADDR': '192.0.2.1'}).status_code == 409
 
 
 def test_signed_acquisition_does_not_import_until_boot_and_preserves_plugin_data(acquisition):

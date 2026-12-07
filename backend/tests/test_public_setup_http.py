@@ -103,12 +103,17 @@ def test_group_preflight_failure_is_a_readable_http_error(setup_host):
     '/api/setup/install/sample_tools/cancel',
     '/api/setup/install-group/sample_group',
 ])
-def test_plugin_administration_cannot_be_bypassed_through_setup(setup_host, path):
+def test_plugin_setup_uses_the_same_access_policy_on_lan(setup_host, path):
     response = setup_host.client.post(path, json={'actions': ['sample_tools']},
                                      environ_overrides={'REMOTE_ADDR': '192.0.2.2'})
-    assert response.status_code == 403, response.json
-    assert response.json['code'] == 'plugin_admin_required'
-    assert setup_host.calls == []
+    if path.endswith('/cancel'):
+        assert response.status_code == 409  # This action does not support cancellation.
+        assert 'cancelled' in response.json['error']
+        assert setup_host.calls == []
+    else:
+        assert response.status_code == 200, response.json
+        assert setup_host.calls == (['sample_tools', 'sample_model']
+                                    if path.endswith('sample_group') else ['sample_tools'])
 
 
 def test_core_batch_rejects_a_plugin_selection_before_probing_or_starting(setup_host, monkeypatch):
@@ -126,12 +131,13 @@ def test_registered_override_cannot_enter_the_unattended_core_batch(setup_host, 
     assert setup_host.calls == []
 
 
-def test_core_group_cannot_bypass_admin_for_a_plugin_owned_member(setup_host, monkeypatch):
+def test_core_group_allows_a_plugin_owned_member_on_lan(setup_host, monkeypatch):
     monkeypatch.setitem(installer._INSTALL_GROUPS, 'sample_core_group', ('sample_tools',))
+    monkeypatch.setattr(installer, 'install_group_plan', lambda *args: ['sample_tools'])
     response = setup_host.client.post('/api/setup/install-group/sample_core_group',
                                      environ_overrides={'REMOTE_ADDR': '192.0.2.2'})
-    assert response.status_code == 403
-    assert setup_host.calls == []
+    assert response.status_code == 200, response.json
+    assert setup_host.calls == ['sample_tools']
 
 
 def test_local_explicit_plugin_action_and_catalog_remain_available(setup_host):

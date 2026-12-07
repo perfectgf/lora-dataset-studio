@@ -3,7 +3,7 @@ from flask import Blueprint, Response, jsonify, request
 from packaging.version import InvalidVersion, Version
 
 from ...version import APP_VERSION
-from ..admin import is_admin, require_admin
+from ..admin import is_admin
 from ..lifecycle import state_change_lock
 from ..routes import _change_blocker, _registry, restart_payload
 from . import service
@@ -92,8 +92,6 @@ def presentation_image(plugin_id, version, image_id, filename):
 
 @bp.post('/plan')
 def plan():
-    if (denied := require_admin()) is not None:
-        return denied
     try:
         data = _input()
         with state_change_lock:
@@ -105,8 +103,6 @@ def plan():
 
 @bp.post('/install')
 def install():
-    if (denied := require_admin()) is not None:
-        return denied
     try:
         data = _input(confirmation=True)
         with state_change_lock:

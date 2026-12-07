@@ -34,14 +34,6 @@ from . import environment, storage, official
 bp = Blueprint('plugins', __name__, url_prefix='/api/plugins')
 
 
-@bp.before_request
-def admin_mutation_gate():
-    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
-        from .admin import require_admin
-        return require_admin()
-    return None
-
-
 def restart_payload() -> dict:
     if updater.is_pinokio_runtime():
         mode, how = 'pinokio', 'Stop the app in Pinokio, then Start it again, for the change to apply.'
@@ -338,7 +330,7 @@ def _remove_plugin_locked(plugin_id):
                     'restart': restart_payload()})
 
 
-# Nest under the existing administration/CSRF boundary and keep the public
+# Nest under the existing host access/CSRF boundary and keep the public
 # blueprint classification unchanged. Helpers above are ready before import.
 from .store.routes import bp as store_bp  # noqa: E402
 bp.register_blueprint(store_bp)

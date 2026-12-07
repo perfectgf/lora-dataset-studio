@@ -71,10 +71,14 @@ test('the code of the Patreon page is asked after Continue on Patreon and while 
   assert.match(updates, field)
 })
 
-test('without administration the membership still shows, and says where to connect', () => {
+test('without a separate administration gate the membership still shows, and Connect Patreon stays usable', () => {
+  // Plugin administration uses the LDS session: no second token, including over
+  // the LAN or through Docker. A payload that still says `can_manage: false`
+  // therefore neither disables Connect Patreon nor sends anyone elsewhere.
   const remote = render(PatreonAccessActions, { state: state({ ...UNLINKED, can_manage: false }) })
-  assert.match(remote, /<button[^>]*disabled=""[^>]*>Connect Patreon</)
-  assert.match(remote, /needs local administration/)
+  assert.match(remote, /<button[^>]*>Connect Patreon</)
+  assert.doesNotMatch(remote, /<button[^>]*disabled=""[^>]*>Connect Patreon</)
+  assert.doesNotMatch(remote, /needs local administration/)
   assert.doesNotMatch(render(PatreonAccessActions, { state: state(UNLINKED) }), /needs local administration/)
   const unread = render(PatreonUpdates, { patreon: { status: 'unavailable', message: 'Patreon is offline.' } })
   assert.match(unread, /Patreon is offline\./)

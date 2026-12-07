@@ -18,7 +18,7 @@ from flask import jsonify, request
 import requests
 
 from ... import config as cfg
-from ..admin import is_admin, require_admin
+from ..admin import is_admin
 from ..install import MAX_TOTAL_BYTES, _entry_relpath
 from ..manifest import EXTERNAL_ID
 from ..storage import managed_path, _write_bytes
@@ -341,8 +341,6 @@ def download_release(release, target_info, destination, *, provider=''):
 def register_commerce_routes(bp):
     """Register before the parent blueprint is attached; host CSRF stays enabled."""
     def invoke(operation):
-        if (denied := require_admin()) is not None:
-            return denied
         try:
             result = operation(CommerceClient())
             response = jsonify(result)

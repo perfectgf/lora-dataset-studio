@@ -809,10 +809,8 @@ def update_apply():
 @bp.get('/update/patreon')
 def update_patreon_status():
     """The Patreon core channel: latest signed release, membership, and whether
-    this install shape can apply it. Reading needs no plugin administration: a
-    browser behind Docker's bridge or on the LAN sees the channel too, and the
-    Updates card never sends the admin token. ``can_manage`` says whether this
-    request could install; the apply route keeps requiring administration."""
+    this install shape can apply it. The host's normal access and CSRF guards
+    cover updates too; no separate plugin administrator token is needed."""
     from ..plugins.admin import is_admin
     from ..services import patreon_core
     response = jsonify({**patreon_core.status(force=bool(request.args.get('force'))), 'can_manage': is_admin()})
@@ -824,10 +822,7 @@ def update_patreon_status():
 def update_patreon_apply():
     """Install the latest Patreon core release (git/Pinokio fast-forward, or the
     async staged ZIP swap polled through /api/update/progress)."""
-    from ..plugins.admin import require_admin
     from ..services import patreon_core
-    if (denied := require_admin()) is not None:
-        return denied
     _update_cache.update(ts=0.0, data=None)
     _git_check_cache.update(ts=0.0, data=None)
     return patreon_core.apply_response()

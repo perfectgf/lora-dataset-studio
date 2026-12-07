@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from flask import jsonify, request
 
 from ... import config as cfg
-from ..admin import is_admin, require_admin
+from ..admin import is_admin
 from ..manifest import EXTERNAL_ID
 from ..official import OFFICIAL_IDS
 from .client import StoreConfig, StoreError, StoreNotConfigured, load_config, namespace_of, valid_namespace
@@ -362,12 +362,8 @@ def access_summary(client=None):
 
 
 def register_patreon_routes(bp):
-    """Same administration and host CSRF as the commerce routes for every
-    change. Reading the membership needs no administration, so a browser
-    behind Docker's bridge or on the LAN still sees it (``can_manage`` false)."""
-    def invoke(operation, *, administration=True):
-        if administration and (denied := require_admin()) is not None:
-            return denied
+    """Use the host's access and CSRF guards for membership reads and changes."""
+    def invoke(operation):
         try:
             from ..membership import current_access
             access = current_access()
@@ -407,7 +403,7 @@ def register_patreon_routes(bp):
 
     @bp.get('/patreon')
     def patreon_status():
-        return invoke(access_summary, administration=False)
+        return invoke(access_summary)
 
     @bp.post('/patreon/link')
     def patreon_link():

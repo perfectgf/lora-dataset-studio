@@ -9,16 +9,6 @@ from ..services import comfyui_control
 bp = Blueprint('setup', __name__, url_prefix='/api/setup')
 
 
-def _plugin_action_admin_gate(action):
-    """The historical Setup URL must preserve a plugin action's admin boundary."""
-    spec = setup_installer.plugin_action_spec(action)
-    download = setup_installer.model_download_spec(action)
-    if spec is not None or (download is not None and download.get('plugin')):
-        from ..plugins.admin import require_admin
-        return require_admin()
-    return None
-
-
 @bp.get('/autodetect')
 def setup_autodetect():
     """Discover already-installed tools (Ollama/ComfyUI/ai-toolkit) so the wizard
@@ -145,8 +135,6 @@ def aitoolkit_install_plan():
 def start_install(action):
     if not setup_installer.known_action(action):
         return jsonify({'error': f'unknown action: {action}'}), 404
-    if (denied := _plugin_action_admin_gate(action)) is not None:
-        return denied
     try:
         if action == 'aitoolkit_install':
             # The one action that takes options (its destination folder). Every other
@@ -172,8 +160,6 @@ def install_status(action):
 def cancel_install(action):
     if not setup_installer.known_action(action):
         return jsonify({'error': f'unknown action: {action}'}), 404
-    if (denied := _plugin_action_admin_gate(action)) is not None:
-        return denied
     try:
         state = setup_installer.cancel(action)
     except setup_installer.Precondition as exc:
@@ -225,14 +211,6 @@ def start_install_group(group):
     downloads when it is ASKED for, not by default."""
     if group not in setup_installer.install_groups():
         return jsonify({'error': f'unknown group: {group}'}), 404
-    registry = setup_installer._plugin_registry()
-    if registry and group in registry.install_groups:
-        from ..plugins.admin import require_admin
-        if (denied := require_admin()) is not None:
-            return denied
-    for action in setup_installer.install_groups()[group]:
-        if (denied := _plugin_action_admin_gate(action)) is not None:
-            return denied
     from ..plugins.preparation import PreparationError
     try:
         return jsonify(setup_installer.start_group(group, capabilities.probe(force=True)))

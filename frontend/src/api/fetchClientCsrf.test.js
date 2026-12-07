@@ -30,7 +30,7 @@ for (const multipart of [false, true]) {
       }
       if (calls.length === 1) return rejected();
       assert.equal(options.headers['X-CSRFToken'], 'this-app');
-      assert.equal(options.headers['x-lds-plugin-admin'], 'fixture-admin');
+      assert.equal(options.headers['x-test-header'], 'fixture-value');
       if (multipart) {
         assert.deepEqual(options.body.getAll('csrf_token'), ['this-app']);
         assert.equal(options.body.get('file'), 'fixture');
@@ -39,7 +39,7 @@ for (const multipart of [false, true]) {
       }
       return json({ ok: true, restarting: true });
     };
-    const options = { headers: { 'X-LDS-Plugin-Admin': 'fixture-admin' } };
+    const options = { headers: { 'X-Test-Header': 'fixture-value' } };
     const form = new FormData();
     form.set('file', 'fixture');
     const result = multipart

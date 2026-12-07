@@ -181,7 +181,7 @@ def test_bad_artifact_keeps_previous_cache_and_cleans_partial(remote, tmp_path, 
     assert not list(tmp_path.glob('.commerce-*'))
 
 
-def test_routes_require_admin_and_csrf_and_never_return_credentials(remote):
+def test_routes_allow_lan_with_csrf_and_never_return_credentials(remote):
     app = Flask(__name__)
     app.config.update(TESTING=True, SECRET_KEY='test-session-signing-only')
     CSRFProtect(app)
@@ -193,8 +193,9 @@ def test_routes_require_admin_and_csrf_and_never_return_credentials(remote):
     remote[0].append(Response({'client_id': CLIENT_ID, 'client_secret': SECRET}, 201))
     assert client.post('/api/plugins/store/commerce/connect', json={}).status_code == 400
     token = client.get('/csrf').json['token']
-    assert client.get('/api/plugins/store/commerce/library', environ_base={'REMOTE_ADDR': '198.51.100.8'}).status_code == 403
-    response = client.post('/api/plugins/store/commerce/connect', json={}, headers={'X-CSRFToken': token})
+    assert client.get('/api/plugins/store/commerce/library', environ_base={'REMOTE_ADDR': '198.51.100.8'}).status_code == 200
+    response = client.post('/api/plugins/store/commerce/connect', json={}, headers={'X-CSRFToken': token},
+                           environ_base={'REMOTE_ADDR': '198.51.100.8'})
     assert response.status_code == 200 and response.json == {'ok': True}
     assert SECRET not in response.get_data(as_text=True)
     assert response.headers['Cache-Control'] == 'no-store'

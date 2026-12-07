@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { apiFetch, postJson } from '../../api/fetchClient.js';
 import { notifyMembershipChanged } from '../../plugins/membership.js';
 import {
-  ACCESS_NOTICE_DISMISSED_KEY, ADMIN_HINT, CODE_PROMPT, JUST_JOINED_HINT, PATREON_ACCESS_SUMMARY,
+  ACCESS_NOTICE_DISMISSED_KEY, CODE_PROMPT, JUST_JOINED_HINT, PATREON_ACCESS_SUMMARY,
   membershipLabel, patreonActions, safeAuthorizeUrl, safeJoinUrl, safeRequestUrl,
 } from './patreonModel.js';
 
@@ -12,10 +12,8 @@ const BTN = 'min-h-10 rounded-md border border-border px-3 py-2 text-sm font-med
 const LINK = BTN + ' inline-flex items-center gap-2 no-underline';
 const PRIMARY = 'min-h-10 inline-flex items-center gap-2 rounded-md border border-primary bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground no-underline hover:bg-primary/90';
 
-/* Membership state and the two Patreon mutations. `adminToken` is the optional
-   remote plugin-admin token (the same one the Store uses). */
-export function usePatreonAccess(adminToken = '', initial = null) {
-  const headers = useMemo(() => (adminToken ? { 'X-LDS-Plugin-Admin': adminToken } : {}), [adminToken]);
+/* Membership reads and changes share LDS's authenticated session. */
+export function usePatreonAccess(initial = null) {
   const [access, setAccess] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -23,7 +21,7 @@ export function usePatreonAccess(adminToken = '', initial = null) {
 
   const load = useCallback(async (signal) => {
     try {
-      const value = await apiFetch(ENDPOINT, { headers, signal, cache: 'no-store', background: true });
+      const value = await apiFetch(ENDPOINT, { signal, cache: 'no-store', background: true });
       if (!signal?.aborted) {
         setAccess(value); setError('');
         notifyMembershipChanged(value?.patreon?.status !== 'active');
@@ -39,7 +37,7 @@ export function usePatreonAccess(adminToken = '', initial = null) {
       notifyMembershipChanged(true);
       setError('');
     }
-  }, [headers]);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -50,7 +48,7 @@ export function usePatreonAccess(adminToken = '', initial = null) {
   const post = async (path, body = {}) => {
     setBusy(true); setError('');
     try {
-      return await postJson(`${ENDPOINT}/${path}`, body, { headers });
+      return await postJson(`${ENDPOINT}/${path}`, body);
     } catch (failure) {
       setError(failure?.message || 'Patreon could not be reached. Your installed files are kept.');
       return null;
@@ -112,11 +110,10 @@ export function PatreonAccessActions({ state, compact = false }) {
   const { access, busy, error, authorizeUrl, load, connect, disconnect, confirm } = state;
   const actions = patreonActions(access);
   const patreon = access?.patreon;
-  const canManage = access?.can_manage !== false;
   const askCode = Boolean(authorizeUrl) || actions.confirm;
   return <div className="space-y-2" data-patreon-actions>
     <div className="flex flex-wrap items-center gap-2">
-      {actions.connect && <button type="button" className={BTN} disabled={busy || !canManage} onClick={connect}>
+      {actions.connect && <button type="button" className={BTN} disabled={busy} onClick={connect}>
         {busy ? 'Connecting…' : actions.reconnect ? 'Connect Patreon again' : 'Connect Patreon'}
       </button>}
       {actions.join && <a href={safeJoinUrl(patreon.join_url)} target="_blank" rel="noopener noreferrer" className={LINK}>
@@ -128,7 +125,7 @@ export function PatreonAccessActions({ state, compact = false }) {
       <button type="button" className={BTN + ' inline-flex items-center gap-2'} disabled={busy} onClick={() => load()}>
         <RefreshCw className="h-4 w-4" aria-hidden="true" />Refresh
       </button>
-      {!compact && actions.disconnect && <button type="button" className={BTN} disabled={busy || !canManage} onClick={disconnect}>
+      {!compact && actions.disconnect && <button type="button" className={BTN} disabled={busy} onClick={disconnect}>
         Disconnect
       </button>}
     </div>
@@ -139,15 +136,14 @@ export function PatreonAccessActions({ state, compact = false }) {
       </a>
       <p className="text-xs text-content-muted">Approve LDS on Patreon, then type the code shown there below. This link expires after a few minutes.</p>
     </div>}
-    {askCode && <ConfirmCode busy={busy} disabled={!canManage} onConfirm={confirm} />}
-    {!canManage && (actions.connect || askCode) && <p className="text-xs text-content-muted">{ADMIN_HINT}</p>}
+    {askCode && <ConfirmCode busy={busy} onConfirm={confirm} />}
     {error && <p role="alert" className="text-sm text-amber-500">{error}</p>}
   </div>;
 }
 
 /* Plugins → Purchases: the membership card. */
-export default function PatreonCard({ adminToken = '' }) {
-  const state = usePatreonAccess(adminToken);
+export default function PatreonCard() {
+  const state = usePatreonAccess();
   const { access } = state;
   const patreon = access?.patreon;
   if (access?.status === 'not_configured') return null;

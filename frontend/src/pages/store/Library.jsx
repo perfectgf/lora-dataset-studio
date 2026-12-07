@@ -36,26 +36,25 @@ export function LibraryContents({ library, products = [], busy, onPlan }) {
   </div>;
 }
 
-export default function Library({ catalog, refresh = 0, onChanges, onPlan, adminToken = '', initialPluginId = '' }) {
+export default function Library({ catalog, refresh = 0, onChanges, onPlan, initialPluginId = '' }) {
   const [library, setLibrary] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pluginId, setPluginId] = useState(initialPluginId);
   const [licenseKey, setLicenseKey] = useState('');
   const [checkout, setCheckout] = useState(null);
-  const options = useMemo(() => ({ headers: adminToken ? { 'X-LDS-Plugin-Admin': adminToken } : {} }), [adminToken]);
   const products = useMemo(() => (catalog?.products || []).filter((product) =>
     (product.recommended || product.releases?.[0])?.price?.kind === 'paid'), [catalog]);
   const selected = products.some((product) => product.id === pluginId) ? pluginId : products[0]?.id || '';
 
   const load = useCallback(async (signal) => {
     try {
-      const value = await apiFetch(`${ENDPOINT}/library`, { ...options, signal });
+      const value = await apiFetch(`${ENDPOINT}/library`, { signal });
       if (!signal?.aborted) { setLibrary(value); setError(''); }
     } catch (failure) {
       if (!signal?.aborted) { setLibrary({ status: 'unavailable', items: [] }); setError(failure.message || 'The library could not be refreshed.'); }
     }
-  }, [options]);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     load(controller.signal);
@@ -66,7 +65,7 @@ export default function Library({ catalog, refresh = 0, onChanges, onPlan, admin
     setBusy(true); setError(''); setCheckout(null);
     try {
       const result = await apiFetch(`${ENDPOINT}/${path}`, {
-        method: 'POST', headers: { ...options.headers, 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
         body: JSON.stringify(payload),
       });
       if (result.status === 'not_configured') { setLibrary(result); return; }
@@ -90,12 +89,11 @@ export default function Library({ catalog, refresh = 0, onChanges, onPlan, admin
     act('activate', { plugin_id: selected, license_key: key });
   };
   const unavailable = !library || ['not_configured', 'unavailable'].includes(library.status);
-  const canManage = library?.can_manage !== false;
   // The license-key library exists only where an operator configured it. Without
   // it, the card would say "not connected" right under an active Patreon membership.
   const licenseLibrary = library && library.status !== 'not_configured';
   return <div className="space-y-4">
-  <PatreonCard adminToken={adminToken} />
+  <PatreonCard />
   {licenseLibrary && <section aria-label="Plugin purchase library" className="space-y-4 rounded-xl border border-border bg-surface p-5">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-semibold">Your plugin library</h2>
@@ -108,7 +106,7 @@ export default function Library({ catalog, refresh = 0, onChanges, onPlan, admin
     {unavailable && <p role="status" className="text-sm text-content-muted">{library?.message || (!library ? 'Loading your library…' : 'The purchase service is unavailable. Existing installations are unaffected.')}</p>}
     {library?.status === 'not_connected' && <div className="space-y-2">
       <p className="text-sm text-content-muted">Connect this installation to view purchases or activate an existing license.</p>
-      <button type="button" className={BTN} disabled={busy || !canManage} onClick={() => act('connect', {})}>Connect this installation</button>
+      <button type="button" className={BTN} disabled={busy} onClick={() => act('connect', {})}>Connect this installation</button>
     </div>}
     <LibraryContents library={library} products={catalog?.products} busy={busy} onPlan={onPlan} />
     {!unavailable && products.length > 0 && <form onSubmit={activate} className="space-y-3 border-t border-border pt-4">
@@ -126,10 +124,10 @@ export default function Library({ catalog, refresh = 0, onChanges, onPlan, admin
           className="mt-1 block min-h-10 w-full rounded-md border border-border bg-surface px-3 py-2" />
       </label>
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={busy || !selected || !licenseKey.trim() || !canManage} className={BTN + ' inline-flex items-center gap-2'}>
+        <button type="submit" disabled={busy || !selected || !licenseKey.trim()} className={BTN + ' inline-flex items-center gap-2'}>
           <KeyRound className="h-4 w-4" aria-hidden="true" />Activate license
         </button>
-        <button type="button" disabled={busy || !selected || !canManage} className={BTN + ' inline-flex items-center gap-2'}
+        <button type="button" disabled={busy || !selected} className={BTN + ' inline-flex items-center gap-2'}
           onClick={() => act('checkout', { plugin_id: selected })}>
           <ShoppingBag className="h-4 w-4" aria-hidden="true" />Get purchase link
         </button>
