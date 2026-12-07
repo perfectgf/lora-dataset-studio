@@ -32,6 +32,11 @@ a prebuilt executable launcher. \`start.bat\` finds or downloads a compatible Py
 (3.11–3.12), creates \`.venv\`, installs the requirements, and opens the app at
 \`http://127.0.0.1:5050/\`.
 
+**Linux and macOS (one command):** clone the repository, then run \`./start.sh\`
+in its folder. It uses a Python 3.11 or newer from your PATH, creates \`.venv\`,
+installs the requirements and starts the app at \`http://127.0.0.1:5050/\`
+([details](installation.md#linux-and-macos)).
+
 **Any OS (manual venv):**
 
 \`\`\`
@@ -125,7 +130,8 @@ of running invisibly alongside the first.
   one for you; the core needs 3.11 or newer (Pillow 13), and the optional ML
   extras (insightface, onnxruntime, \`numpy<2\`) publish no wheels after 3.12.
   An installation still on Python 3.10 stops with a message after updating:
-  running \`start.bat\` again rebuilds \`.venv\` on 3.12 and keeps your data.
+  running \`start.bat\` again rebuilds \`.venv\` on 3.12 and keeps your data
+  (\`./start.sh\` does the same on a Python 3.11 or newer from your PATH).
 - **ai-toolkit: Python 3.11 is the safe choice.** On **3.13** its pinned
   \`scipy==1.12.0\` has no wheel, pip falls back to building from source and dies
   on a missing Fortran compiler (measured and reported by strouder, GitHub #19).
