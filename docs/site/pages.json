@@ -148,6 +148,12 @@
           "description": "Run the whole studio on a rented NVIDIA GPU with RunPod and reach it from any browser, with your datasets on a network volume that survives pod restarts."
         },
         {
+          "source": "docs/guide/vast.md",
+          "nav_label": "vast.ai",
+          "title": "Run LoRA Dataset Studio on a rented vast.ai GPU with LDS Cloud",
+          "description": "Run the whole studio, LoRA training included, on one rented NVIDIA GPU from LDS itself: LDS Cloud rents it with your vast.ai account, installs LDS and opens it. Costs, stop or destroy, backup and safety."
+        },
+        {
           "source": "docs/guide/migrate-to-v2.md",
           "nav_label": "Migrate to V2",
           "title": "Move an existing LoRA Dataset Studio installation to V2",

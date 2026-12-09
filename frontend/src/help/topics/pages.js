@@ -359,6 +359,13 @@ export const PAGE_TOPICS = [
     ['first steps', 'getting started', 'setup', 'install', 'dataset', 'plugins',
      'no plugins', 'open LDS', 'prepare tools'],
     '/setup', 'getting-started', 'the-setup-wizard'),
+  // LDS Cloud: what "In the cloud", Setup's other first answer, opens.
+  { id: 'page-lds-cloud', kind: 'page', title: 'LDS Cloud (run LDS on a rented GPU)',
+    keywords: ['lds cloud', 'cloud', 'rent', 'rent a gpu', 'rented gpu', 'vast', 'vast.ai',
+      'no gpu', 'without a gpu', 'remote gpu', 'in the cloud', 'where will lds run',
+      'open the machine', 'stop the machine', 'destroy the machine', 'credit', 'vast api key'],
+    guide: { chapter: 'getting-started', anchor: 'lds-cloud-run-lds-on-a-rented-gpu' },
+    app: { route: '/lds-cloud' } },
   setupStep('setup-comfyui', 'comfyui', 'Set up ComfyUI & download the Klein model',
     ['comfyui', 'klein', 'local engine', 'download model', 'weights', 'unet', 'vae',
      'text encoder', 'studio', 'test studio', 'not installed', 'install klein',

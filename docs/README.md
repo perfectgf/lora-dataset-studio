@@ -24,6 +24,7 @@
 | [Migrate to V2](guide/migrate-to-v2.md) | Upgrade a V1 Git installation while preserving data |
 | [Docker guide](guide/docker.md) | GPU-container CLI, storage, existing ComfyUI data, UID/GID, DNS, updates, resources and limits |
 | [RunPod guide](guide/runpod.md) | Running the whole studio on a rented GPU pod: registry push, template fields, network volume, the forced access token and the limits |
+| [vast.ai guide](guide/vast.md) | Running the whole studio, LoRA training included, on one rented [vast.ai](https://cloud.vast.ai/?ref_id=683073) GPU with LDS Cloud, from LDS itself: start, costs, stop or destroy, backup and safety |
 | [Extensions guide](guide/extensions.md) | Optional local packages under `backend/extensions/`: the `register(app, csrf)` contract, the manifest, the trust model and why the folder can never ship |
 | [Settings reference](guide/settings-reference.md) | Every UI setting, dependency, model location, environment override and `config.json` key |
 | [Network access and privacy](guide/network-access.md) | External connections, optional usage statistics and public-access configuration |

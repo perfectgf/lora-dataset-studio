@@ -7,6 +7,7 @@ export const CORE_GUIDE_ANCHORS = {
     "supported-python-versions-python-versions",
     "if-hugging-face-downloads-fail-hf-downloads",
     "the-setup-wizard",
+    "lds-cloud-run-lds-on-a-rented-gpu",
     "around-the-app"
   ],
   "using-the-app": [
