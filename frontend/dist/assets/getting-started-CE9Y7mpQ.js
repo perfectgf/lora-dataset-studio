@@ -23,6 +23,9 @@ pipeline behind one UI.
 You can start API-only and add the local tools later — features light up
 automatically when their tool is detected.
 
+The full local column also runs on a rented GPU, with nothing heavy installed on
+your computer: see **LDS Cloud** below.
+
 ## First launch
 
 **Windows (one command):** download \`LoRA-Dataset-Studio-windows.zip\` from the
@@ -164,7 +167,12 @@ The training failure panel now recognises this case and says so.
 
 ## The Setup wizard
 
-On first launch, **Open LDS** opens the dataset workspace. You can create a
+On first launch, Setup first asks **Where will LDS run?** **On this computer**
+uses this computer's NVIDIA GPU: Setup installs ComfyUI and the models here, and
+continues with the goals below. **In the cloud** opens **LDS Cloud**, described
+in the next section.
+
+On this computer, **Open LDS** opens the dataset workspace. You can create a
 dataset, import your images, edit captions and export it without installing a
 plugin or downloading a model. Completing this step saves the setup state so
 later visits return to the application.
@@ -209,6 +217,65 @@ If something that worked stops working, the setup notice names it and links to
 the relevant check. A tool that was never installed is not a regression, and a
 stopped ComfyUI or Ollama can be started only when you need it.
 
+## LDS Cloud: run LDS on a rented GPU
+
+**LDS Cloud** runs the whole studio on one GPU rented from
+[vast.ai](https://cloud.vast.ai/?ref_id=683073), and you use it from your
+browser: datasets, captioning, the Studio with ComfyUI, and LoRA training on the
+same machine. LDS rents the machine with your own vast.ai account, installs
+itself on it and opens it for you. This computer needs no GPU, and nothing heavy
+is installed on it.
+
+**Start.** Answer **In the cloud** to Setup's first question, or open **LDS
+Cloud** from the side menu at any time. The page walks you through five steps,
+one at a time:
+
+1. **What you get**: the studio on an RTX 4090 or 5090, what it costs and where
+   your work lives. **Get started** moves on.
+2. **Your vast.ai account**: **Create my vast.ai account**, then **Add credit**.
+3. **Connect LDS to your account**: open **Keys** in the vast.ai console, create
+   a key, paste it and press **Connect**. LDS saves it as \`VAST_API_KEY\`, the key
+   Cloud training also uses: if you already set it there, this step is done.
+4. **Choose your machine**: **Find machines** lists the three best offers of the
+   moment (a 24 GB GPU, a reliable host, a fast connection), each with its price
+   per hour, disk included, and an estimate for two hours with the first
+   downloads. **Rent this machine**, then **Rent now** confirms the price.
+5. **Your machine**: the page follows it while it starts and installs LDS, about
+   five minutes the first time, then offers **Open LDS Cloud**, **Stop**,
+   **Start again** and **Destroy…**.
+
+**Cost and billing.** vast.ai bills your own account from prepaid credit, from
+$5 by card or crypto; LDS never handles a payment. A machine costs about $0.45
+to $0.55 per hour while it runs, plus the data its first session downloads.
+**Stop** keeps everything on the machine and costs only its disk, about $1 a
+day. **Destroy** erases the machine and ends every charge. Below $2 of credit,
+the page warns you to add some before renting.
+
+**Open the machine.** **Open LDS Cloud** opens the machine's LDS in a new tab,
+already signed in. The first time, the browser warns about the machine's own
+certificate: choose **Advanced**, then continue to the site. The link signs you
+in: do not share it. On the machine, LDS works as on your own computer: open
+**Setup** there and install what you need.
+
+**Back up before you destroy.** Your work lives on the machine. Before
+**Destroy**, open the machine's LDS, choose **Datasets → Back up everything**
+with **Include trained LoRAs** checked, and download the archive; **Import
+backup** restores it on your next machine. A stopped machine is not storage: if
+someone rents its GPU meanwhile, it starts again only once that GPU is free.
+
+**Safety.** The key stays on this computer, in LDS's secrets: it is never stored
+with the machine, shown again or written to a log. LDS rents one machine per
+installation, labels it \`ldscloud-…\`, and stops, starts or destroys only that
+machine, by the id it stored. It never touches the other machines of your
+account. Renting and destroying always ask you to confirm.
+
+**Limits.** One machine per installation: destroy it before renting another.
+Offers change quickly, so a machine can be taken between the list and **Rent
+now**; LDS then asks you to choose another. A host's network decides how long
+the first downloads take. The machine's own LDS does not offer LDS Cloud. The
+[vast.ai guide](https://github.com/perfectgf/lora-dataset-studio/blob/v2/docs/guide/vast.md)
+has more details and a measured session.
+
 ## Around the app
 
 - **Datasets** — the home tab and your **library**: photo tiles of every
@@ -220,6 +287,8 @@ stopped ComfyUI or Ollama can be started only when you need it.
   one (▶), and download the LoRA (appears once ai-toolkit or a [vast.ai](https://cloud.vast.ai/?ref_id=683073) key is set).
 - **Test Studio** — grid-test a trained LoRA across checkpoints and strengths,
   vote, and rank (appears once ComfyUI is reachable).
+- **LDS Cloud** — run the whole studio on a rented GPU: rent the machine, open
+  it, stop it or destroy it (absent from the LDS of a machine it rented).
 - **Guide** — this manual.
 - **Setup** — the guided wizard, re-runnable anytime.
 - **Settings** — everything the wizard configures, plus server, updates,
