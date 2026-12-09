@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-08-lds-cloud', date: '2026-12-08',
+    title: 'Run LDS on a rented GPU, chosen at Setup',
+    blurb: 'Setup now asks first where LDS runs: on this computer, or in the cloud. In the cloud, LDS rents a GPU on vast.ai for you (about $0.50 per hour), installs itself there and opens it in your browser, with nothing heavy installed on this computer. The LDS Cloud page then starts, stops or destroys the machine.',
+    to: '/setup?step=welcome',
+  },
+  {
     id: '2026-12-07-plugin-access', date: '2026-12-07',
     title: 'Manage plugins with your LDS session',
     blurb: 'Install and update plugins without a separate administrator token, including over your local network or through Docker. Plugin changes use the same access controls as the rest of LDS.',
