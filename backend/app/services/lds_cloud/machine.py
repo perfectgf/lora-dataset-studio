@@ -1,0 +1,119 @@
+"""The one machine this installation rented, remembered in the plugin's own data folder.
+
+The record holds the vast.ai id and label, what the offer said, and the pinned certificate of the
+machine's portal. It never holds a key or a token: the portal token is read from vast.ai each time.
+"""
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+from . import vast
+
+RECORD = 'machine.json'
+_lock = threading.Lock()
+
+
+def _path(data_dir):
+    return Path(data_dir) / RECORD
+
+
+def load(data_dir):
+    try:
+        with open(_path(data_dir), encoding='utf-8') as fh:
+            record = json.load(fh)
+        return record if isinstance(record, dict) and str(record.get('id') or '').isdigit() else None
+    except (OSError, ValueError):
+        return None
+
+
+def save(data_dir, record):
+    path = _path(data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(record, fh, indent=1)
+    os.replace(tmp, path)
+
+
+def forget(data_dir):
+    try:
+        _path(data_dir).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def phase(inst, answers):
+    """What the page says about the machine: starting, installing, ready, stopped or failed."""
+    actual = str(inst.get('actual_status') or '').lower()
+    intended = str(inst.get('intended_status') or inst.get('next_state') or '').lower()
+    if actual == 'running':
+        return 'ready' if answers else 'installing'
+    if actual in ('exited', 'stopped', 'offline') and intended == 'stopped':
+        return 'stopped'
+    if actual in ('exited', 'error') and intended == 'running':
+        return 'failed'
+    if intended == 'stopped':
+        return 'stopping'
+    return 'starting'
+
+
+def view(key, data_dir, *, probe=True):
+    """The page's view of the remembered machine, or None. A machine destroyed elsewhere is forgotten."""
+    with _lock:
+        record = load(data_dir)
+        if record is None:
+            return None
+        inst = vast.instance(key, record['id'])
+        if inst is None:
+            forget(data_dir)
+            return {'id': record['id'], 'phase': 'gone'}
+        answers = False
+        if probe and str(inst.get('actual_status') or '').lower() == 'running':
+            answers, pem = vast.lds_answers(inst, record.get('pem'))
+            if pem and pem != record.get('pem'):
+                record['pem'] = pem
+                save(data_dir, record)
+        current = phase(inst, answers)
+        if current == 'ready' and not record.get('ready_at'):
+            record['ready_at'] = time.time()
+            save(data_dir, record)
+        hourly = inst.get('dph_total')
+        return {'id': record['id'], 'label': record.get('label'), 'phase': current,
+                'gpu': inst.get('gpu_name') or record.get('gpu'),
+                'per_hour': round(float(hourly), 3) if isinstance(hourly, (int, float)) else record.get('per_hour'),
+                'where': inst.get('geolocation') or record.get('where') or '',
+                'rented_at': record.get('rented_at'),
+                'ready_after': (round(record['ready_at'] - record['rented_at'])
+                                if record.get('ready_at') and record.get('rented_at') else None),
+                'message': str(inst.get('status_msg') or '')[:160] if current in ('starting', 'failed') else ''}
+
+
+def rent(key, data_dir, offer):
+    """Rent the offer the person confirmed and remember the machine. One machine per installation."""
+    with _lock:
+        if load(data_dir) is not None:
+            raise vast.VastError('A machine is already rented from this LDS. Destroy it before renting another.', 409)
+        label = vast.new_label()
+        try:
+            machine_id = vast.rent(key, offer['id'], label)
+        except vast.VastError as exc:
+            if exc.status != 504:
+                raise
+            machine_id = vast.find_by_label(key, label)
+            if machine_id is None:
+                raise vast.VastError('vast.ai did not confirm the rental. Check the vast.ai console before '
+                                     'trying again.', 504)
+        record = {'id': machine_id, 'label': label, 'rented_at': time.time(), 'gpu': offer.get('gpu'),
+                  'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id')}
+        save(data_dir, record)
+        return record
+
+
+def remembered(data_dir):
+    """The record, for actions that need the id. Raises when there is none."""
+    record = load(data_dir)
+    if record is None:
+        raise vast.VastError('No machine is rented from this LDS.', 404)
+    return record

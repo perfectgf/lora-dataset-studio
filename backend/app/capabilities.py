@@ -2440,6 +2440,12 @@ def _probe_training_captioner():
     return aitoolkit, probe_joycaption(aitoolkit)
 
 
+def cloud_machine() -> bool:
+    """True on a machine LDS Cloud rented: its installer sets LDS_CLOUD_MACHINE=1 in LDS's
+    own environment. That LDS is the cloud already, so it never offers to rent one."""
+    return os.environ.get('LDS_CLOUD_MACHINE') == '1'
+
+
 def probe_startup() -> dict:
     """Publish tool presence before unrelated model and ML checks finish.
 
@@ -2469,6 +2475,7 @@ def probe_startup() -> dict:
         },
         'training_visible': aitoolkit['ok'],
         'studio_visible': comfy['ok'],
+        'cloud_machine': cloud_machine(),
     }
 
 
@@ -2825,6 +2832,7 @@ def _probe_uncached():
         # quotes this string's list instead of keeping its own copy.
         'training_visible': aitoolkit['ok'],
         'studio_visible': comfy['ok'],
+        'cloud_machine': cloud_machine(),
     }
 
     return caps

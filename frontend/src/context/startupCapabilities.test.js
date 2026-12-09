@@ -34,6 +34,11 @@ test('tool presence opens Training and Studio while optional checks stay pending
   assert.equal(initial.comfyui.reachable, false)
 })
 
+test('a machine LDS Cloud rented is known from the startup answer', () => {
+  assert.equal(mergeStartupCapabilities(initial, { ...startup, cloud_machine: true }, false).cloud_machine, true)
+  assert.equal(mergeStartupCapabilities(initial, startup, false).cloud_machine, false)
+})
+
 test('a late startup response never overwrites a complete or forced snapshot', () => {
   const complete = { ...initial, configured: true, engines: { klein: true } }
   assert.equal(mergeStartupCapabilities(complete, startup, true), complete)

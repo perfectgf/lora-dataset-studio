@@ -64,12 +64,14 @@ const LINK = 'components/common/VastLink.jsx'
 /* The two "create an account" moments of the product. */
 const SIGNUP_SURFACES = ['../../bundled/cloud_training/frontend/settings/CloudTrainingGroup.jsx',
   '../../bundled/cloud_training/frontend/setup/CloudSignupNote.jsx']
+// Pending maintainer decision: LDS Cloud's page joins SIGNUP_SURFACES when its SIGNUP_DISCLOSURE is on.
+const CLOUD_PAGE = 'pages/LdsCloudPage.jsx'
 /* Every file that may import the referral module (build a URL), and every file
    that may render <VastLink>. Extend on purpose, never by accident. */
 const MODULE_IMPORTERS = [DISCLOSURE, LINK, 'plugins/runtimeHost.jsx', 'plugins/guideContent.js',
-  ...SIGNUP_SURFACES, '../../bundled/cloud_training/frontend/CloudRunsHub.jsx'].sort()
+  ...SIGNUP_SURFACES, '../../bundled/cloud_training/frontend/CloudRunsHub.jsx', CLOUD_PAGE].sort()
 const LINK_USERS = ['../../bundled/cloud_training/frontend/settings/CloudTrainingGroup.jsx',
-  '../../bundled/cloud_training/frontend/CloudRunsHub.jsx'].sort()
+  '../../bundled/cloud_training/frontend/CloudRunsHub.jsx', CLOUD_PAGE].sort()
 
 test('vastUrl tags any console page with the id; no id → the plain page; the sign-up link is the root', () => {
   assert.equal(vastUrl('/', ''), VAST_CONSOLE_URL)

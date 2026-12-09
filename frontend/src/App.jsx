@@ -1,7 +1,7 @@
 import PluginSlot from './plugins/PluginSlot.jsx'
 import { Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { HashRouter, Routes, Route, Navigate, Outlet, NavLink, useLocation } from 'react-router'
-import { Archive, ArrowUp, CircleHelp, Dumbbell, FlaskConical, FolderOpen, Images, LayoutGrid, Loader2, Menu, PanelLeftClose, PanelLeftOpen, Puzzle, Settings, X } from 'lucide-react'
+import { Archive, ArrowUp, CircleHelp, Cloud, Dumbbell, FlaskConical, FolderOpen, Images, LayoutGrid, Loader2, Menu, PanelLeftClose, PanelLeftOpen, Puzzle, Settings, X } from 'lucide-react'
 import { apiFetch, postJson } from './api/fetchClient'
 import { JobsProvider } from './context/JobsContext'
 import { ToastProvider, useToast } from './components/common/Toast'
@@ -28,6 +28,7 @@ const SettingsPage = lazyPage(() => import('./pages/SettingsPage'))
 const SetupPage = lazyPage(() => import('./pages/SetupPage'))
 const GuidePage = lazyPage(() => import('./pages/GuidePage'))
 const CloudRunsPage = lazyPage(() => import('./pages/CloudRunsPage'))
+const LdsCloudPage = lazyPage(() => import('./pages/LdsCloudPage'))
 const GalleryPage = lazyPage(() => import('./pages/GalleryPage'))
 const PluginsPage = lazyPage(() => import('./pages/PluginsPage'))
 const PluginSettingsPage = lazyPage(() => import('./pages/PluginSettingsPage'))
@@ -328,6 +329,9 @@ function NavBar() {
       {/* Bank sits right after Datasets: it FEEDS them (triage a big unsorted
           folder, then promote the keepers into a dataset). */}
       {entry('/bank', Archive, 'Bank')}
+      {/* LDS Cloud: run the whole studio on a rented GPU. Listed everywhere Setup offers it,
+          that is everywhere except on a machine LDS Cloud itself rented. */}
+      {!caps.cloud_machine && entry('/lds-cloud', Cloud, 'LDS Cloud')}
       {/* Unified runs hub (cloud + local history) — useful as soon as ANY
           training path exists, not just the cloud one. */}
       {(caps.cloud_training || caps.training_visible) && entry('/cloud', Dumbbell, 'Runs', activity.running && (
@@ -743,6 +747,7 @@ function AppInner() {
             <Route path="/studio" element={<StudioPage />} />
             <Route path="/dataset/studio/:id" element={<StudioPage />} />
             <Route path="/cloud" element={<CloudRunsPage />} />
+            <Route path="/lds-cloud" element={<LdsCloudPage />} />
             <Route path="/gallery" element={<GalleryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/settings/:section" element={<SettingsPage />} />

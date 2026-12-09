@@ -8,5 +8,7 @@ export function mergeStartupCapabilities(previous, startup, fullSnapshotReceived
     aitoolkit: { ...previous.aitoolkit, ...startup.aitoolkit },
     training_visible: startup.training_visible,
     studio_visible: startup.studio_visible,
+    // A machine LDS Cloud rented: Setup must not ask where LDS runs, even before the full answer.
+    cloud_machine: Boolean(startup.cloud_machine),
   }
 }

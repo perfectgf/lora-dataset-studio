@@ -8,6 +8,9 @@ def register_blueprints(app, csrf):
         except ImportError:
             continue  # blueprint not built yet (earlier phases)
         app.register_blueprint(mod.bp)
+    # Imported outright: a broken LDS Cloud fails the boot instead of losing its API.
+    from .lds_cloud import bp as lds_cloud_bp
+    app.register_blueprint(lds_cloud_bp)
     from ..plugins.routes import bp as plugins_bp
     app.register_blueprint(plugins_bp)
     from ..plugins.store.member_previews import bp as member_previews_bp
