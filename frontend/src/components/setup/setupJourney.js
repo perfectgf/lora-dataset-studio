@@ -17,6 +17,22 @@ export const IMAGE_PLACES = [
   { id: 'api', title: 'API', description: 'An online service. Needs an account or an API key.' },
 ]
 
+// Where LDS itself runs, asked before the goals: this computer continues with
+// the goals, the cloud opens the LDS Cloud page.
+export const CLOUD_PATH = '/lds-cloud'
+export const RUN_PLACES = [
+  { id: 'here', title: 'On this computer', icon: 'computer',
+    description: 'Uses this computer’s NVIDIA GPU. Setup installs ComfyUI and the models here.' },
+  { id: 'cloud', title: 'In the cloud', icon: 'cloud',
+    description: 'No GPU needed. LDS rents one on vast.ai (about $0.50 per hour) and installs itself there. Nothing heavy is installed on this computer.' },
+]
+
+// Whether Setup first asks where LDS runs: not once a plan is under way or "on this
+// computer" was answered in this visit, and never on a machine LDS Cloud rented.
+export function asksWhereLdsRuns({ journey = null, answered = false, caps = null } = {}) {
+  return !journey && !answered && !caps?.cloud_machine
+}
+
 // Both servers are external apps LDS talks to; the choice is saved in config.
 export const CAPTION_SERVICES = [
   { id: 'ollama', title: 'Ollama' },

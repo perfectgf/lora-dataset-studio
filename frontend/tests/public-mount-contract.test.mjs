@@ -53,10 +53,15 @@ test('an OFF engine is excluded from execution while its stored preference survi
 })
 
 test('first setup renders the core choice without an install prerequisite', () => {
+  // The first question is where LDS runs; on this computer, the goals follow.
   const html = mount(SetupStart, {}, '/setup')
-  assert.match(html, /Your dataset workspace is ready/)
-  assert.match(html, /Open LDS/)
+  assert.match(html, /Where will LDS run\?/)
+  assert.match(html, /On this computer/)
+  assert.match(html, /In the cloud/)
   assert.doesNotMatch(html, /Install everything|Image generation.*Step 1 of 5|Python 3\.14/)
+  const dataset = mount(SetupStart, {}, '/setup?goal=dataset')
+  assert.match(dataset, /Open LDS/)
+  assert.doesNotMatch(dataset, /Where will LDS run|Install everything|Image generation.*Step 1 of 5|Python 3\.14/)
 })
 
 test('completing the dataset setup posts only the core goal', async () => {

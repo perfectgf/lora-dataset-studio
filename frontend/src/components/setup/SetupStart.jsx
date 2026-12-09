@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, Circle, Dna, ImagePlus, Images, Loader2, Puzzle, ScanText } from 'lucide-react'
+import { ArrowRight, Check, Circle, Cloud, Dna, ImagePlus, Images, Loader2, Monitor, Puzzle, ScanText } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { apiFetch } from '../../api/fetchClient'
 import { useCapabilities } from '../../context/CapabilitiesContext'
 import { productReadiness } from '../../plugins/readiness'
 import { HelpBadge } from '../../help/HelpMode'
 import { completeCoreSetup } from './completeCoreSetup'
-import { CAPTION_SERVICES, deriveJourney, journeyProducts, localJourneyPath, normalizeJourney, SETUP_GOALS } from './setupJourney'
+import { asksWhereLdsRuns, CAPTION_SERVICES, CLOUD_PATH, deriveJourney, journeyProducts, localJourneyPath,
+  normalizeJourney, RUN_PLACES, SETUP_GOALS } from './setupJourney'
 import { saveSetupJourney, useSetupJourney } from './useSetupJourney'
 import SetupJourneyChoices from './SetupJourneyChoices'
 
 const PRIMARY = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-gradient-primary px-5 py-2.5 text-left text-sm font-semibold text-gray-950 disabled:opacity-50'
 const SECONDARY = 'inline-flex min-h-10 items-center justify-center rounded-lg border border-border-strong px-3 py-2 text-sm text-content hover:bg-surface-raised disabled:opacity-50'
-const ICONS = { images: Images, captions: ScanText, generate: ImagePlus, plugins: Puzzle }
+const ICONS = { images: Images, captions: ScanText, generate: ImagePlus, plugins: Puzzle, computer: Monitor, cloud: Cloud }
 
 /** Guide the next action; existing installers still own downloads and consent. */
 export default function SetupStart({ onTools, onRecheck, scanned = false, detecting = false, scanProblem = '', runtimeReadiness = null,
@@ -25,6 +26,11 @@ export default function SetupStart({ onTools, onRecheck, scanned = false, detect
   const saved = useSetupJourney()
   const journey = fromQuery || saved
   const [selected, setSelected] = useState('dataset')
+  // Where LDS runs comes first, once per visit; a plan under way already answered it.
+  // A machine LDS Cloud rented is the answer itself: it never asks. The startup
+  // capabilities carry that fact, and a first launch reaches Setup only once they arrived.
+  const [here, setHere] = useState(Boolean(journey))
+  const askWhere = asksWhereLdsRuns({ journey, answered: here, caps })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [storageWarning, setStorageWarning] = useState(false)
@@ -116,11 +122,23 @@ export default function SetupStart({ onTools, onRecheck, scanned = false, detect
         <Dna aria-hidden="true" className="h-8 w-8 text-primary" />
         <HelpBadge topic="setup-first-steps" />
       </div>
-      <h1 className="mt-6 text-2xl font-bold text-content">{journey ? plan.title : 'What would you like to do with LDS?'}</h1>
-      {!journey && <p className="mt-2 text-sm text-content-muted">Your dataset workspace is ready. Pick what to set up first; the rest can wait.</p>}
+      <h1 className="mt-6 text-2xl font-bold text-content">{journey ? plan.title
+        : askWhere ? 'Where will LDS run?' : 'What would you like to do with LDS?'}</h1>
+      {!journey && !askWhere && <p className="mt-2 text-sm text-content-muted">Your dataset workspace is ready. Pick what to set up first; the rest can wait.</p>}
     </header>
 
-    {!journey ? <>
+    {askWhere ? <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="Where LDS runs">
+      {RUN_PLACES.map(place => {
+        const Icon = ICONS[place.icon]
+        return <button type="button" key={place.id} disabled={busy}
+          onClick={() => place.id === 'cloud' ? follow(CLOUD_PATH) : setHere(true)}
+          className="flex min-h-28 min-w-0 items-start gap-3 rounded-xl border border-border bg-surface p-4 text-left hover:border-primary focus-visible:outline-primary disabled:opacity-50">
+          <Icon className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-content">{place.title}</span>
+            <span className="mt-1 block text-xs leading-relaxed text-content-muted">{place.description}</span></span>
+        </button>
+      })}
+    </div> : !journey ? <>
       <div className="grid gap-3 sm:grid-cols-2" aria-label="Choose your first goal">
         {SETUP_GOALS.map(goal => {
           const Icon = ICONS[goal.icon]

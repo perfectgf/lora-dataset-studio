@@ -99,7 +99,9 @@ export default function SetupHealthNotice() {
           alreadyRedirected: !!sessionStorage.getItem(SETUP_REDIRECT_KEY),
         })) {
           sessionStorage.setItem(SETUP_REDIRECT_KEY, '1')
-          current.navigate('/setup', { replace: true })
+          // A first launch starts on the guided setup, whose first question is
+          // where LDS runs. A pending Docker choice stays on the tools overview.
+          current.navigate(pendingDockerChoice ? '/setup' : '/setup?step=welcome', { replace: true })
         }
         return
       }
