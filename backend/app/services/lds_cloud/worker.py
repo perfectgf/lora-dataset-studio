@@ -31,6 +31,8 @@ SETUP_RETRY_AFTER = 60    # a Setup item that failed during the preparation is t
 POLL = 3                  # while something runs on the machine
 STEP_TIMEOUT = 3 * 3600
 RESTART_TIMEOUT = 300
+HOLD_SECONDS = 15 * 60    # the machine holds its automatic ComfyUI restarts this long after each renewal
+HOLD_EVERY = 5 * 60       # and the preparation renews that hold this often while it runs
 KEEP_BACKUPS = 2
 
 _state_lock = threading.Lock()
@@ -39,7 +41,7 @@ _cache_lock = threading.Lock()
 _cache = {'machine': None, 'link': None, 'until': 0.0}
 _backup_lock = threading.Lock()
 _running = set()
-_last = {'machine': None, 'capture': 0.0, 'backup': 0.0, 'prepare': 0.0}
+_last = {'machine': None, 'capture': 0.0, 'backup': 0.0, 'prepare': 0.0, 'hold': 0.0}
 _wake = threading.Event()
 _thread = None
 
@@ -443,6 +445,34 @@ def _restore(link, backup):
         _wait(link, '/api/backup/full/restore/status', 'restoring your work')
 
 
+def _hold_comfyui(link, force=False):
+    """Hold the machine's automatic ComfyUI restarts while the preparation installs, so ComfyUI
+    restarts once for its node packs instead of in each pause between two Setup items
+    (services/comfyui_restart.py on the machine). Renewed at most every HOLD_EVERY; the machine
+    drops the hold HOLD_SECONDS after the last renewal, should this computer go away. An older
+    machine without it answers 404 and restarts as before."""
+    if not force and time.time() - _last['hold'] < HOLD_EVERY:
+        return
+    _last['hold'] = time.time()
+    link.post_json('/api/cloud-machine/comfyui-hold', {'hold': True, 'seconds': HOLD_SECONDS})
+
+
+def _release_comfyui(link, wait=0):
+    """Let the held restarts go: ComfyUI restarts once, as soon as the machine is idle, if a node
+    pack asked for it. With `wait`, until that restart is over (at most `wait` seconds), so the
+    plugins' restart of LDS that follows does not cut it short."""
+    _last['hold'] = 0.0
+    status_code, _data = link.post_json('/api/cloud-machine/comfyui-hold', {'hold': False})
+    deadline = time.time() + wait
+    while status_code == 200 and time.time() < deadline:
+        status_code, data = link.get_json('/api/setup/comfyui/restart')
+        if status_code != 200 or not isinstance(data, dict):
+            return
+        if not data.get('pending') and data.get('phase') == 'idle':
+            return
+        time.sleep(POLL)
+
+
 def _setup(link, action):
     path = '/api/setup/install/' + urllib.parse.quote(action, safe='')
     status_code, data = link.post_json(path, {})
@@ -451,6 +481,7 @@ def _setup(link, action):
     deadline = time.time() + STEP_TIMEOUT
     while time.time() < deadline:
         time.sleep(POLL)
+        _hold_comfyui(link)
         status_code, data = link.get_json(path + '/status')
         state = (data or {}).get('state') if isinstance(data, dict) else None
         if state == 'success':
@@ -479,7 +510,11 @@ def _plugin(link, plugin_id):
 
 
 def _apply(link):
-    """Restart the machine's LDS with its new plugins and wait until it answers again."""
+    """Restart the machine's LDS with its new plugins and wait until it answers again. ComfyUI
+    restarts just before, once, for the node packs installed so far; the hold then goes on for
+    the plugins' own Setup items."""
+    _release_comfyui(link, wait=RESTART_TIMEOUT)
+    _hold_comfyui(link, force=True)
     _status, health = link.get_json('/api/health')
     boot = (health or {}).get('boot') if isinstance(health, dict) else None
     status_code, data = link.post_json('/api/plugins/apply', {})
@@ -508,6 +543,7 @@ def _model(link, item):
     deadline = time.time() + max(1800, (item.get('bytes') or 0) / 5e6 + 600)
     while time.time() < deadline:
         time.sleep(POLL * 2)
+        _hold_comfyui(link)
         status_code, listing = link.get_json('/api/cloud-machine/models')
         job = next((j for j in (listing or {}).get('jobs') or [] if isinstance(j, dict) and j.get('id') == job_id), None)
         if job and job.get('state') == 'done':
@@ -543,16 +579,20 @@ def prepare(key, record):
         current = profile.load(folder())
     steps, notes = profile.plan(current, _members_allowed(link))
     done = set(record.get('prepared_steps') or [])
+    todo = [step for step in steps if step['id'] not in done]
     failed = []
     installed = set()
     _set('prepare', machine=record['id'], state='running', total=len(steps), current='', notes=notes,
          failed=[], progress=None, message='', done=sum(1 for step in steps if step['id'] in done))
     again = []
     try:
+        if todo:
+            _hold_comfyui(link, force=True)
         for step in steps:
             if step['id'] in done:
                 continue
             _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
+            _hold_comfyui(link)
             try:
                 run_step(link, step, current, installed)
             except StepError as exc:
@@ -568,6 +608,7 @@ def prepare(key, record):
             time.sleep(SETUP_RETRY_AFTER)
         for step in again:                      # one more try, once everything else is in place
             _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
+            _hold_comfyui(link)
             try:
                 run_step(link, step, current, installed)
             except StepError as exc:
@@ -578,6 +619,11 @@ def prepare(key, record):
         _set('prepare', state='paused', current='', progress=None,
              message='The machine stopped answering. LDS goes on when it answers again.')
         return
+    if todo:
+        try:
+            _release_comfyui(link)              # ComfyUI restarts once for the node packs held meanwhile
+        except channel.ChannelError:
+            log.info('LDS Cloud: the machine missed the end of its preparation; its hold lapses by itself')
     machine.note(folder(), record['id'], prepared=True)
     _last['backup'] = time.time()
     _set('prepare', state='done', current='', step=None, key=None, progress=None, message='')

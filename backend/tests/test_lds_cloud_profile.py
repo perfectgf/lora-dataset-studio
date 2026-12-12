@@ -274,6 +274,8 @@ class FakeMachine:
             return 200, {'ok': True, 'profile': snapshot(), 'fingerprint': 'fp-1'}
         if path == '/api/cloud-machine/resolve-queue':
             return 200, {'ok': True, 'jobs': [{'id': 'j9', 'link': 'https://civitai.com/models/1?modelVersionId=11'}]}
+        if path == '/api/setup/comfyui/restart':
+            return 200, {'available': True, 'phase': 'idle', 'pending': False, 'held': False, 'last': None}
         raise AssertionError(path)
 
     def post_json(self, path, body=None, timeout=None):
@@ -325,7 +327,8 @@ def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monke
     monkeypatch.setattr(worker, 'connect', lambda key, record, force=False: fake)
     worker.prepare('k', computer)
     order = [c[1] if c[0] != 'POST' or c[1] != '/api/plugins/store/plan' else 'plan:' + c[2]['id']
-             for c in fake.calls if c[0] in ('POST', 'UPLOAD') and c[1] != '/api/plugins/store/install']
+             for c in fake.calls if c[0] in ('POST', 'UPLOAD')
+             and c[1] not in ('/api/plugins/store/install', '/api/cloud-machine/comfyui-hold')]
     assert order == ['/api/backup/full/restore', '/api/setup/install/face_scoring', 'plan:local.video',
                      '/api/plugins/apply', '/api/setup/install/video_model', '/api/cloud-machine/models']
     assert ('POST', '/api/cloud-machine/models', {'link': 'https://civitai.com/api/download/models/11',
@@ -338,6 +341,36 @@ def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monke
     fake.calls.clear()
     worker.prepare('k', record)                                  # nothing is done twice
     assert [c for c in fake.calls if c[0] in ('POST', 'UPLOAD')] == []
+
+
+def test_the_preparation_restarts_comfyui_at_the_plugins_restart_and_at_its_end_only(computer, monkeypatch):
+    p = full_profile()
+    profile.save(worker.folder(), p)
+    (worker.folder() / profile.BACKUPS).mkdir(parents=True)
+    (worker.folder() / profile.BACKUPS / p['backup']['name']).write_bytes(b'zip')
+    fake = FakeMachine()
+    monkeypatch.setattr(worker, 'connect', lambda key, record, force=False: fake)
+    worker.prepare('k', computer)
+    seen = []
+    for call in fake.calls:
+        if call[:2] == ('POST', '/api/cloud-machine/comfyui-hold'):
+            seen.append('hold' if call[2]['hold'] else 'release')
+        elif call[:2] == ('GET', '/api/setup/comfyui/restart'):
+            seen.append('wait for the restart')
+        elif call[0] == 'POST' and call[1] in ('/api/setup/install/face_scoring', '/api/plugins/apply',
+                                                '/api/setup/install/video_model'):
+            seen.append(call[1])
+    assert seen == ['hold', '/api/setup/install/face_scoring', 'release', 'wait for the restart', 'hold',
+                    '/api/plugins/apply', '/api/setup/install/video_model', 'release']
+
+
+def test_the_computer_holds_the_machine_comfyui_restarts(client, monkeypatch):
+    monkeypatch.delenv('LDS_CLOUD_MACHINE', raising=False)
+    assert client.post('/api/cloud-machine/comfyui-hold', json={'hold': True}).status_code == 404
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    held = client.post('/api/cloud-machine/comfyui-hold', json={'hold': True, 'seconds': 900}).get_json()
+    assert held['ok'] is True and held['held'] is True
+    assert client.post('/api/cloud-machine/comfyui-hold', json={'hold': False}).get_json()['held'] is False
 
 
 def test_waiting_links_are_answered_here_and_the_key_stays_here(computer, monkeypatch):
