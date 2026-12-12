@@ -85,6 +85,15 @@ def test_a_process_that_reported_no_exception_is_read_from_its_exit_code():
                     "'std::bad_alloc'", -6)['reason'] == 'training_ram_out_of_memory'
     # An ordinary exit code with nothing in the log proves nothing.
     assert classify(startup, 1) is None
+    # A traceback the run survived (a reader thread at start, seen in real
+    # Windows logs) does not hide the signal that ended it...
+    survived = ('Exception in thread Thread-2 (_readerthread):\nTraceback (most recent call '
+                "last):\nUnicodeDecodeError: 'utf-8' codec can't decode byte 0x82\n" + startup)
+    assert classify(survived, -9)['reason'] == 'training_process_killed'
+    # ...while ai-toolkit's own report of the fatal exception outweighs a crash
+    # of the interpreter on its way out.
+    oom = _run_py_failure('torch.OutOfMemoryError: CUDA out of memory')
+    assert classify(oom, 3221225477)['reason'] == 'training_gpu_out_of_memory'
 
 
 def test_unknown_stays_unknown_and_a_clean_exit_has_no_cause():

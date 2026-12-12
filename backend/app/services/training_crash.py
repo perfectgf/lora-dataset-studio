@@ -14,11 +14,12 @@ out), so it is testable with plain strings.
 
 It reads only what the process itself marked as fatal: from ai-toolkit's last
 "Error running job:" line (run.py prints the exception that ended the job, then
-re-raises it), or else from the last traceback, to the end of the log. A process
-that wrote neither died without a Python exception — killed by the system or
-crashed natively — and its exit code says how. Anything else stays None, which
-the caller reports as `training_process_failed`: unknown is never dressed up as
-a cause.
+re-raises it) to the end of the log, or else from the last traceback when the
+exit code is an ordinary one. A signal or a Windows crash code with no such line
+means the run died without a Python exception — killed by the system or crashed
+natively — and the exit code says how. Anything else stays None, which the
+caller reports as `training_process_failed`: unknown is never dressed up as a
+cause.
 """
 import re
 
@@ -162,17 +163,13 @@ def _lines(log_text):
     return [line for line in text.split('\n') if line.strip()]
 
 
-def _fatal_region(lines):
-    """From ai-toolkit's last "Error running job:" line, else from the last
-    traceback, to the end. None when the process reported no exception."""
-    for marker in (_FATAL_MARK, _TRACEBACK_MARK):
-        start = None
-        for i, line in enumerate(lines):
-            if marker in line.lower():
-                start = i
-        if start is not None:
-            return '\n'.join(lines[start:])
-    return None
+def _region_from(lines, marker):
+    """From the last line holding `marker` to the end, or None."""
+    start = None
+    for i, line in enumerate(lines):
+        if marker in line.lower():
+            start = i
+    return None if start is None else '\n'.join(lines[start:])
 
 
 def _match(text, reasons=None):
@@ -234,13 +231,20 @@ def classify(log_text, rc) -> dict | None:
     if rc in (0, None):
         return None
     lines = _lines(log_text)
-    region = _fatal_region(lines)
+    ended = _ended_without_exception(rc)
+    # ai-toolkit's own report of the exception that ended the job decides, even
+    # when the interpreter then crashed on its way out. Without one, a signal or
+    # a Windows crash code means no exception ended the run: a traceback above
+    # it is one the run survived (a reader thread, a caught download retry).
+    region = _region_from(lines, _FATAL_MARK)
+    if region is None and ended is None:
+        region = _region_from(lines, _TRACEBACK_MARK)
     if region is None:
         tail = '\n'.join(lines[-_NATIVE_TAIL_LINES:])
         for reason, pattern in _NATIVE_ABORT:
             if pattern.search(tail):
                 return _verdict(reason)
-        return _ended_without_exception(rc)
+        return ended
     reason = _match(region, _RESOURCE_REASONS)
     if reason:
         return _verdict(reason)
