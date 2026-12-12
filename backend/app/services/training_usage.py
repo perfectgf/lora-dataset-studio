@@ -5,10 +5,18 @@ Restarted servers do not invent outcomes for watchers that no longer exist.
 """
 import threading
 
-from ..usage_statistics import finish_operation, operation_context
+from ..usage_statistics import TRAINING_CRASH_REASONS, finish_operation, operation_context
 
 _lock = threading.Lock()
 _runs = {}
+# The error code each crash cause reports under; any other cause is generic.
+_CRASH_CODES = {
+    'training_gpu_out_of_memory': 'out_of_memory',
+    'training_ram_out_of_memory': 'out_of_memory',
+    'training_dependency_missing': 'dependency_missing',
+    'training_model_download_failed': 'unavailable',
+    'training_model_access_denied': 'unavailable',
+}
 
 
 def register(run_token, ticket, *, model_family=None):
@@ -28,7 +36,9 @@ def discard(run_token):
         _runs.pop(run_token, None)
 
 
-def finish(run_token, returncode, *, resume_failed=False):
+def finish(run_token, returncode, *, resume_failed=False, cause=None):
+    """`cause`: the closed reason training_crash.classify read off the log, or
+    None when it proved none (then training_process_failed)."""
     with _lock:
         receipt = _runs.pop(run_token, None)
     if receipt is None:
@@ -39,6 +49,8 @@ def finish(run_token, returncode, *, resume_failed=False):
     elif resume_failed or returncode not in (0, None):
         result, code = 'failed', 'operation_failed'
         reason = 'training_resume_failed' if resume_failed else 'training_process_failed'
+        if not resume_failed and isinstance(cause, str) and cause in TRAINING_CRASH_REASONS:
+            reason, code = cause, _CRASH_CODES.get(cause, 'operation_failed')
     elif returncode == 0:
         result, code, reason = 'completed', 'none', 'none'
     else:

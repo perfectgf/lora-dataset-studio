@@ -8247,21 +8247,45 @@ def _log_tail(path: str, n: int = 30) -> str:
 _ERROR_SCAN_LINES = 200
 
 
-def _crash_payload(log_path, dataset_id, rc) -> dict:
+def _crash_cause(log_path, rc) -> dict | None:
+    """What ended a failed run, read off the end of its log
+    (`training_crash.classify`): {'reason', 'title', 'message'}, or None for a
+    clean exit or when the log proves no cause. Never raises: it runs in the
+    watcher thread."""
+    if rc in (0, None):
+        return None
+    try:
+        from .training_crash import classify
+        return classify(_log_tail(log_path, _ERROR_SCAN_LINES), rc)
+    except Exception:
+        return None
+
+
+def _crash_payload(log_path, dataset_id, rc, cause=None) -> dict:
     """The `training_error` state a crashed local run leaves behind: the tail
     (path-redacted — this text is shown to the user and pasted into public help
-    threads), the excerpt that actually EXPLAINS the failure, and, when the venv
-    says so, the GPU-architecture verdict that turns "exited 1" into something
-    the user can act on. Best-effort throughout: nothing here may raise inside
-    the watcher thread, and an unknown probe adds no key at all."""
+    threads), the excerpt that actually EXPLAINS the failure, the cause it
+    proves (`cause`, from `_crash_cause`) and, when the venv says so, the
+    GPU-architecture verdict that turns "exited 1" into something the user can
+    act on. Best-effort throughout: nothing here may raise inside the watcher
+    thread, and an unknown probe adds no key at all."""
     from ..utils.redact import redact_tokens, redact_user_paths
-    from .training_diagnostics import (extract_error_excerpt, gated_repo_verdict,
-                                       hf_transfer_verdict, interpreter_verdict,
-                                       missing_module_in_log, torch_arch_verdict)
+    from .training_diagnostics import (dependency_repair_command, extract_error_excerpt,
+                                       gated_repo_verdict, hf_transfer_verdict,
+                                       interpreter_verdict, missing_module_in_log,
+                                       torch_arch_verdict)
     wide = _log_tail(log_path, _ERROR_SCAN_LINES)
     payload = {'dataset_id': dataset_id, 'rc': rc,
                'log_tail': redact_tokens(redact_user_paths(_log_tail(log_path)))[-1500:],
                'excerpt': extract_error_excerpt(wide)}
+    if isinstance(cause, dict) and cause.get('reason'):
+        payload['cause'] = {k: cause.get(k, '') for k in ('reason', 'title', 'message')}
+        if cause['reason'] == 'training_dependency_missing':
+            try:
+                payload['cause']['command'] = dependency_repair_command(
+                    cfg.aitoolkit_path('dir'), cfg.aitoolkit_path('venv_python'))
+            except Exception:
+                pass  # the cause stands without its repair line
     # A gated-base refusal is a PROVEN cause with a precise remedy — and 401 and
     # 403 have opposite remedies, which the raw HF sentence conflates.
     try:
@@ -8410,16 +8434,20 @@ def _watch_training(
             if exact_resume_transaction:
                 bridge_reason = _exact_resume_bridge_failure(
                     exact_resume_transaction.get('status_path'), rc)
+            # Read once, before the lock Stop takes: the statistics and the
+            # failure panel name the same cause.
+            crash = None if bridge_reason else _crash_cause(log_path, rc)
             # Stop publishes cancellation while holding this same lock.
             with _queue_lock:
-                training_usage.finish(usage_run_token, rc, resume_failed=bool(bridge_reason))
+                training_usage.finish(usage_run_token, rc, resume_failed=bool(bridge_reason),
+                                      cause=crash['reason'] if crash else None)
                 stopped = usage_run_token in _STOPPED_RUN_TOKENS
                 _STOPPED_RUN_TOKENS.discard(usage_run_token)
             if stopped and not bridge_reason:
                 logger.info("ai-toolkit training for dataset %s stopped on request (rc=%s); "
                             "its saved checkpoints are kept.", dataset_id, rc)
             elif rc not in (0, None) or bridge_reason:
-                payload = _crash_payload(log_path, dataset_id, rc)
+                payload = _crash_payload(log_path, dataset_id, rc, crash)
                 if bridge_reason:
                     try:
                         # A dead exact child leaves a short interval where its PID
@@ -8460,8 +8488,9 @@ def _watch_training(
                         'headline': 'Full-state resume did not start',
                         'text': f'{rollback_message}\n\nBridge: {bridge_reason}',
                     }
-                logger.error("ai-toolkit training for dataset %s finished with an ERROR (rc=%s). "
+                logger.error("ai-toolkit training for dataset %s finished with an ERROR (rc=%s)%s. "
                              "Likely cause:\n%s", dataset_id, rc,
+                             f" — {payload['cause']['title']}" if payload.get('cause') else '',
                              payload['excerpt']['text'] or payload['log_tail'])
                 # Surface crashes to the UI instead of silently reporting completion.
                 queue_manager._set_system_state('training_error', payload, ttl_seconds=3600)
@@ -10345,6 +10374,10 @@ def local_error_message(err) -> str:
         excerpt = extract_error_excerpt(err.get('log_tail') or '')
     headline = (excerpt.get('headline') or '').strip()[:300]
     base = f'Training crashed (exit code {rc}).' if rc is not None else 'Training crashed.'
+    # The cause the log proves, in plain words, before the raw line.
+    cause = err.get('cause')
+    if isinstance(cause, dict) and isinstance(cause.get('title'), str) and cause['title']:
+        base = f'{base} {cause["title"]}.'
     return f'{base} {headline}' if headline else f'{base} No error line in the log.'
 
 
