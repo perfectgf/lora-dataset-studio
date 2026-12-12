@@ -69,6 +69,7 @@ def status():
     def run():
         view = machine.view(key, _data_dir())
         return jsonify({'ok': True, 'key': True, 'account': vast.account(key), 'machine': view,
+                        'previous': None if view else machine.previous(_data_dir()),
                         'profile': _profile_view(), 'sync': worker.status((view or {}).get('id'))})
     return _answer(run)
 
@@ -194,8 +195,9 @@ def start_machine():
 
 @bp.post('/machine/destroy')
 def destroy_machine():
-    """Destroy saves the work on this computer first (a full backup, in the background; the page
-    follows it in ``sync.destroy``). ``skip_save`` destroys at once, when the person chose it."""
+    """Destroy saves the work on this computer first (a full backup), unless ``skip_save`` says the
+    person chose not to; either way the machine's LDS unlinks Patreon first, as a best effort. It
+    runs in the background and the page follows it in ``sync.destroy``."""
     key = _key()
     if not key:
         return _needs_key()
@@ -205,10 +207,9 @@ def destroy_machine():
 
     def run():
         record = machine.remembered(_data_dir())
-        if data.get('skip_save') is True:
-            machine.destroy(key, _data_dir(), record)
-            return jsonify({'ok': True, 'machine': None})
-        if not worker.spawn('destroy', worker.destroy, key, record):
-            raise vast.VastError('LDS is already saving your work before destroying the machine.', 409)
-        return jsonify({'ok': True, 'saving': True})
+        machine.ours(key, record)                 # a relabelled machine is refused at once
+        save = data.get('skip_save') is not True
+        if not worker.spawn('destroy', worker.destroy, key, record, save):
+            raise vast.VastError('LDS is already destroying the machine.', 409)
+        return jsonify({'ok': True, 'saving': save, 'destroying': True})
     return _answer(run)

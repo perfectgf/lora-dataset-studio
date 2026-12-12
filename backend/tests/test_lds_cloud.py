@@ -6,6 +6,7 @@ and the machine record into the core data folder, both temporary here.
 import base64
 import gzip
 import re
+import time
 
 import pytest
 
@@ -154,6 +155,11 @@ def test_destroy_needs_confirmation_and_spares_a_relabelled_machine(fake, client
     assert int(record['id']) in fake.instances
     fake.instances[int(record['id'])]['label'] = record['label']
     assert client.post('/api/lds-cloud/machine/destroy', json=now).status_code == 200
+    from app.services.lds_cloud import worker
+    for _ in range(200):                              # it runs in the background
+        if not worker.busy('destroy'):
+            break
+        time.sleep(0.05)
     assert int(record['id']) not in fake.instances and machine.load(routes._data_dir()) is None
     deletes = [c for c in fake.calls if c[0] == 'DELETE']
     assert deletes == [('DELETE', f'/instances/{record["id"]}/', None)]
@@ -174,3 +180,4 @@ def test_the_installer_marks_the_machine_it_installs():
     env = [line for line in vast.PROVISION.read_text(encoding='utf-8').splitlines()
            if line.startswith('environment=PATH=')]
     assert len(env) == 1 and env[0].endswith(',LDS_CLOUD_MACHINE="1"')
+

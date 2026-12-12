@@ -249,14 +249,16 @@ def test_a_new_machine_gets_the_backup_setup_plugins_then_models():
 class FakeMachine:
     """The machine's LDS as the worker sees it through its channel."""
 
-    def __init__(self, backup_zip=b''):
+    def __init__(self, backup_zip=b'', patreon_linked=False):
         self.calls, self.boot, self.backup_zip, self.forgotten = [], 'boot-1', backup_zip, []
         self.host, self.port, self.token, self.csrf = 'h', 1, 't', None
+        self.patreon_linked = patreon_linked
 
     def get_json(self, path, timeout=None):
         self.calls.append(('GET', path))
         if path == '/api/plugins/store/patreon':
-            return 200, {'status': 'ready', 'patreon': {'linked': False, 'status': None}}
+            return 200, {'status': 'ready', 'patreon': {'linked': self.patreon_linked,
+                                                        'status': 'active' if self.patreon_linked else None}}
         if path == '/api/health':
             return 200, {'ok': True, 'boot': self.boot}
         if path.endswith('/status') and path.startswith('/api/setup/install/'):
@@ -286,6 +288,10 @@ class FakeMachine:
             return 200, {'ok': True, 'job': {'id': 'j1', 'state': 'waiting'}}
         if path == '/api/cloud-machine/backup/forget':
             self.forgotten.append(body['name'])
+        if path == '/api/plugins/store/patreon/unlink':
+            assert body == {}
+            self.patreon_linked = False
+            return 200, {'status': 'unlinked', 'can_manage': True}
         return 200, {'ok': True}
 
     def upload(self, path, field, file_path, progress=None, timeout=None):
@@ -373,16 +379,16 @@ def test_destroy_saves_the_work_here_first(client, monkeypatch):
     record = {'id': '501', 'label': 'ldscloud-abc', 'rented_at': 1, 'prepare': True, 'prepared': True}
     machine.save(routes._data_dir(), record)
     destroyed = []
+    fake = FakeMachine(_zip(), patreon_linked=True)
     monkeypatch.setattr(vast, 'instance', lambda key, mid: {'id': int(mid), 'label': 'ldscloud-abc'})
-    monkeypatch.setattr(vast, 'destroy', lambda key, mid: destroyed.append(mid))
+    monkeypatch.setattr(vast, 'destroy', lambda key, mid: destroyed.append(mid) or fake.calls.append(('DESTROY', mid)))
     monkeypatch.setattr(vast, 'account', lambda key: {'connected': True, 'credit': 5})
-    fake = FakeMachine(_zip())
     monkeypatch.setattr(worker, 'connect', lambda key, rec, force=False: None)
     answer = client.post('/api/lds-cloud/machine/destroy', json={'confirm': True})
     assert answer.status_code == 200 and answer.get_json()['saving'] is True
     _quiet()
     assert destroyed == [] and machine.load(routes._data_dir()) is not None      # not answering: kept
-    assert worker.status('501')['destroy']['state'] == 'save_failed'
+    assert worker.status('501')['destroy']['state'] == 'save_failed' and fake.calls == []
     monkeypatch.setattr(worker, 'connect', lambda key, rec, force=False: fake)
     assert client.post('/api/lds-cloud/machine/destroy', json={'confirm': True}).status_code == 200
     _quiet()
@@ -392,6 +398,35 @@ def test_destroy_saves_the_work_here_first(client, monkeypatch):
     assert (worker.folder() / profile.BACKUPS / saved['name']).read_bytes() == fake.backup_zip
     assert fake.forgotten == [saved['name']]
     assert ('POST', '/api/backup/full/start', {'include_loras': True}) in fake.calls
+    unlink = fake.calls.index(('POST', '/api/plugins/store/patreon/unlink', {}))
+    assert unlink < fake.calls.index(('DESTROY', '501'))                  # Patreon is unlinked first
+    previous = machine.previous(routes._data_dir())
+    assert previous['id'] == '501' and previous['patreon']['state'] == 'unlinked'
+    assert 'message' not in previous['patreon']
+
+
+def test_destroy_without_saving_unlinks_or_says_where_the_link_stays(client, monkeypatch):
+    monkeypatch.setenv('VAST_API_KEY', 'k-secret')
+    worker.reset('destroy')
+    destroyed = []
+    monkeypatch.setattr(vast, 'instance', lambda key, mid: {'id': int(mid), 'label': 'ldscloud-abc'})
+    monkeypatch.setattr(vast, 'destroy', lambda key, mid: destroyed.append(mid))
+    monkeypatch.setattr(vast, 'account', lambda key: {'connected': True, 'credit': 5})
+    monkeypatch.setattr(worker, 'connect', lambda key, rec, force=False: None)     # the machine does not answer
+    machine.save(routes._data_dir(), {'id': '502', 'label': 'ldscloud-abc', 'rented_at': 1})
+    answer = client.post('/api/lds-cloud/machine/destroy', json={'confirm': True, 'skip_save': True})
+    assert answer.status_code == 200 and answer.get_json()['saving'] is False
+    _quiet()
+    assert destroyed == ['502'] and machine.load(routes._data_dir()) is None      # destroyed anyway
+    line = client.get('/api/lds-cloud/status').get_json()['previous']['patreon']
+    assert line['state'] == 'unreachable' and 'There is no page to remove it' in line['message']
+    fake = FakeMachine(patreon_linked=False)
+    monkeypatch.setattr(worker, 'connect', lambda key, rec, force=False: fake)
+    machine.save(routes._data_dir(), {'id': '503', 'label': 'ldscloud-abc', 'rented_at': 1})
+    assert client.post('/api/lds-cloud/machine/destroy', json={'confirm': True, 'skip_save': True}).status_code == 200
+    _quiet()
+    assert destroyed == ['502', '503'] and machine.previous(routes._data_dir())['patreon']['state'] == 'not_linked'
+    assert [c for c in fake.calls if c[0] == 'POST'] == []                  # nothing to unlink, no backup
 
 
 def test_the_machine_side_exists_only_on_a_rented_machine(client, monkeypatch):

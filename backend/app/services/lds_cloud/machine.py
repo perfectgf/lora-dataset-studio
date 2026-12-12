@@ -12,6 +12,7 @@ from pathlib import Path
 from . import vast
 
 RECORD = 'machine.json'
+PREVIOUS = 'previous.json'      # the last destroyed machine's record, for what the page still says about it
 _lock = threading.Lock()
 
 
@@ -37,11 +38,27 @@ def save(data_dir, record):
     os.replace(tmp, path)
 
 
-def forget(data_dir):
+def forget(data_dir, keep=False):
+    """Forget the machine. ``keep``: after LDS destroyed it, its record stays as the previous one."""
     try:
-        _path(data_dir).unlink()
+        if keep:
+            os.replace(_path(data_dir), Path(data_dir) / PREVIOUS)
+        else:
+            _path(data_dir).unlink()
     except FileNotFoundError:
         pass
+
+
+def previous(data_dir):
+    """What the page still says about the last machine LDS destroyed: its Patreon unlink."""
+    try:
+        with open(Path(data_dir) / PREVIOUS, encoding='utf-8') as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    return {'id': record.get('id'), 'label': record.get('label'), 'patreon': record.get('patreon')}
 
 
 def phase(inst, answers):
@@ -110,6 +127,10 @@ def rent(key, data_dir, offer):
                   'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id'),
                   'prepare': True}
         save(data_dir, record)
+        try:
+            (Path(data_dir) / PREVIOUS).unlink()      # a new machine: the previous one's notes are done
+        except FileNotFoundError:
+            pass
         return record
 
 
@@ -125,16 +146,26 @@ def note(data_dir, machine_id, **fields):
         return record
 
 
-def destroy(key, data_dir, record):
-    """Destroy the remembered machine, only while it still carries the label LDS gave it, then
-    forget it. A machine already gone is simply forgotten."""
+def ours(key, record):
+    """The remembered machine as vast.ai describes it, or None once it is gone. Raises while it no
+    longer carries the label LDS gave it: LDS then leaves it alone, its API included."""
     inst = vast.instance(key, record['id'])
     if inst is not None and inst.get('label') not in (None, '', record.get('label')):
         raise vast.VastError('This machine no longer carries the label LDS gave it, so LDS leaves it alone. '
                              'Destroy it from the vast.ai console if it is yours.', 409)
+    return inst
+
+
+_UNREAD = object()
+
+
+def destroy(key, data_dir, record, inst=_UNREAD):
+    """Destroy the remembered machine (``inst``: its ``ours`` answer, read again when omitted),
+    then forget it, keeping its record as the previous one. A machine already gone is forgotten."""
+    inst = ours(key, record) if inst is _UNREAD else inst
     if inst is not None:
         vast.destroy(key, record['id'])
-    forget(data_dir)
+    forget(data_dir, keep=True)
 
 
 def remembered(data_dir):

@@ -308,6 +308,8 @@ export default function LdsCloudPage() {
     {error && <p role="alert" className="text-sm text-amber-500">{error}</p>}
     {status?.machine?.phase === 'gone' && <p role="status" className="text-sm text-content-muted">
       {phaseInfo('gone').title}: {phaseInfo('gone').text}</p>}
+    {!status?.machine && status?.previous?.patreon?.message && <p role="status" className="text-sm text-amber-500">
+      {status.previous.patreon.message}</p>}
     {status === null && !error && <p className="text-sm text-content-muted">Loading…</p>}
     {status !== null && <>
       <Step number={1} title="What you get" step={step} done={step > 1}>

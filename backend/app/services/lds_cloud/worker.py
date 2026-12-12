@@ -334,18 +334,50 @@ def periodic_backup(key, record):
         _set('backup', state='failed', message=str(exc))
 
 
+PATREON_LEFT = ('There is no page to remove it: it stays one of the three installations your Patreon '
+                'membership can link until a newer link replaces it.')
+
+
+def unlink_patreon(key, record):
+    """Before Destroy, best effort: the machine's LDS unlinks Patreon, which revokes that
+    installation's link on the LDS server. Returns what the record keeps for the page."""
+    outcome = {'at': time.time()}
+    try:
+        link = connect(key, record, force=True)
+        if link is None:
+            return {**outcome, 'state': 'unreachable', 'message': 'The machine did not answer, so LDS could not '
+                    'remove its Patreon link. ' + PATREON_LEFT}
+        status_code, data = link.get_json('/api/plugins/store/patreon')
+        patreon = (data or {}).get('patreon') if isinstance(data, dict) else None
+        if status_code == 200 and (data.get('status') == 'not_configured'
+                                   or (isinstance(patreon, dict) and patreon.get('linked') is False)):
+            return {**outcome, 'state': 'not_linked'}
+        status_code, data = link.post_json('/api/plugins/store/patreon/unlink', {})
+        if status_code == 200 and isinstance(data, dict) and data.get('status') == 'unlinked':
+            return {**outcome, 'state': 'unlinked'}
+        return {**outcome, 'state': 'failed', 'message': "LDS could not remove the machine's Patreon link ("
+                + _error(data, 'Patreon did not confirm').rstrip('.') + '). ' + PATREON_LEFT}
+    except (channel.ChannelError, vast.VastError):
+        return {**outcome, 'state': 'unreachable', 'message': 'The machine did not answer, so LDS could not '
+                'remove its Patreon link. ' + PATREON_LEFT}
+
+
 def destroy(key, record, save=True):
-    """Destroy, after saving the work here unless the person chose not to."""
+    """Destroy, after saving the work here unless the person chose not to. Either way the machine's
+    LDS unlinks Patreon first, as a best effort: a machine that does not answer is destroyed anyway."""
     _set('destroy', machine=record['id'], state='saving' if save else 'destroying', message='')
     try:
-        if save:
+        inst = machine.ours(key, record)              # a relabelled machine is left alone, its API too
+        if save and inst is not None:
             link = connect(key, record, force=True)
             if link is None:
                 raise BackupError('The machine is not answering, so LDS cannot save your work first. Start the '
                                   'machine and try again, or destroy it without saving.')
             save_backup(link, record)
         _set('destroy', state='destroying')
-        machine.destroy(key, folder(), record)
+        patreon = unlink_patreon(key, record) if inst is not None else {'at': time.time(), 'state': 'gone'}
+        machine.note(folder(), record['id'], patreon=patreon)
+        machine.destroy(key, folder(), record, inst=inst)
         _forget_link()
         _set('destroy', state='done')
     except (BackupError, channel.ChannelError) as exc:
