@@ -262,9 +262,11 @@ for a larger file (a full backup, a dataset or plugin archive, a video) use
 certificate (choose **Advanced**, then continue to the site). Photos are sent in
 smaller batches by themselves. Both links sign you in: do not share them. On
 the machine, LDS works as on your own computer: open **Setup** there and install
-what you need. A Krea 2 training needs a base that is gated on Hugging Face:
-the machine asks LDS on this computer, which reads it with your Hugging Face
-token (Settings → API keys) and passes only a temporary link.
+what you need. A training on Krea 2, FLUX.1-dev or FLUX.2 Klein 9B needs a base
+that is gated on Hugging Face: the machine asks LDS on this computer, which reads
+it with your Hugging Face token (Settings → API keys) and passes only temporary
+links. Until the base is on the machine, starting the training says how far its
+download is.
 
 **Your work and your cloud profile.** Your work lives on the machine, and LDS
 on this computer saves it here: settings without API keys, datasets, training

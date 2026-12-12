@@ -60,7 +60,7 @@ While the machine runs, LDS on your computer saves the machine's work there (set
 
 LDS also records what you install on the machine: Setup models, plugins, and the models added from a Civitai link in Test Studio, as their link, hash and size. **Your cloud profile**, on the LDS Cloud page, lists them with their size and the time they take to put back; remove one, or add a model from its Civitai link before renting. The estimate on each offer counts these downloads. Once the next machine is ready, LDS prepares it by itself, in this order: your saved work, the Setup models, the plugins, the models. Members plugins come back once Patreon is linked on the machine.
 
-Your Civitai key and your Hugging Face token stay on your computer. For a Civitai download, or a file gated on Hugging Face such as the Krea 2 training base, LDS there asks for the file's temporary download link, valid for an hour, and passes only that link; the machine checks the file against the SHA-256 that Civitai or Hugging Face publishes.
+Your Civitai key and your Hugging Face token stay on your computer. For a Civitai download, or a file gated on Hugging Face (the Krea 2, FLUX.1-dev and FLUX.2 Klein 9B training bases), LDS there asks for the file's temporary download link, valid for an hour, and passes only that link; the machine checks the file against the SHA-256 that Civitai or Hugging Face publishes.
 
 ## Access and security
 
