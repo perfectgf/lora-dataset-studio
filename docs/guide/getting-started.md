@@ -239,7 +239,10 @@ one at a time:
 4. **Choose your machine**: **Find machines** lists the three best offers of the
    moment (a 24 GB GPU, a reliable host, a fast connection), each with its price
    per hour, disk included, and an estimate for two hours with the first
-   downloads. **Rent this machine**, then **Rent now** confirms the price.
+   downloads. The disk is 150 GB, or what your cloud profile installs plus
+   50 GB, up to 400 GB. **Rent this machine**, then **Rent now** confirms the
+   price; if it moved since the list, LDS rents up to 5 % above it and asks you
+   again beyond that.
 5. **Your machine**: the page follows it while it starts and installs LDS, about
    five minutes the first time, then offers **Open LDS Cloud**, **Stop**,
    **Start again** and **Destroy…**.
@@ -252,10 +255,16 @@ day. **Destroy** erases the machine and ends every charge. Below $2 of credit,
 the page warns you to add some before renting.
 
 **Open the machine.** **Open LDS Cloud** opens the machine's LDS in a new tab,
-already signed in. The first time, the browser warns about the machine's own
-certificate: choose **Advanced**, then continue to the site. The link signs you
-in: do not share it. On the machine, LDS works as on your own computer: open
-**Setup** there and install what you need.
+already signed in, through the secure link the machine publishes: no
+certificate warning. That link carries at most about 100 MB in one request, so
+for a larger file (a full backup, a dataset or plugin archive, a video) use
+**Direct address**: the first time, the browser warns about the machine's own
+certificate (choose **Advanced**, then continue to the site). Photos are sent in
+smaller batches by themselves. Both links sign you in: do not share them. On
+the machine, LDS works as on your own computer: open **Setup** there and install
+what you need. A Krea 2 training needs a base that is gated on Hugging Face:
+the machine asks LDS on this computer, which reads it with your Hugging Face
+token (Settings → API keys) and passes only a temporary link.
 
 **Your work and your cloud profile.** Your work lives on the machine, and LDS
 on this computer saves it here: settings without API keys, datasets, training

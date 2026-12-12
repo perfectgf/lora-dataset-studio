@@ -23,7 +23,7 @@ Open LDS on your computer, any computer that runs it, with or without a GPU (see
 1. **What you get**: the studio on an RTX 4090 or 5090, what it costs and where your work lives.
 2. **Your vast.ai account**: **Create my vast.ai account** opens [vast.ai](https://cloud.vast.ai/?ref_id=683073). Add credit there, at least $5 by card or crypto, from [Billing](https://cloud.vast.ai/billing/?ref_id=683073).
 3. **Connect LDS to your account**: open [Keys](https://cloud.vast.ai/manage-keys/?ref_id=683073) in the console, create a key and paste it into the page. LDS keeps it on your computer as `VAST_API_KEY`, the key [Cloud training](../../bundled/cloud_training/) also uses: if it is already set, LDS is already connected.
-4. **Choose your machine**: **Find machines** lists the three best offers of the moment: an RTX 4090 or 5090 with 24 GB of GPU memory, reliability of 99.5 % or more and a download speed of 1500 Mbps or more. Each shows its price per hour, the 150 GB disk included, and an estimate for two hours with the first downloads. **Rent this machine**, then **Rent now** confirms the price.
+4. **Choose your machine**: **Find machines** lists the three best offers of the moment: an RTX 4090 or 5090 with 24 GB of GPU memory, reliability of 99.5 % or more and a download speed of 1500 Mbps or more. Each shows its price per hour with its disk, and an estimate for two hours with the first downloads. The disk is 150 GB, or what your cloud profile installs plus 50 GB, up to 400 GB. **Rent this machine**, then **Rent now** confirms the price; if it moved since the list, LDS rents up to 5 % above it and asks you again beyond that.
 5. **Your machine**: the page follows it while it starts and LDS installs itself on it, about five minutes the first time, then offers **Open LDS Cloud**, **Stop**, **Start again** and **Destroy…**.
 
 In the machine's LDS, open **Setup** and install what you need. Each feature downloads its models the first time.
@@ -36,14 +36,14 @@ In the machine's LDS, open **Setup** and install what you need. Each feature dow
 |---|---|
 | **Running** | About $0.45 to $0.55 per hour for the GPU and its disk. LDS leaves out offers above $0.80 per hour |
 | **First downloads** | 20 to 60 GB of models for a first session, or what your cloud profile puts back, at under $0.01 to about $0.03 per GB depending on the host; the estimate on each offer includes them |
-| **Stopped** | Only the disk: about $1 a day for 150 GB at $0.20 per GB per month |
+| **Stopped** | Only the disk: about $1 a day for 150 GB at $0.20 per GB per month, more for a larger disk |
 | **Destroyed** | Nothing more |
 
 Below $2 of credit, the page warns you to add some before renting.
 
 ## Open the machine
 
-**Open LDS Cloud** opens the machine's LDS in a new tab, already signed in by the instance's own access token. The first time, the browser warns about the machine's own self-signed certificate: choose **Advanced**, then continue to the site.
+**Open LDS Cloud** opens the machine's LDS in a new tab, already signed in by the instance's own access token, through the Cloudflare link the machine's Instance Portal publishes at each start: no certificate warning. That link carries at most about 100 MB in one request: for a larger file (a full backup, a dataset or plugin archive, a video), use **Direct address**, which opens the machine at its own address; the first time, the browser warns about the machine's self-signed certificate (choose **Advanced**, then continue to the site). Photos are sent in batches under that limit by themselves.
 
 ## Stop or destroy
 
@@ -60,7 +60,7 @@ While the machine runs, LDS on your computer saves the machine's work there (set
 
 LDS also records what you install on the machine: Setup models, plugins, and the models added from a Civitai link in Test Studio, as their link, hash and size. **Your cloud profile**, on the LDS Cloud page, lists them with their size and the time they take to put back; remove one, or add a model from its Civitai link before renting. The estimate on each offer counts these downloads. Once the next machine is ready, LDS prepares it by itself, in this order: your saved work, the Setup models, the plugins, the models. Members plugins come back once Patreon is linked on the machine.
 
-Your Civitai key stays on your computer. For a Civitai download on the machine, LDS there asks Civitai for the file's temporary download link, valid for an hour, and passes only that link; the machine checks the file against the SHA-256 Civitai publishes.
+Your Civitai key and your Hugging Face token stay on your computer. For a Civitai download, or a file gated on Hugging Face such as the Krea 2 training base, LDS there asks for the file's temporary download link, valid for an hour, and passes only that link; the machine checks the file against the SHA-256 that Civitai or Hugging Face publishes.
 
 ## Access and security
 
@@ -76,6 +76,6 @@ Your Civitai key stays on your computer. For a Civitai download on the machine, 
 - Your work lives on the rented machine. LDS saves it on your computer every half hour and before **Destroy**, only while LDS runs there; do not count on a stopped machine as storage.
 - One machine per installation: destroy it before renting another.
 - One studio per machine: do not start a second one on the same disk.
-- Offers change quickly: a machine can be taken, or change price, between the list and **Rent now**. LDS checks the offer again and asks you to choose another.
+- Offers change quickly: a machine can be taken, or change price, between the list and **Rent now**. LDS finds the same machine again, rents it up to 5 % above the price you saw, and otherwise asks you to choose again.
 - A host's network decides how long the first model downloads take; the measured machine took 101 s for 18.6 GB.
 - The machine's own LDS does not offer LDS Cloud: its Setup does not ask where LDS runs, and its side menu has no LDS Cloud entry.
