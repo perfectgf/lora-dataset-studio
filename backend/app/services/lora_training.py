@@ -8245,6 +8245,8 @@ def _log_tail(path: str, n: int = 30) -> str:
 # exception line) is never cut in half, while `log_tail` keeps its historical
 # 30-line shape for anything still reading that field.
 _ERROR_SCAN_LINES = 200
+# How long the panel and the Runs page keep a local crash when no launch clears it.
+_CRASH_STATE_TTL = 7 * 86400
 
 
 def _crash_cause(log_path, rc) -> dict | None:
@@ -8494,7 +8496,12 @@ def _watch_training(
                              f" — {payload['cause']['title']}" if payload.get('cause') else '',
                              payload['excerpt']['text'] or payload['log_tail'])
                 # Surface crashes to the UI instead of silently reporting completion.
-                queue_manager._set_system_state('training_error', payload, ttl_seconds=3600)
+                # Kept until the next launch clears it, within a week: a run that
+                # dies two hours in is found the next morning, not an hour later.
+                # One hour made the crash vanish from the panel and the Runs page
+                # before most people came back to a multi-hour run.
+                queue_manager._set_system_state('training_error', payload,
+                                                ttl_seconds=_CRASH_STATE_TTL)
             else:
                 logger.info("ai-toolkit training for dataset %s finished (rc=%s).", dataset_id, rc)
             process_training_queue()  # free the GPU or launch the next job immediately

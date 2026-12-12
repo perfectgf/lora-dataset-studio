@@ -72,7 +72,7 @@ export function failureView(error) {
   const title = `The last training run failed${rc != null ? ` (ai-toolkit exited ${rc})` : ''}`
     + ' — nothing is training now.';
   const excerpt = error.excerpt && typeof error.excerpt === 'object' ? error.excerpt : null;
-  // A payload without `excerpt` predates this feature (states live up to 1h):
+  // A payload without `excerpt` predates this feature (states live up to a week):
   // fall back to the tail, but keep it neutral rather than re-asserting the old
   // "the last lines are the cause" lie.
   const kind = excerpt ? excerpt.kind : 'legacy';
