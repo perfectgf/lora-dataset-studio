@@ -181,3 +181,27 @@ def test_the_installer_marks_the_machine_it_installs():
            if line.startswith('environment=PATH=')]
     assert len(env) == 1 and env[0].endswith(',LDS_CLOUD_MACHINE="1"')
 
+
+def test_a_test_branch_reaches_the_installer_and_nothing_else_does(monkeypatch):
+    provision = vast.PROVISION.read_text(encoding='utf-8')
+    assert 'LDS_BRANCH=${LDS_BRANCH:-v2}' in provision and 'LDS_REPO=${LDS_REPO:-https://github.com/' in provision
+    monkeypatch.delenv('LDS_CLOUD_BRANCH', raising=False)
+    monkeypatch.delenv('LDS_CLOUD_REPO', raising=False)
+    default = vast.rental_body('ldscloud-x')['onstart']
+    assert '(bash /root/lds-provision.sh >' in default and 'LDS_BRANCH' not in default
+    monkeypatch.setenv('LDS_CLOUD_REPO', 'https://github.com/someone/fork.git')
+    assert vast.rental_body('ldscloud-x')['onstart'] == default          # a repository alone changes nothing
+    monkeypatch.setenv('LDS_CLOUD_BRANCH', 'feat/lds-cloud-profile-20261212')
+    assert ("(LDS_BRANCH='feat/lds-cloud-profile-20261212' LDS_REPO='https://github.com/someone/fork.git' "
+            "bash /root/lds-provision.sh >") in vast.rental_body('ldscloud-x')['onstart']
+    for name, bad in (('LDS_CLOUD_BRANCH', "v2';reboot;'"), ('LDS_CLOUD_BRANCH', '../v2'), ('LDS_CLOUD_BRANCH', '-x'),
+                      ('LDS_CLOUD_BRANCH', 'a b'), ('LDS_CLOUD_BRANCH', 'feat//x'),
+                      ('LDS_CLOUD_REPO', 'http://github.com/a/b'), ('LDS_CLOUD_REPO', 'https://gitlab.com/a/b'),
+                      ('LDS_CLOUD_REPO', 'https://github.com/a/b/c'), ('LDS_CLOUD_REPO', 'https://github.com/a/..'),
+                      ('LDS_CLOUD_REPO', "https://github.com/a/b';x")):
+        monkeypatch.setenv('LDS_CLOUD_BRANCH', 'v2')
+        monkeypatch.setenv('LDS_CLOUD_REPO', 'https://github.com/someone/fork')
+        monkeypatch.setenv(name, bad)
+        with pytest.raises(vast.VastError) as refused:
+            vast.rental_body('ldscloud-x')
+        assert refused.value.status == 400 and name in str(refused.value)

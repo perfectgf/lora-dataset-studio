@@ -12,6 +12,8 @@ import base64
 import gzip
 import http.client
 import json
+import os
+import re
 import secrets
 import ssl
 import urllib.error
@@ -31,6 +33,10 @@ PLAN_GB = 60              # what a first session downloads: LDS, Krea 2, a train
 PORTS = {'portal': 1111, 'comfy': 8188, 'lds': 5050}
 COMFY_INTERNAL, LDS_INTERNAL = 18188, 15050
 ONSTART_LIMIT = 15000     # vast.ai's on-start field
+# A test of an unreleased branch: this computer's LDS_CLOUD_BRANCH (and LDS_CLOUD_REPO) reach the
+# installer as LDS_BRANCH and LDS_REPO. Never shown in the app; the default stays v2 of the public repo.
+_BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,199}')
+_REPO = re.compile(r'https://github[.]com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}')
 PROVISION = Path(__file__).with_name('provision.sh')
 SEARCH = {'gpu_ram': {'gte': 23552}, 'reliability': {'gte': 0.98}, 'rentable': {'eq': True},
           'dph_total': {'lte': MAX_PER_HOUR}, 'num_gpus': {'eq': 1}, 'type': 'ondemand', 'limit': 200,
@@ -153,8 +159,29 @@ def build_env():
     return env
 
 
-def build_onstart(script=None):
-    """Write the installer, run it in the background, then hand over to the image as usual."""
+def cloud_source(environ=None):
+    """{'LDS_BRANCH'[, 'LDS_REPO']} for the installer from LDS_CLOUD_BRANCH and LDS_CLOUD_REPO, or {}
+    (v2 of the public repo). A repository alone changes nothing. A value that is not a branch name,
+    or not an https GitHub repository, refuses the rental instead of installing something else."""
+    env = os.environ if environ is None else environ
+    branch, repo = (env.get('LDS_CLOUD_BRANCH') or '').strip(), (env.get('LDS_CLOUD_REPO') or '').strip()
+    if not branch:
+        return {}
+    if not _BRANCH.fullmatch(branch) or '..' in branch or '//' in branch or branch.endswith(('/', '.', '.lock')):
+        raise VastError('LDS_CLOUD_BRANCH on this computer is not a branch name. Fix or remove it, then rent '
+                        'again.', 400)
+    source = {'LDS_BRANCH': branch}
+    if repo:
+        if not _REPO.fullmatch(repo) or '..' in repo:
+            raise VastError('LDS_CLOUD_REPO on this computer is not an https GitHub repository. Fix or remove '
+                            'it, then rent again.', 400)
+        source['LDS_REPO'] = repo
+    return source
+
+
+def build_onstart(script=None, source=None):
+    """Write the installer, run it in the background, then hand over to the image as usual.
+    ``source`` (cloud_source) sets the branch and repository the installer clones."""
     raw = PROVISION.read_bytes() if script is None else script
     raw = raw.replace(b'\r\n', b'\n')   # bash on the machine: a Windows checkout's CR would break every line
     packed = base64.b64encode(gzip.compress(raw, 9)).decode('ascii')
@@ -163,7 +190,9 @@ def build_onstart(script=None):
         '# LDS Cloud: install LDS in the background, then start the image as usual.',
         f'echo "{packed}" | base64 -d | gunzip > /root/lds-provision.sh',
         'mkdir -p /var/log/portal',
-        '(bash /root/lds-provision.sh > /var/log/portal/lds-provision.log 2>&1 &)',
+        # Validated values: no quote, space or shell character can reach this line.
+        '(' + ''.join(f"{name}='{value}' " for name, value in sorted((source or {}).items()))
+        + 'bash /root/lds-provision.sh > /var/log/portal/lds-provision.log 2>&1 &)',
         'exec /opt/instance-tools/bin/entrypoint.sh',
         '',
     ])
@@ -174,7 +203,7 @@ def build_onstart(script=None):
 
 def rental_body(label):
     return {'image': IMAGE, 'label': label, 'disk': DISK_GB, 'runtype': 'jupyter',
-            'env': build_env(), 'onstart': build_onstart()}
+            'env': build_env(), 'onstart': build_onstart(source=cloud_source())}
 
 
 def new_label():
