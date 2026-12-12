@@ -308,6 +308,9 @@ def start(app, bank_id, kind, fn, total=0, reserve_ids=None,
                           'failed' if job.get('error') or not completed else 'completed')
                 if result == 'completed' and job.get('_usage_result') in {'partial', 'failed'}:
                     result = job['_usage_result']
+                    # Why, when the pass names it with a closed reason (the caption
+                    # pass: caption_images_skipped); unknown otherwise, as before.
+                    usage_error = ('operation_failed', job.get('_usage_reason') or 'unknown')
                 finish_operation(usage_ticket, 'bank', usage_action, result,
                                  *(usage_error if result in {'partial', 'failed'} else ('none', 'none')),
                                  context=usage_context)

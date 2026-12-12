@@ -11250,6 +11250,7 @@ def _caption_job(bank_id, ids, force, vocabulary=None, length=None, *,
             skipped += f', {skipped_asserted} kept (written by you)'
         if any(left.get(key, 0) for key in ('failed', 'fenced', 'unanswered')):
             job['_usage_result'] = 'partial' if captioned else 'failed'
+            job['_usage_reason'] = 'caption_images_skipped'
         skipped += _skipped_note(vanished=vanished, stale=stale,
                                  fenced=left.get('fenced', 0),
                                  fence_reason=left.get('fence_reason', ''),

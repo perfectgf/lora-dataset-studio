@@ -162,3 +162,18 @@ def test_bank_caption_job_carries_the_refusal_for_the_same_note(app, monkeypatch
     assert snap['finished'] and snap['error']
     assert snap['refusal'] == {'code': 'local_llm_unavailable', 'cause': 'stopped',
                                'message': 'LM Studio is not answering.'}
+
+
+def test_a_bank_caption_pass_that_skipped_images_names_why(plugin_app_factory, monkeypatch):
+    from app.services import bank_jobs
+    monkeypatch.setenv('LDS_USAGE_PROJECT_TOKEN', 'phc_' + 'test' * 12)
+    monkeypatch.delenv('LDS_USAGE_DISABLED', raising=False)
+    flask_app = plugin_app_factory()
+    service = flask_app.extensions['lds_usage_statistics']
+    service.set_enabled(True)
+    bank_jobs.start(flask_app, 81078, 'caption', lambda job: job.update(
+        _usage_result='partial', _usage_reason='caption_images_skipped'))
+    props = [row['properties'] for row in service._state['events']
+             if row['event'] == 'lds_action_result'][-1]
+    assert (props['result'], props['error_code'], props['error_reason'], props['failure_stage']) == (
+        'partial', 'operation_failed', 'caption_images_skipped', 'generation')
