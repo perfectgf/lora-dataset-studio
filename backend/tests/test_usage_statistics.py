@@ -441,6 +441,42 @@ def test_training_requests_distinguish_launch_resume_and_queue(configured_app, e
     assert (props['action'], props['result']) == (action, 'accepted')
 
 
+@pytest.mark.parametrize('kind,status,code,reason', [
+    ('refusal', 400, 'invalid_input', 'training_caption_form'),
+    ('refusal', 400, 'invalid_input', 'low_disk_space'),
+    ('unavailable', 409, 'conflict', 'training_toolkit_python'),
+])
+def test_training_refusals_name_the_check_without_their_message(configured_app, kind, status, code, reason):
+    """A refused launch used to read invalid_input/unknown whatever refused it."""
+    from app.operation_errors import TrainingRefusal, TrainingUnavailable
+    from app.routes._common import _map_error
+    error = {'refusal': TrainingRefusal, 'unavailable': TrainingUnavailable}[kind]
+    configured_app.view_functions['training.dataset_train'] = (
+        lambda **kw: _map_error(error('MISMATCH_CAPTION: private-error-content', reason)))
+    client = configured_app.test_client()
+    _enable(client)
+    response = client.post('/api/dataset/1/train', json={'train_type': 'sdxl'})
+    assert response.status_code == status
+    assert response.json['error'] == 'MISMATCH_CAPTION: private-error-content'   # API unchanged
+    service = configured_app.extensions['lds_usage_statistics']
+    props = [row['properties'] for row in service._state['events'] if row['event'] == 'lds_action_result'][-1]
+    assert (props['action'], props['result'], props['error_code'], props['error_reason'],
+            props['failure_stage'], props['model_family']) == (
+        'train_start', 'failed', code, reason, 'validation', 'sdxl')
+    assert 'private-error-content' not in service.path.read_text(encoding='utf-8')
+
+
+def test_training_gate_without_ai_toolkit_reports_its_cause(configured_app, monkeypatch):
+    from app import capabilities
+    monkeypatch.setattr(capabilities, 'probe_aitoolkit', lambda *a, **k: {'ok': False})
+    client = configured_app.test_client()
+    _enable(client)
+    assert client.post('/api/dataset/1/train', json={}).status_code == 409
+    props = [row['properties'] for row in configured_app.extensions['lds_usage_statistics']._state['events']
+             if row['event'] == 'lds_action_result'][-1]
+    assert (props['error_code'], props['error_reason']) == ('conflict', 'training_toolkit_missing')
+
+
 def test_bank_worker_reports_caption_availability_like_the_dataset_route(configured_app, monkeypatch):
     from app.services import bank_jobs
     from app.services import vision_llm

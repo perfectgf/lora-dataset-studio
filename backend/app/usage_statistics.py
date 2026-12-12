@@ -46,13 +46,25 @@ ERRORS = frozenset({
 # unreadable or unsupported format, or over the image size budget. An HTTP error
 # never carries one of these (see usage_statistics_hooks.py).
 IMPORT_REFUSAL_REASONS = frozenset({'import_file_unreadable', 'import_file_too_large'})
+# Which check refused a local training launch, resume or queue request before any
+# work started (operation_errors.TrainingRefusal / TrainingUnavailable). Some are
+# questions the user answers (caption form, missing captions, caption quality,
+# unverified weights): a refusal followed by an accepted launch is that answer.
+TRAINING_REFUSAL_REASONS = frozenset({
+    'training_no_images', 'training_images_missing', 'training_too_few_images',
+    'training_uncaptioned', 'training_caption_quality', 'training_caption_form',
+    'training_slider_prompts', 'low_disk_space', 'training_base_unavailable',
+    'training_custom_weights', 'training_weights_unverified', 'training_toolkit_outdated',
+    'training_toolkit_missing', 'training_toolkit_python', 'training_run_collision',
+    'training_recipe_invalid', 'training_resume_unavailable', 'training_start_failed',
+})
 ERROR_REASONS = frozenset({
     'none', 'unknown', 'training_already_running', 'caption_backend_unavailable',
     'gpu_busy', 'dataset_busy', 'bank_busy', 'ollama_fence_blocked',
     'bank_name_required', 'bank_folder_unavailable', 'bank_dataset_folder_conflict',
     'bank_image_limit', 'training_process_failed', 'training_resume_failed',
     'studio_generation_failed', 'studio_result_save_failed', 'cloud_training_failed',
-}) | IMPORT_REFUSAL_REASONS
+}) | IMPORT_REFUSAL_REASONS | TRAINING_REFUSAL_REASONS
 CONTEXT_VALUES = {
     'execution': frozenset({'local', 'cloud', 'unknown'}),
     'model_family': frozenset({'zimage', 'krea', 'flux2klein', 'sdxl', 'flux',
