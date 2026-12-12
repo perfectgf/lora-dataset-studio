@@ -163,13 +163,24 @@ def _lines(log_text):
     return [line for line in text.split('\n') if line.strip()]
 
 
-def _region_from(lines, marker):
-    """From the last line holding `marker` to the end, or None."""
+def _last_index(lines, marker):
     start = None
     for i, line in enumerate(lines):
         if marker in line.lower():
             start = i
-    return None if start is None else '\n'.join(lines[start:])
+    return start
+
+
+def _fatal_start(lines, ended):
+    """Where the part of the log that reports the fatal exception starts, or
+    None. ai-toolkit's own "Error running job:" report decides, even when the
+    interpreter then crashed on its way out. Without one, a signal or a Windows
+    crash code (`ended`) means no exception ended the run: a traceback above it
+    is one the run survived (a reader thread, a caught download retry)."""
+    start = _last_index(lines, _FATAL_MARK)
+    if start is None and ended is None:
+        start = _last_index(lines, _TRACEBACK_MARK)
+    return start
 
 
 def _match(text, reasons=None):
@@ -232,19 +243,14 @@ def classify(log_text, rc) -> dict | None:
         return None
     lines = _lines(log_text)
     ended = _ended_without_exception(rc)
-    # ai-toolkit's own report of the exception that ended the job decides, even
-    # when the interpreter then crashed on its way out. Without one, a signal or
-    # a Windows crash code means no exception ended the run: a traceback above
-    # it is one the run survived (a reader thread, a caught download retry).
-    region = _region_from(lines, _FATAL_MARK)
-    if region is None and ended is None:
-        region = _region_from(lines, _TRACEBACK_MARK)
-    if region is None:
+    start = _fatal_start(lines, ended)
+    if start is None:
         tail = '\n'.join(lines[-_NATIVE_TAIL_LINES:])
         for reason, pattern in _NATIVE_ABORT:
             if pattern.search(tail):
                 return _verdict(reason)
         return ended
+    region = '\n'.join(lines[start:])
     reason = _match(region, _RESOURCE_REASONS)
     if reason:
         return _verdict(reason)
@@ -257,3 +263,32 @@ def classify(log_text, rc) -> dict | None:
         return _verdict('training_model_download_failed')
     reason = _match(region)
     return _verdict(reason) if reason else None
+
+
+# What a run was doing when it died, for the statistics' failure_stage, which
+# documents "the last observed phase" yet was always `training` for a local run,
+# even one that never got past its download. Read backwards from the fatal
+# report: the first progress line or status ai-toolkit printed decides. The
+# step bar is named after the job (`lora_<trigger>`, every LDS LoRA config).
+_PHASES = (
+    ('training', re.compile(r'^lora_[^:|]{0,120}:\s*\d{1,3}%\||\bloss: ', re.IGNORECASE)),
+    ('generation', re.compile(r'Generating (?:baseline )?samples|Generating images',
+                              re.IGNORECASE)),
+    ('downloading', re.compile(r'Fetching \d+ files|\bDownloading\b|\d\s*[kKMGT]?B/s\]')),
+    ('preparation', re.compile(r'\bLoading\b|\bQuantizing\b|\bCaching\b|Making pipe|'
+                               r'Preparing Model|Model Loaded|Text Encoder', re.IGNORECASE)),
+)
+PHASES = tuple(name for name, _ in _PHASES)
+
+
+def phase(log_text, rc) -> str:
+    """'downloading', 'preparation', 'generation' or 'training': the last phase
+    the log shows before its fatal report. A run that printed none of them died
+    while starting, which is preparation."""
+    lines = _lines(log_text)
+    start = _fatal_start(lines, _ended_without_exception(rc))
+    for line in reversed(lines[:start]):
+        for name, pattern in _PHASES:
+            if pattern.search(line):
+                return name
+    return 'preparation'

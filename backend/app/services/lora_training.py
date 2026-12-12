@@ -8248,15 +8248,15 @@ _ERROR_SCAN_LINES = 200
 
 
 def _crash_cause(log_path, rc) -> dict | None:
-    """What ended a failed run, read off the end of its log
-    (`training_crash.classify`): {'reason', 'title', 'message'}, or None for a
-    clean exit or when the log proves no cause. Never raises: it runs in the
-    watcher thread."""
+    """What ended a failed run, read off the end of its log (training_crash):
+    {'stage'} always, plus {'reason', 'title', 'message'} when the log proves
+    a cause. None for a clean exit. Never raises: it runs in the watcher thread."""
     if rc in (0, None):
         return None
     try:
-        from .training_crash import classify
-        return classify(_log_tail(log_path, _ERROR_SCAN_LINES), rc)
+        from .training_crash import classify, phase
+        text = _log_tail(log_path, _ERROR_SCAN_LINES)
+        return {**(classify(text, rc) or {}), 'stage': phase(text, rc)}
     except Exception:
         return None
 
@@ -8440,7 +8440,8 @@ def _watch_training(
             # Stop publishes cancellation while holding this same lock.
             with _queue_lock:
                 training_usage.finish(usage_run_token, rc, resume_failed=bool(bridge_reason),
-                                      cause=crash['reason'] if crash else None)
+                                      cause=(crash or {}).get('reason'),
+                                      stage=(crash or {}).get('stage'))
                 stopped = usage_run_token in _STOPPED_RUN_TOKENS
                 _STOPPED_RUN_TOKENS.discard(usage_run_token)
             if stopped and not bridge_reason:

@@ -66,7 +66,9 @@ read off the end of its log, as a closed category: out of GPU memory, out of
 system memory, disk full, model file damaged, model download failed, gated model
 refused, missing or broken package, GPU/CUDA error, or process killed (a signal or
 a Windows crash code with no error written); `training_process_failed` when the
-log proves none, which is what older builds reported for every failed run. The
+log proves none, which is what older builds reported for every failed run. Its
+failure stage is the last phase the log shows before the error (downloading,
+preparation, generation or training); older builds always said training. The
 consent generation is captured before
 launch, so withdrawing and re-enabling sharing cannot attribute an old run to a
 new identity. No run IDs, exit messages or logs are sent. A server restart loses

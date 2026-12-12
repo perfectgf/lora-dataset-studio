@@ -11,14 +11,15 @@ from app.services.training_crash import classify
 from app.usage_statistics import TRAINING_CRASH_REASONS, UsageStatistics
 
 
-def _run_py_failure(exception_line, frames=('  File "toolkit/train.py", line 9, in run',)):
+def _run_py_failure(exception_line, frames=('  File "toolkit/train.py", line 9, in run',),
+                    bar=True):
     """What ai-toolkit's run.py leaves when an exception ends the job: its own
     'Error running job:' summary, the end banner, then the re-raised traceback."""
     message = exception_line.split(': ', 1)[-1]
     return '\n'.join([
         'Running 1 job',
-        'lora_x:   1%|          | 12/3000 [00:41<2:41:12,  3.24s/it]\r'
-        'lora_x:   1%|          | 13/3000 [00:44<2:40:01,  3.21s/it]',
+        *(['lora_x:   1%|          | 12/3000 [00:41<2:41:12,  3.24s/it]\r'
+           'lora_x:   1%|          | 13/3000 [00:44<2:40:01,  3.21s/it]'] if bar else []),
         f'Error running job: {message}',
         '========================================',
         'Result:', ' - 0 completed jobs', ' - 1 failure',
@@ -145,8 +146,9 @@ def test_the_watcher_sends_the_cause_the_panel_shows(stats, tmp_path, monkeypatc
     monkeypatch.setattr(lt, '_STOPPED_RUN_TOKENS', set())
     lt._watch_training(Flask(__name__), Proc(), str(log), 7, usage_run_token='crash-run')
     event = stats._state['events'][-1]['properties']
-    assert (event['result'], event['error_code'], event['error_reason']) == (
-        'failed', 'out_of_memory', 'training_gpu_out_of_memory')
+    assert (event['result'], event['error_code'], event['error_reason'],
+            event['failure_stage']) == (
+        'failed', 'out_of_memory', 'training_gpu_out_of_memory', 'training')
     cause = states['training_error']['cause']
     assert cause['reason'] == 'training_gpu_out_of_memory'
     assert cause['title'] == 'The graphics card ran out of memory (VRAM)'
@@ -170,3 +172,39 @@ def test_a_stop_stays_a_cancellation_whatever_the_log_says(stats):
     training_usage.finish('crash-run', 1, cause='training_gpu_out_of_memory')
     event = stats._state['events'][-1]['properties']
     assert (event['result'], event['error_reason']) == ('cancelled', 'none')
+
+
+_OOM = 'torch.OutOfMemoryError: CUDA out of memory'
+
+
+@pytest.mark.parametrize('before,rc,expected', [
+    ('Loading transformer\nFetching 3 files:  33%|###3      | 1/3 [01:49<03:39, 109.81s/it]\n',
+     1, 'downloading'),
+    ('Fetching 3 files: 100%|##########| 3/3 [01:50<00:00, 36.71s/it]\nLoading transformer\n'
+     'Quantizing Transformer\n', 1, 'preparation'),
+    ('Caching latents to disk: 100%|##########| 55/55\nGenerating baseline samples before '
+     'training\nGenerating Samples:  12%|#2        | 1/8 [00:03<00:24,  3.57s/it]\n',
+     1, 'generation'),
+    ('Generating Samples: 100%|##########| 8/8\nLoading assistant lora\n'
+     'lora_x:   0%|          | 0/3000 [00:00<?, ?it/s]\n', 1, 'training'),
+    ('', 1, 'preparation'),
+])
+def test_the_phase_a_run_died_in_is_read_before_its_fatal_report(before, rc, expected):
+    from app.services.training_crash import phase
+    assert phase(before + _run_py_failure(_OOM, frames=(
+        '  File "toolkit/data_loader.py", line 3, in Loading',), bar=False), rc) == expected
+
+
+def test_a_killed_run_keeps_the_phase_it_was_in_past_a_survived_traceback():
+    from app.services.training_crash import phase
+    log = ('Traceback (most recent call last):\nUnicodeDecodeError: x\n'
+           'lora_x:  40%|####      | 1200/3000 [40:00<1:00:00, 2.00s/it, lr: 1e-04 loss: 0.1]')
+    assert phase(log, -9) == 'training'
+
+
+def test_the_phases_are_failure_stages_the_receipt_accepts():
+    from app.services.training_crash import PHASES
+    from app.usage_statistics import FAILURE_STAGES
+    assert set(PHASES) <= FAILURE_STAGES
+    assert tuple(PHASES) == tuple(sorted(training_usage._CRASH_STAGES, key=PHASES.index))
+    assert set(training_usage._CRASH_STAGES) == set(PHASES)
