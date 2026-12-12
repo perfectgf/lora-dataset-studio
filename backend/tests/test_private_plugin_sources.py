@@ -27,9 +27,10 @@ from test_public_store_tuf import QuietHandler, operator, repository  # noqa: F4
 PID = 'studio.depth'
 
 
-def package(version, plugin_id=PID):
+def package(version, plugin_id=PID, **fields):
     publisher = {'id': 'studio', 'name': 'Studio'} if '.' in plugin_id else {'id': 'lds', 'name': 'LDS'}
-    manifest = contract(id=plugin_id, name='Synthetic product', version=version, publisher=publisher)
+    manifest = contract(**{'id': plugin_id, 'name': 'Synthetic product', 'version': version,
+                           'publisher': publisher, **fields})
     raw = json.dumps(manifest).encode()
     content = io.BytesIO()
     with zipfile.ZipFile(content, 'w') as archive:
@@ -309,6 +310,40 @@ def test_failed_public_catalog_keeps_private_updates(private_source, monkeypatch
     assert catalog['status'] == 'ready'
     assert [p['id'] for p in catalog['products']] == [PID]
     assert service.preview_plan(None, PID)['packages'][0]['manifest']['version'] == '1.0.1'
+
+
+def test_plan_brings_a_required_plugin_from_the_catalog_that_serves_it(private_source, acquisition, monkeypatch):
+    """A plugin of one catalog that requires an absent plugin of another (a Patreon plugin
+    built on a public one) was refused with 'No compatible set'. Its plan now brings the
+    requirement from its own catalog, in the newest release the declared range admits."""
+    source, (public, public_keys, _config, _root) = private_source, acquisition
+    releases, artifacts = [], {}
+    for version in ('1.2.0', '1.3.0'):
+        catalog, archive = package(version, 'camera_angles', name='Camera')
+        releases += catalog['products'][0]['releases']
+        artifacts.update(archive)
+    operator.publish(public, public_keys, {'schema_version': 1, 'products': [
+        {'id': 'camera_angles', 'releases': releases}]}, artifacts)
+    catalog, archive = package('1.0.2', name='Depth', requires=['camera_angles'],
+                               dependency_versions={'camera_angles': '<1.3'})
+    operator.publish(source.private, source.keys, catalog, archive)
+
+    plan = service.preview_plan(None, PID)
+    assert [(p['manifest']['id'], p['manifest']['version'], p['reason'], p['will_enable'], p['required_by'])
+            for p in plan['packages']] == [('camera_angles', '1.2.0', 'dependency', True, ['Depth']),
+                                           (PID, '1.0.2', 'requested', True, [])]
+    assert service.prepare(None, PID, None, plan['plan_id'])['ok']
+    pending, errors = storage.pending(source.root / 'installed')
+    assert set(pending) == {'camera_angles', PID} and errors == []
+    assert pending['camera_angles']['provenance']['store'] == source.config.identity
+    assert pending['camera_angles']['desired_enabled'] and pending[PID]['desired_enabled']
+
+    # No catalog of this installation offers the requirement: the refusal names it.
+    def unavailable():
+        raise StoreError('Public catalog is unavailable.')
+    monkeypatch.setattr(service, 'load_config', unavailable)
+    with pytest.raises(StoreError, match='Depth needs the plugin camera_angles'):
+        service.preview_plan(None, PID)
 
 
 def test_tampered_private_archive_cannot_reach_staging(private_source):
