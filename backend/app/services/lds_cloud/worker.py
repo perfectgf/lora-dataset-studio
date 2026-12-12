@@ -492,14 +492,14 @@ def prepare(key, record):
         for step in steps:
             if step['id'] in done:
                 continue
-            _set('prepare', current=step['label'])
+            _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
             try:
                 run_step(link, step, current, installed)
             except StepError as exc:
                 if step['kind'] == 'setup':     # e.g. the caption model while the machine's Ollama starts
                     again.append(step)
                 else:
-                    failed.append({'label': step['label'], 'message': str(exc)})
+                    failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
                     _set('prepare', failed=list(failed))
             done.add(step['id'])
             machine.note(folder(), record['id'], prepared_steps=sorted(done))
@@ -507,11 +507,11 @@ def prepare(key, record):
         if again:
             time.sleep(SETUP_RETRY_AFTER)
         for step in again:                      # one more try, once everything else is in place
-            _set('prepare', current=step['label'])
+            _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
             try:
                 run_step(link, step, current, installed)
             except StepError as exc:
-                failed.append({'label': step['label'], 'message': str(exc)})
+                failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
                 _set('prepare', failed=list(failed))
     except (channel.ChannelError, vast.VastError):
         _forget_link()
@@ -520,4 +520,4 @@ def prepare(key, record):
         return
     machine.note(folder(), record['id'], prepared=True)
     _last['backup'] = time.time()
-    _set('prepare', state='done', current='', progress=None, message='')
+    _set('prepare', state='done', current='', step=None, key=None, progress=None, message='')
