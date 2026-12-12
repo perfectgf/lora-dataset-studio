@@ -37,8 +37,13 @@ class LocalLlmUnavailable(RuntimeError):
         'timeout': ('timeout', 'vision_engine_timeout'),
     }
 
-    def __init__(self, message, cause):
+    # What LDS can do about it in one click, when anything: install the Ollama
+    # runtime, or pull the vision model chosen in Settings (Setup's own actions).
+    FIXES = ('install_ollama', 'pull_model')
+
+    def __init__(self, message, cause, fix=None):
         super().__init__(message)
         self.cause = cause if cause in self.CAUSES else 'failed'
+        self.fix = fix if fix in self.FIXES else None
         self.usage_error_code, self.usage_error_reason = self._USAGE[self.cause]
 

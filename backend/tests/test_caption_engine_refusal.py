@@ -160,7 +160,7 @@ def test_bank_caption_job_carries_the_refusal_for_the_same_note(app, monkeypatch
         bank_jobs.start(app, 81077, 'caption', _with_engine_refusal(fail))
         snap = bank_jobs.get(81077)
     assert snap['finished'] and snap['error']
-    assert snap['refusal'] == {'code': 'local_llm_unavailable', 'cause': 'stopped',
+    assert snap['refusal'] == {'code': 'local_llm_unavailable', 'cause': 'stopped', 'fix': None,
                                'message': 'LM Studio is not answering.'}
 
 
@@ -177,3 +177,119 @@ def test_a_bank_caption_pass_that_skipped_images_names_why(plugin_app_factory, m
              if row['event'] == 'lds_action_result'][-1]
     assert (props['result'], props['error_code'], props['error_reason'], props['failure_stage']) == (
         'partial', 'operation_failed', 'caption_images_skipped', 'generation')
+
+
+def test_the_ollama_runtime_installs_from_a_verified_archive(app, monkeypatch, tmp_path):
+    """The one-click install (ported from the members line as is): a pinned archive,
+    size and SHA-256 checked, unpacked into LDS data. Network and probes simulated:
+    nothing touches the Ollama of the machine running the suite."""
+    import hashlib
+    import zipfile
+    from app import capabilities
+    from app.services import ollama_runtime
+    archive = tmp_path / 'ollama-test.zip'
+    with zipfile.ZipFile(archive, 'w') as bundle:
+        bundle.writestr(ollama_runtime._binary_name(), b'fake ollama')
+    payload = archive.read_bytes()
+    pin = {'file': 'ollama-test.zip', 'sha256': hashlib.sha256(payload).hexdigest(),
+           'bytes': len(payload)}
+    monkeypatch.setattr(ollama_runtime, 'PINS', {'version': 'test',
+                                                 'platforms': {ollama_runtime._platform(): pin}})
+    monkeypatch.setattr(capabilities, 'probe_ollama', lambda: {'ok': False})
+    monkeypatch.setattr(capabilities, '_ollama_binary', lambda: '')
+
+    class _Stream:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def iter_content(self, size):
+            yield payload
+    import requests as _requests
+    monkeypatch.setattr(_requests, 'get', lambda url, **kw: _Stream())
+    seen = []
+    with app.app_context():
+        assert ollama_runtime.install(lambda line: None, lambda done, total: seen.append((done, total))) == 0
+        assert ollama_runtime.installed_binary().endswith(ollama_runtime._binary_name())
+    assert seen[-1] == (len(payload), len(payload))
+
+
+def test_the_vision_model_size_is_known_offline_and_read_once_from_the_registry(app, monkeypatch):
+    from app.services import ollama_control
+    assert ollama_control.model_download_bytes(
+        'huihui_ai/qwen3-vl-abliterated:8b-instruct') == 6_140_410_718
+    calls = []
+
+    class _Manifest:
+        status_code = 200
+
+        def json(self):
+            return {'config': {'size': 10}, 'layers': [{'size': 1000}, {'size': 5}]}
+    monkeypatch.setattr(ollama_control.requests, 'get',
+                        lambda url, **kw: calls.append(url) or _Manifest())
+    monkeypatch.setattr(ollama_control, '_bytes_cache', {})
+    with app.app_context():
+        assert ollama_control.model_download_bytes('vendor/vision:8b') is None   # offline: unknown
+        assert ollama_control.model_download_bytes('vendor/vision:8b', fetch=True) == 1015
+        assert ollama_control.model_download_bytes('vendor/vision:8b', fetch=True) == 1015
+        # A reference naming another host is never queried.
+        assert ollama_control.model_download_bytes('hf.co/x/y:q4', fetch=True) is None
+    assert calls == ['https://registry.ollama.ai/v2/vendor/vision/manifests/8b']
+
+
+def test_a_pull_that_cannot_fit_is_refused_before_it_starts(app, monkeypatch, tmp_path):
+    from collections import namedtuple
+    from app import setup_installer
+    from app.services import ollama_control
+    usage = namedtuple('usage', 'total used free')
+    monkeypatch.setattr(ollama_control, 'models_dir', lambda: tmp_path)
+    monkeypatch.setattr(ollama_control.shutil, 'disk_usage', lambda p: usage(10**12, 0, 2 * 10**9))
+    with app.app_context():
+        config.save_config({'ollama': {'url': 'http://127.0.0.1:11434',
+                                       'vision_model': 'huihui_ai/qwen3-vl-abliterated:8b-instruct'}})
+        with pytest.raises(setup_installer.Precondition) as err:
+            setup_installer.check_start_preconditions('ollama_model')
+        monkeypatch.setattr(ollama_control.shutil, 'disk_usage', lambda p: usage(10**12, 0, 10**11))
+        setup_installer.check_start_preconditions('ollama_model')   # fits: no refusal
+    assert 'Not enough disk space' in str(err.value) and '6.1 GB' in str(err.value)
+
+
+def test_an_absent_ollama_names_the_one_click_install_or_the_official_way(app, monkeypatch):
+    from app.services import ollama_control
+    monkeypatch.setattr(ollama_control, '_reachable', lambda url: False)
+    monkeypatch.setattr(ollama_control, 'start_ollama', lambda: {'ok': False, 'reachable': False})
+    monkeypatch.setattr(ollama_control.capabilities, '_ollama_binary', lambda: '')
+    with app.app_context():
+        monkeypatch.setattr(ollama_control.capabilities, 'probe_ollama_installed',
+                            lambda: {'runtime_installable': True})
+        covered = ollama_control.ensure_captioning_ready()
+        monkeypatch.setattr(ollama_control.capabilities, 'probe_ollama_installed',
+                            lambda: {'runtime_installable': False})
+        uncovered = ollama_control.ensure_captioning_ready()
+    assert (covered['cause'], covered['fix']) == ('missing', 'install_ollama')
+    assert 'Install Ollama from LDS' in covered['error']
+    assert uncovered['cause'] == 'missing' and not uncovered.get('fix')
+    assert 'https://ollama.com/download' in uncovered['error']
+
+
+def test_a_missing_configured_model_carries_the_pull_fix_to_the_ui(app, monkeypatch):
+    from app.routes._common import _map_error
+    from app.services import vision_ollama
+    monkeypatch.setattr(vision_ollama, '_admit_local_ollama', lambda *a, **k: None)
+    monkeypatch.setattr(vision_ollama.requests, 'post', lambda *a, **k: _Resp(
+        404, {'error': 'model "vendor/vision:8b" not found, try pulling it first'}))
+    with app.app_context():
+        config.save_config({'ollama': {'vision_model': 'vendor/vision:8b'}})
+        with pytest.raises(LocalLlmUnavailable) as err:
+            vision_ollama.describe_image_ollama(_jpeg(), 'p', auto_start_local=True)
+        # A model named only for this pass is not what Setup's pull fetches.
+        with pytest.raises(LocalLlmUnavailable) as other:
+            vision_ollama.describe_image_ollama(_jpeg(), 'p', model='other/vlm:1b',
+                                                auto_start_local=True)
+        body, status = _map_error(err.value)
+    assert err.value.fix == 'pull_model' and other.value.fix is None
+    assert status == 409 and body.json['fix'] == 'pull_model'

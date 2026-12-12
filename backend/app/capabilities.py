@@ -493,6 +493,12 @@ def probe_ollama_model(reachable=None, model=None) -> dict:
     return {'ok': ok, 'detail': f'{model} ready' if ok else f'{model} not pulled'}
 
 
+def _vision_model_bytes(model):
+    """Download size of `model` when known without going online, else None."""
+    from .services import ollama_control
+    return ollama_control.model_download_bytes(model)
+
+
 def probe_ollama_connection() -> dict:
     """The Settings 'Test' button for the Ollama card: an HONEST end-to-end check —
     the server is reachable AND the configured vision model is actually pulled.
@@ -2668,6 +2674,9 @@ def _probe_uncached():
             'url': cfg.get('ollama.url') or '',
             'vision_model': cfg.get('ollama.vision_model') or '',
             'vision_model_ready': probe_ollama_model(reachable=ollama['ok'])['ok'],
+            # What pulling it downloads, when known without going online (the
+            # default model's size is known): the Caption button announces it.
+            'vision_model_bytes': _vision_model_bytes(cfg.get('ollama.vision_model') or ''),
             # Conscious "continue without Ollama" (Setup wizard), derived above.
             # Presentation only — nothing downstream gates on it.
             'skipped': ollama_skipped,
@@ -2736,6 +2745,9 @@ def _probe_uncached():
             # framing, head-crop, the vision watermark route.
             'local_llm_vision': (lmstudio_model['ok'] if _llm_provider == 'lmstudio'
                                  else probe_ollama_model(reachable=ollama['ok'])['ok']),
+            # The engine a caption pass uses unless one is chosen for it (Settings ▸
+            # Captioning): what the Caption button reads to say what the click will run.
+            'backend': str(cfg.get('captioning.backend') or 'auto').strip().lower() or 'auto',
         },
         'face_scoring': face_scoring['ok'],
         'masks': masks['ok'],

@@ -8042,7 +8042,7 @@ def _vision_refusal(exc, joycaption_note=''):
         if not joycaption_note or not (cfg.get('aitoolkit.dir') or '').strip():
             return exc
         return LocalLlmUnavailable(
-            f'{exc} (JoyCaption unavailable too: {joycaption_note})', exc.cause)
+            f'{exc} (JoyCaption unavailable too: {joycaption_note})', exc.cause, exc.fix)
     if joycaption_note:
         return CaptionBackendUnavailable(
             f'JoyCaption unavailable: {joycaption_note} · Ollama: {exc}')

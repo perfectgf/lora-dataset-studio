@@ -11098,7 +11098,7 @@ def _with_engine_refusal(run):
             return run(job)
         except LocalLlmUnavailable as e:
             job['refusal'] = {'code': 'local_llm_unavailable', 'cause': e.cause,
-                              'message': str(e)}
+                              'fix': e.fix, 'message': str(e)}
             raise
     return wrapped
 
