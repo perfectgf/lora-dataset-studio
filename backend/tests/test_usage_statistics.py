@@ -466,6 +466,24 @@ def test_training_refusals_name_the_check_without_their_message(configured_app, 
     assert 'private-error-content' not in service.path.read_text(encoding='utf-8')
 
 
+def test_every_training_refusal_cause_in_the_code_is_one_the_collector_accepts():
+    """A cause outside the closed set is silently sent as 'unknown' (error_categories):
+    exactly the blind spot these causes exist to remove."""
+    import ast
+    from pathlib import Path
+    from app.usage_statistics import TRAINING_REFUSAL_REASONS
+    app_dir = Path(__file__).resolve().parents[1] / 'app'
+    used = set()
+    for source in (app_dir / 'services' / 'lora_training.py', app_dir / 'routes' / 'training.py'):
+        for node in ast.walk(ast.parse(source.read_text(encoding='utf-8'))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in {'TrainingRefusal', 'TrainingUnavailable'}):
+                assert len(node.args) == 2 and isinstance(node.args[1], ast.Constant), (
+                    f'{source.name}:{node.lineno} needs a literal cause')
+                used.add(node.args[1].value)
+    assert used and used <= TRAINING_REFUSAL_REASONS, sorted(used - TRAINING_REFUSAL_REASONS)
+
+
 def test_training_gate_without_ai_toolkit_reports_its_cause(configured_app, monkeypatch):
     from app import capabilities
     monkeypatch.setattr(capabilities, 'probe_aitoolkit', lambda *a, **k: {'ok': False})

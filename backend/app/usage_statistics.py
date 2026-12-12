@@ -56,7 +56,8 @@ TRAINING_REFUSAL_REASONS = frozenset({
     'training_slider_prompts', 'low_disk_space', 'training_base_unavailable',
     'training_custom_weights', 'training_weights_unverified', 'training_toolkit_outdated',
     'training_toolkit_missing', 'training_toolkit_python', 'training_run_collision',
-    'training_recipe_invalid', 'training_resume_unavailable', 'training_start_failed',
+    'training_recipe_invalid', 'training_resume_unavailable', 'training_run_folder_locked',
+    'training_start_failed',
 })
 ERROR_REASONS = frozenset({
     'none', 'unknown', 'training_already_running', 'caption_backend_unavailable',

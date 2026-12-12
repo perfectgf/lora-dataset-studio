@@ -8585,8 +8585,8 @@ def archive_previous_run(ds) -> str | None:
         os.rename(run_dir, dest)
     except OSError as e:
         # Explain locked-folder failures, e.g. from antivirus or an open file explorer.
-        raise ValueError(f'could not archive the previous run ({e}) - close anything '
-                         f'using "{run_dir}" and retry')
+        raise TrainingRefusal(f'could not archive the previous run ({e}) - close anything '
+                              f'using "{run_dir}" and retry', 'training_run_folder_locked')
     logger.info('fresh training: previous run archived -> %s', dest)
     return dest
 
@@ -8776,7 +8776,7 @@ def _lt_prepare_job(user_id, dataset_id, ds, launch_fam, variant, base_model,
         and _bridge_probe.get('aitoolkit_revision'))
     if _state_bridge_required and not _bridge_candidate:
         reasons = '; '.join(_bridge_probe.get('reasons') or ())
-        raise ValueError(
+        raise _ResumeRefusal(
             'full-state resume is unavailable for this ai-toolkit installation'
             + (f': {reasons}' if reasons else
                ' because its revision/lifecycle cannot be verified'))
@@ -8808,7 +8808,7 @@ def _lt_prepare_job(user_id, dataset_id, ds, launch_fam, variant, base_model,
             )
         except Exception as exc:
             if _state_bridge_required:
-                raise ValueError(
+                raise _ResumeRefusal(
                     f'full-state resume model pinning could not be established: {exc}'
                 ) from exc
             logger.warning(
@@ -8830,7 +8830,7 @@ def _lt_prepare_job(user_id, dataset_id, ds, launch_fam, variant, base_model,
             )
         except Exception as exc:
             if _state_bridge_required:
-                raise ValueError(
+                raise _ResumeRefusal(
                     f'full-state resume model pinning could not be established: {exc}'
                 ) from exc
             logger.warning(
@@ -9245,14 +9245,21 @@ def launch_training(user_id, dataset_id, steps: int | None = None, check_caption
             'run_token': run_token}
 
 
+class _ResumeRefusal(TrainingRefusal):
+    """A continuation refused for its checkpoint or resume contract: one cause."""
+
+    def __init__(self, message):
+        super().__init__(message, 'training_resume_unavailable')
+
+
 def _validate_resume_contract(resume_mode, state_bundle_id):
     mode = str(resume_mode or '').strip().lower()
     if mode not in ('weights_only', 'full_state'):
-        raise ValueError("resume_mode must be 'weights_only' or 'full_state'")
+        raise _ResumeRefusal("resume_mode must be 'weights_only' or 'full_state'")
     if mode == 'full_state' and not state_bundle_id:
-        raise ValueError('full-state resume requires state_bundle_id')
+        raise _ResumeRefusal('full-state resume requires state_bundle_id')
     if mode == 'weights_only' and state_bundle_id is not None:
-        raise ValueError(
+        raise _ResumeRefusal(
             'state_bundle_id is only valid with resume_mode=full_state')
     return mode
 
@@ -9265,7 +9272,7 @@ def _exact_resume_identity(ds, user_id, dataset_id, base, family, variant,
     probe = aitoolkit_state_bridge.probe(_aitoolkit_dir())
     if not probe.get('supported') or not probe.get('aitoolkit_revision'):
         reasons = '; '.join(probe.get('reasons') or ())
-        raise ValueError(
+        raise _ResumeRefusal(
             'full-state resume is unavailable for this ai-toolkit installation'
             + (f': {reasons}' if reasons else
                ' because its revision/lifecycle cannot be verified'))
@@ -9291,7 +9298,7 @@ def _exact_resume_identity(ds, user_id, dataset_id, base, family, variant,
             python_path=_venv_python(),
         )
     except Exception as exc:
-        raise ValueError(
+        raise _ResumeRefusal(
             f'full-state resume compatibility could not be established: {exc}'
         ) from exc
     return identity, training_state_identity.compatibility_spec(identity), pins
@@ -9676,18 +9683,19 @@ def _seed_continuation_from(user_id, dataset_id, base, family, variant,
     trigger = _safe_trigger(ds)
     training_folder = _run_root(ds, base, family, variant)
     if not training_folder.is_dir():
-        raise ValueError('run folder missing - cannot seed the earlier checkpoint')
+        raise _ResumeRefusal('run folder missing - cannot seed the earlier checkpoint')
     dest = f'{training_folder}_superseded_{datetime.now().strftime("%Y%m%d-%H%M%S")}'
     try:
         os.rename(training_folder, dest)
     except OSError as e:
-        raise ValueError(f'could not set the later checkpoints aside ({e}) - close '
-                         f'anything using "{training_folder}" and retry')
+        raise TrainingRefusal(f'could not set the later checkpoints aside ({e}) - close '
+                              f'anything using "{training_folder}" and retry',
+                              'training_run_folder_locked')
     save_root = training_folder / f'lora_{trigger}'
     src = os.path.join(dest, f'lora_{trigger}', chosen_filename)
     if not os.path.isfile(src):
         os.rename(dest, training_folder)                    # roll back — never half-moved
-        raise ValueError('chosen checkpoint vanished before seeding')
+        raise _ResumeRefusal('chosen checkpoint vanished before seeding')
     save_root.mkdir(parents=True, exist_ok=True)
     seeded = save_root / chosen_filename
     shutil.copy2(src, seeded)
@@ -9715,7 +9723,7 @@ def _expected_resume_record(chosen, expected_record_id, dataset_id, family, base
             or record.dataset_id != dataset_id or record.source != 'local'
             or record.family != family or (record.base_model or '') != (base or '')
             or (record.variant or '') != (variant or '')):
-        raise ValueError('The selected checkpoint no longer belongs to this run. Refresh its checkpoints before continuing.')
+        raise _ResumeRefusal('The selected checkpoint no longer belongs to this run. Refresh its checkpoints before continuing.')
 
 
 def continue_training(user_id, dataset_id, extra_steps: int = 1000,
@@ -9738,7 +9746,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
     # dataset reads, archives or settings writes.
     resume_mode = _validate_resume_contract(resume_mode, state_bundle_id)
     if expected_record_id is not None and (type(expected_record_id) is not int or expected_record_id <= 0):
-        raise ValueError('expected_record_id must be a positive integer')
+        raise _ResumeRefusal('expected_record_id must be a positive integer')
     # Queue advancement calls this while the previous run's flag is still set
     # (so ComfyUI never grabs the GPU between jobs).  Only a *live* PID blocks;
     # a dead predecessor is precisely the normal queued-continue transition.
@@ -9778,7 +9786,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
     cloud_checkpoint = resolve_cloud_checkpoint(
         user_id, dataset_id, fam, base, var, expected_record_id, from_step)
     if cloud_checkpoint is not None and resume_mode != 'weights_only':
-        raise ValueError('Harvested cloud checkpoints support weights-only local continuation.')
+        raise _ResumeRefusal('Harvested cloud checkpoints support weights-only local continuation.')
     cks = ([cloud_checkpoint] if cloud_checkpoint is not None else
            list_checkpoints(user_id, dataset_id, base_model=base, family=fam, variant=var))
     if not cks:
@@ -9795,11 +9803,11 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
         try:
             resume_step = int(from_step)
         except (TypeError, ValueError):
-            raise ValueError('from_step must be an integer step')
+            raise _ResumeRefusal('from_step must be an integer step')
         matches = [c for c in cks if c['step'] == resume_step]
         if not matches:
             avail = sorted({c['step'] for c in cks})
-            raise ValueError(
+            raise _ResumeRefusal(
                 f'no checkpoint at step {resume_step} for this run (available: {avail})')
         # Ties (a numbered save and the bare final at the same step): prefer the
         # numbered file — it carries a clean step and is never the run's live final.
@@ -9832,7 +9840,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
     _legacy_lokr_error = legacy_lokr_resume_error(
         _parent_geometry, getattr(ds, 'train_settings', None))
     if _legacy_lokr_error:
-        raise ValueError(_legacy_lokr_error)
+        raise _ResumeRefusal(_legacy_lokr_error)
     _live_geometry = launch_settings_snapshot(ds, fam)
     _conflict = describe_geometry_conflict(
         _parent_geometry,
@@ -9843,7 +9851,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
         conv=_live_geometry.get('conv'),
         conv_alpha=_live_geometry.get('conv_alpha'))
     if _conflict:
-        raise ValueError(_conflict)
+        raise _ResumeRefusal(_conflict)
     try:
         extra = max(100, int(extra_steps))
     except (TypeError, ValueError):
@@ -9862,7 +9870,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
             or 'timestep_type' in override_patch
             or 'save_every' in override_patch
             or 'sample_every' in override_patch):
-        raise ValueError(
+        raise _ResumeRefusal(
             'full-state resume cannot change learning rate, timestep type, '
             'save cadence or sample cadence; '
             'keep the original trajectory or choose weights-only resume')
@@ -9876,7 +9884,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
         from . import training_state_bundle
         advertised = (chosen.get('resume_state') or {}).get('bundle_id')
         if advertised != state_bundle_id:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'the selected state bundle does not belong to this checkpoint')
         identity, expected, exact_model_pins = _exact_resume_identity(
             ds, user_id, dataset_id, base, fam, var, target_steps, masked)
@@ -9887,15 +9895,15 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
             exact_inspection = training_state_bundle.verify_bundle(
                 save_root, state_bundle_id, expected=expected)
         except training_state_bundle.IncompatibleBundleError as exc:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'full-state bundle is incompatible with the current training '
                 f'context ({exc.reason}); choose weights-only resume') from exc
         except training_state_bundle.InvalidBundleError as exc:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'full-state bundle is missing or corrupt '
                 f'({exc.reason}); choose weights-only resume') from exc
         if exact_inspection.completed_step != resume_step:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'the selected state bundle does not belong to this checkpoint')
     # Resolve the LR factor (½/⅒) against THIS run's current effective settings into
     # an absolute learning_rate, refusing loudly on a Prodigy run BEFORE any side
@@ -9981,7 +9989,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
                         launch_allow_unverified, training_mode,
                         _PERSISTED, _PERSISTED, None)
                     if (resolved[1] or '', resolved[2], resolved[3]) != (base or '', var, fam):
-                        raise ValueError('the cloud checkpoint no longer matches the resolved local training recipe')
+                        raise _ResumeRefusal('the cloud checkpoint no longer matches the resolved local training recipe')
                     from .cloud_local_continuation import seed_cloud_checkpoint
                     archived = seed_cloud_checkpoint(
                         user_id, dataset_id, fam, base, var, chosen)
