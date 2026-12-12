@@ -40,7 +40,7 @@ class LifecycleObserver:
         self._lock = threading.RLock()
         self._runs = OrderedDict()
 
-    def accept(self, kind, key, is_new, status, context, ticket):
+    def accept(self, kind, key, is_new, status, context, ticket, facts=None):
         lane = 'studio' if kind in {'queue', 'image'} else 'cloud'
         identity = (lane, key)
         with self._lock:
@@ -80,16 +80,69 @@ class LifecycleObserver:
                 result = 'failed'
             if result is None:
                 return
+            if lane == 'studio' and result == 'failed':
+                result, receipt['stage'], studio_reason = _studio_failure(receipt['stage'], facts)
             self._runs.pop(identity, None)
             code, reason = 'none', 'none'
             if result == 'failed':
                 code = 'operation_failed'
                 reason = ('cloud_training_failed' if lane == 'cloud' else
-                          'studio_result_save_failed' if receipt['stage'] == 'saving' else
-                          'studio_generation_failed')
+                          studio_reason)
             feature, action = ('studio', 'generate') if lane == 'studio' else ('training', 'train_run')
             finish_operation(receipt['ticket'], feature, action, result, code, reason,
                              context=receipt['context'], stage=receipt['stage'])
+
+
+_STUDIO_TAG_REASONS = {'lost': 'studio_comfyui_restarted', 'refused': 'studio_workflow_refused',
+                       'unreachable': 'studio_comfyui_unreachable'}
+
+
+def _studio_failure(stage, facts):
+    """(result, stage, reason) of a failed Studio cell, from its queue job's facts.
+
+    The worker claims, maps and recovers its queue row with Query.update(), which
+    this flush listener never sees. Without the row's own facts every failure kept
+    the 'queued' stage, and a render the person cancelled counted as a failure.
+    """
+    if facts is None:
+        return 'failed', stage, ('studio_result_save_failed' if stage == 'saving' else
+                                 'studio_generation_failed')
+    if stage == 'saving' or facts['status'] == 'completed':
+        return 'failed', 'saving', 'studio_result_save_failed'
+    stage = 'generation' if facts['sent'] else 'preparation' if facts['started'] else 'queued'
+    if facts['status'] == 'cancelled' and facts['tag'] != 'lost':
+        return 'cancelled', stage, 'none'
+    return 'failed', stage, _STUDIO_TAG_REASONS.get(facts['tag'], 'studio_generation_failed')
+
+
+def _studio_facts(session, obj, queue_model):
+    """Closed facts about the queue job behind a failing Studio row, or None.
+
+    Only LDS's own fixed labels are read from the stored message, never its text.
+    Never raises: a missing fact only costs the stage its precision.
+    """
+    try:
+        from sqlalchemy import select
+        with session.no_autoflush:
+            if isinstance(obj, queue_model):
+                row = (obj.status, obj.started_at, obj.comfyui_prompt_id, obj.error_message)
+            else:
+                row = session.execute(
+                    select(queue_model.status, queue_model.started_at,
+                           queue_model.comfyui_prompt_id, queue_model.error_message)
+                    .where(queue_model.job_id == obj.job_id)).first()
+        if row is None:
+            return None
+        from .job_queue import COMFYUI_LOST_MESSAGE
+        status, started, prompt_id, message = row
+        message = message if isinstance(message, str) else ''
+        tag = ('lost' if message == COMFYUI_LOST_MESSAGE else
+               'refused' if message.startswith('WORKFLOW_INVALIDE') else
+               'unreachable' if message.startswith('COMFYUI_UNREACHABLE') else None)
+        return {'status': status, 'started': started is not None, 'sent': bool(prompt_id),
+                'tag': tag}
+    except Exception:
+        return None
 
 
 def _capture(session, _flush_context):
@@ -132,7 +185,9 @@ def _capture(session, _flush_context):
             if key is None:
                 continue
             ticket = (observer.service, generation, time.monotonic()) if is_new and generation else None
-            pending.append((transaction, observer, (kind, key, is_new, status, context, ticket)))
+            facts = (_studio_facts(session, obj, ImageGenerationQueue)
+                     if kind != 'cloud' and status in {'failed', 'error'} else None)
+            pending.append((transaction, observer, (kind, key, is_new, status, context, ticket, facts)))
     except Exception:
         # Diagnostics must neither fail nor log the application's transaction.
         session.info.pop(_PENDING, None)
