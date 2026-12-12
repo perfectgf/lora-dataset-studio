@@ -41,6 +41,9 @@ export default function StudioPreflightBanner({ missing, archMismatch, onDismiss
   if (!files.length && !nodes.length) return null;
   const fam = FAMILY_LABELS[missing.family] || missing.family || 'This';
   const modelSettingsLink = studioModelSettingsLink(missing.family);
+  // Files a Setup action installs (Krea 2's base, text encoder and VAE) point at
+  // Setup's install screen, where that action's card lives.
+  const setupInstalls = files.some((f) => f.setup_action);
 
   return (
     <div role="alert"
@@ -60,7 +63,7 @@ export default function StudioPreflightBanner({ missing, archMismatch, onDismiss
       {files.length > 0 && (
         <div className="flex flex-col gap-1">
           <span className="text-red-200/80 text-[0.6875rem] uppercase tracking-wide">
-            Missing model file{files.length > 1 ? 's' : ''} — place at
+            Missing model file{files.length > 1 ? 's' : ''} — {setupInstalls ? 'Setup installs them at' : 'place at'}
           </span>
           <ul className="m-0 flex flex-col gap-0.5">
             {files.map((f) => (
@@ -84,6 +87,12 @@ export default function StudioPreflightBanner({ missing, archMismatch, onDismiss
             <a href={modelSettingsLink}
               className="self-start text-sm underline hover:text-red-100">
               Install {fam} test models in Settings →
+            </a>
+          )}
+          {setupInstalls && (
+            <a href="#/setup?step=install"
+              className="self-start text-sm underline hover:text-red-100">
+              Install them in Setup →
             </a>
           )}
         </div>

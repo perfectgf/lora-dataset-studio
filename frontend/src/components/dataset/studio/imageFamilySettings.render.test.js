@@ -100,6 +100,16 @@ test('new-family missing files link to their install controls and identify core 
   assert.match(html, /Check nodes again/);
 });
 
+test('Krea files that Setup installs point at Setup instead of asking for a manual copy', () => {
+  const html = render(() => createElement(MemoryRouter, null, createElement(StudioPreflightBanner, { missing: {
+    family: 'krea', nodes: [], files: [{ path: 'models/diffusion_models/krea/krea2_turbo_fp8_scaled.safetensors',
+      kind: 'diffusion model', setup_action: 'krea_model' }],
+  } })));
+  assert.match(html, /Setup installs them at/);
+  assert.match(html, /href="#\/setup\?step=install"/);
+  assert.match(html, /krea2_turbo_fp8_scaled\.safetensors/);
+});
+
 test('missing nodes remain actionable when all model files are present', () => {
   const html = renderComparison({
     selection: [{ dataset_id: 1, checkpoint: 'first.safetensors', family: 'qwenimage21' }],

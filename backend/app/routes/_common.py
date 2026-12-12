@@ -175,6 +175,35 @@ _STUDIO_FAMILY_LABELS = {'zimage': 'Z-Image', 'sdxl': 'SDXL', 'krea': 'Krea 2 Tu
 _UNREADABLE_NODE = ('This happens when a model folder is moved or deleted while ComfyUI is '
                     'running: restart ComfyUI. If it persists, the ComfyUI log names the cause.')
 
+# The Krea 2 Turbo Studio's three model files are the ones Setup's Krea actions
+# install. The base its graph names when nothing is on disk (krea2_turbo.json's
+# own default) is not the file Setup fetches, so a missing file is shown where
+# Setup puts it, with the action that puts it there.
+_KREA_SETUP_ACTIONS = {'diffusion model': 'krea_model', 'text encoder': 'krea_text_encoder',
+                       'VAE': 'krea_vae'}
+
+
+def _krea_setup_files(files):
+    from ..setup_installer import model_download_spec
+    out = []
+    for entry in files:
+        action = _KREA_SETUP_ACTIONS.get(entry.get('kind')) if isinstance(entry, dict) else None
+        spec = model_download_spec(action) if action else None
+        if spec is None:
+            out.append(entry)
+            continue
+        name = str(entry.get('path') or '').replace('\\', '/').rsplit('/', 1)[-1]
+        if action != 'krea_model' and name.lower() != spec['dest'][-1].lower():
+            out.append(entry)   # a file the user chose, not the one Setup installs
+            continue
+        entry = {**entry, 'path': 'models/' + '/'.join(spec['dest']), 'setup_action': action}
+        if action == 'krea_model':
+            entry.setdefault('hint', 'Any Krea 2 Turbo build in a krea-named folder of '
+                                     'models/diffusion_models works too.')
+        if entry not in out:
+            out.append(entry)
+    return out
+
 
 def _studio_missing_response(e):
     """Turn a StudioAssetsMissing into a structured 409 (same spirit as Klein's
@@ -190,11 +219,18 @@ def _studio_missing_response(e):
     Shared by the per-dataset run and the comparison run."""
     fam = _STUDIO_FAMILY_LABELS.get(e.family, e.family)
     invalid = getattr(e, 'invalid_files', None) or []
+    files = _krea_setup_files(e.missing_files) if e.family == 'krea' else e.missing_files
     msg = f"The {fam} test pipeline can't run. "
-    if e.missing_files:
-        where = ('download them from the Test Studio or Settings → Image engines → Test Studio '
-                 'image models, or place them' if e.family == 'zimage' else 'place them')
-        msg += (f"{len(e.missing_files)} required model file(s) are missing — {where} "
+    if files:
+        if e.family == 'zimage':
+            where = ('download them from the Test Studio or Settings → Image engines → Test Studio '
+                     'image models, or place them')
+        elif any(isinstance(f, dict) and f.get('setup_action') for f in files):
+            where = ('Setup installs them: open Setup, then Install Krea 2 Edit on its install '
+                     'screen. Or place them')
+        else:
+            where = 'place them'
+        msg += (f"{len(files)} required model file(s) are missing — {where} "
                 f"at the shown path(s) inside your ComfyUI folder. ")
     if invalid:
         # Present-but-unloadable: the file is on disk but is not real weights (e.g. an
@@ -251,7 +287,7 @@ def _studio_missing_response(e):
                    e.missing_nodes, unreadable)
     return jsonify({'ok': False, 'error': msg,
                     'studio_missing': {'family': e.family,
-                                       'files': e.missing_files,
+                                       'files': files,
                                        'invalid': invalid,
                                        'nodes': e.missing_nodes,
                                        'node_packs': node_packs}}), 409
