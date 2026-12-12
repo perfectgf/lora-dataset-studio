@@ -257,19 +257,43 @@ certificate: choose **Advanced**, then continue to the site. The link signs you
 in: do not share it. On the machine, LDS works as on your own computer: open
 **Setup** there and install what you need.
 
-**Back up before you destroy.** Your work lives on the machine. Before
-**Destroy**, open the machine's LDS, choose **Datasets → Back up everything**
-with **Include trained LoRAs** checked, and download the archive; **Import
-backup** restores it on your next machine. A stopped machine is not storage: if
+**Your work and your cloud profile.** Your work lives on the machine, and LDS
+on this computer saves it here: settings without API keys, datasets, training
+runs and LDS-trained LoRAs, every half hour when something changed. **Destroy…**
+saves it once more before erasing the machine; if the machine does not answer,
+LDS says so and offers **Destroy without saving**. LDS also records what you
+install on the machine: Setup models, plugins, and the models you add from a
+Civitai link. **Your cloud profile**, on the LDS Cloud page, lists all of it with
+its size and the time it takes to put back: remove what you no longer want, or
+add a model from its Civitai link before renting. The offer prices count these
+downloads. Once your next machine is ready, LDS prepares it by itself and shows
+its progress on the page: your saved work first, then the Setup models, the
+plugins and the models. Members plugins come back once Patreon is linked on the
+machine; the page names the ones waiting. A stopped machine is not storage: if
 someone rents its GPU meanwhile, it starts again only once that GPU is free.
+
+**Add a model on the machine.** In the machine's Test Studio, **Add a model**
+takes the Civitai link of a LoRA or a checkpoint: a model page, with or without
+its version, or a download link. LDS reads Civitai's description of it,
+downloads the `.safetensors` file into ComfyUI and checks it against the SHA-256
+Civitai publishes. A LoRA lands in the folder of its model family, where the
+Studio lists it; a LoRA of a family the Studio does not test lands in ComfyUI's
+`loras` folder, with a note. A checkpoint goes to `checkpoints`, or to
+`diffusion_models` when the file holds only the diffusion model. Weights only:
+never a node pack or a workflow.
 
 **Safety.** The key stays on this computer, in LDS's secrets: it is never stored
 with the machine, shown again or written to a log. LDS rents one machine per
 installation, labels it `ldscloud-…`, and stops, starts or destroys only that
 machine, by the id it stored. It never touches the other machines of your
-account. Renting and destroying always ask you to confirm.
+account. Renting and destroying always ask you to confirm. Your Civitai key also
+stays here: for a Civitai download on the machine, LDS on this computer asks
+Civitai for the file's temporary download link, valid for an hour, and passes
+only that link to the machine.
 
-**Limits.** One machine per installation: destroy it before renting another.
+**Limits.** Keep LDS running on this computer while you use the machine: it
+answers the machine's Civitai downloads, saves your work and prepares a new
+machine. One machine per installation: destroy it before renting another.
 Offers change quickly, so a machine can be taken between the list and **Rent
 now**; LDS then asks you to choose another. A host's network decides how long
 the first downloads take. The machine's own LDS does not offer LDS Cloud. The

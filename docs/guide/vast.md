@@ -35,7 +35,7 @@ In the machine's LDS, open **Setup** and install what you need. Each feature dow
 | | Cost |
 |---|---|
 | **Running** | About $0.45 to $0.55 per hour for the GPU and its disk. LDS leaves out offers above $0.80 per hour |
-| **First downloads** | 20 to 60 GB of models for a first session, at under $0.01 to about $0.03 per GB depending on the host; the estimate on each offer includes them |
+| **First downloads** | 20 to 60 GB of models for a first session, or what your cloud profile puts back, at under $0.01 to about $0.03 per GB depending on the host; the estimate on each offer includes them |
 | **Stopped** | Only the disk: about $1 a day for 150 GB at $0.20 per GB per month |
 | **Destroyed** | Nothing more |
 
@@ -54,9 +54,13 @@ Below $2 of credit, the page warns you to add some before renting.
 
 Both are on the LDS Cloud page, and **Destroy** asks you to confirm. **Start again** restarts a stopped machine. If someone else rented its GPU in the meantime, it starts once that GPU is free, so do not leave the only copy of your work on a stopped machine for long.
 
-## Back up before you destroy
+## Your work and your cloud profile
 
-Before destroying a machine, keep your work: in the machine's LDS, **Datasets → Back up everything**, with **Include trained LoRAs** checked, then download the archive. On your next machine, **Import backup** restores it. API keys are never in the backup; enter them again in **Settings**.
+While the machine runs, LDS on your computer saves the machine's work there (settings without API keys, datasets, training runs and LDS-trained LoRAs) every half hour when something changed, and once more when you choose **Destroy…**. If the machine does not answer, LDS says so and offers **Destroy without saving**. API keys are never in the backup; enter them again in **Settings** on the next machine.
+
+LDS also records what you install on the machine: Setup models, plugins, and the models added from a Civitai link in Test Studio, as their link, hash and size. **Your cloud profile**, on the LDS Cloud page, lists them with their size and the time they take to put back; remove one, or add a model from its Civitai link before renting. The estimate on each offer counts these downloads. Once the next machine is ready, LDS prepares it by itself, in this order: your saved work, the Setup models, the plugins, the models. Members plugins come back once Patreon is linked on the machine.
+
+Your Civitai key stays on your computer. For a Civitai download on the machine, LDS there asks Civitai for the file's temporary download link, valid for an hour, and passes only that link; the machine checks the file against the SHA-256 Civitai publishes.
 
 ## Access and security
 
@@ -69,7 +73,7 @@ Before destroying a machine, keep your work: in the machine's LDS, **Datasets �
 
 ## Limits
 
-- Your work lives on the rented machine. Back it up before you destroy the machine, and do not count on a stopped machine as storage.
+- Your work lives on the rented machine. LDS saves it on your computer every half hour and before **Destroy**, only while LDS runs there; do not count on a stopped machine as storage.
 - One machine per installation: destroy it before renting another.
 - One studio per machine: do not start a second one on the same disk.
 - Offers change quickly: a machine can be taken, or change price, between the list and **Rent now**. LDS checks the offer again and asks you to choose another.
