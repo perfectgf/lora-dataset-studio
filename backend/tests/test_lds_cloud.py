@@ -5,6 +5,7 @@ and the machine record into the core data folder, both temporary here.
 """
 import base64
 import gzip
+import json
 import re
 import time
 
@@ -138,7 +139,8 @@ def test_routes_ask_for_the_key_then_for_confirmation(fake, client):
     offers = client.get('/api/lds-cloud/offers').get_json()['offers']
     assert client.post('/api/lds-cloud/rent', json={'offer_id': offers[0]['id']}).status_code == 400
     assert not [c for c in fake.calls if c[0] == 'PUT' and c[1].startswith('/asks/')]
-    rented = client.post('/api/lds-cloud/rent', json={'offer_id': offers[0]['id'], 'confirm': True})
+    seen = {k: offers[0][k] for k in ('machine_id', 'gpu', 'per_hour')}
+    rented = client.post('/api/lds-cloud/rent', json={'offer_id': offers[0]['id'], 'confirm': True, **seen})
     assert rented.status_code == 200 and rented.get_json()['machine']['phase'] == 'starting'
     assert machine.load(routes._data_dir())['id'] == rented.get_json()['machine']['id']
     assert routes._data_dir() == cfg.data_dir() / 'lds-cloud'
@@ -205,3 +207,129 @@ def test_a_test_branch_reaches_the_installer_and_nothing_else_does(monkeypatch):
         with pytest.raises(vast.VastError) as refused:
             vast.rental_body('ldscloud-x')
         assert refused.value.status == 400 and name in str(refused.value)
+
+
+# ── the trial's findings (2026-12-12) ───────────────────────────────────────
+
+def test_rent_finds_the_chosen_machine_under_its_new_offer_id(fake, client, monkeypatch):
+    """Finding 01: vast.ai gives a multi-GPU host a new offer id at each search."""
+    monkeypatch.setenv('VAST_API_KEY', 'k-secret')
+    fake.offers = [dict(OFFER, id=65383089, machine_id=71063)]
+    offer = client.get('/api/lds-cloud/offers').get_json()['offers'][0]
+    assert offer['machine_id'] == 71063 and offer['disk_gb'] == 150
+    chosen = {'offer_id': offer['id'], 'machine_id': offer['machine_id'], 'gpu': offer['gpu'],
+              'per_hour': offer['per_hour'], 'confirm': True}
+    fake.offers = [dict(OFFER, id=65383085, machine_id=71063, dph_total=OFFER['dph_total'] * 1.03)]  # renamed, +3 %
+    rented = client.post('/api/lds-cloud/rent', json=chosen)
+    assert rented.status_code == 200
+    (_put, path, body), = [c for c in fake.calls if c[0] == 'PUT' and c[1].startswith('/asks/')]
+    assert path == '/asks/65383085/' and body['disk'] == 150
+    client.post('/api/lds-cloud/machine/destroy', json={'confirm': True, 'skip_save': True})
+    from app.services.lds_cloud import worker
+    for _ in range(200):
+        if not worker.busy('destroy'):
+            break
+        time.sleep(0.05)
+    fake.offers = [dict(OFFER, id=65383088, machine_id=71063, dph_total=OFFER['dph_total'] * 1.2)]   # much dearer
+    dearer = client.post('/api/lds-cloud/rent', json=chosen)
+    assert dearer.status_code == 409 and 'more than the $' in dearer.get_json()['error']
+    fake.offers = [dict(OFFER, id=65383090, machine_id=99999)]                                    # gone
+    gone = client.post('/api/lds-cloud/rent', json=chosen)
+    assert gone.status_code == 409 and 'just taken' in gone.get_json()['error']
+    assert client.post('/api/lds-cloud/rent', json={**chosen, 'per_hour': None}).status_code == 400
+
+
+@pytest.mark.parametrize('inst, since, now, expected', [
+    ({'actual_status': 'running', 'intended_status': 'stopped'}, 0, 1, 'stopping'),          # finding 08
+    ({'actual_status': 'exited', 'intended_status': 'stopped'}, 0, 1, 'stopped'),
+    ({'actual_status': 'exited', 'intended_status': 'running',
+      'status_msg': 'success, running vastai/comfy_v0.47.0-cuda-12.9-py312/jupyter'}, 0, 30, 'starting'),  # finding 09
+    ({'actual_status': 'exited', 'intended_status': 'running', 'status_msg': 'Error response from daemon'}, 0, 30,
+     'failed'),
+    ({'actual_status': 'exited', 'intended_status': 'running'}, 0, machine.START_GRACE + 1, 'failed'),
+    ({'actual_status': 'loading', 'intended_status': 'running'}, 0, 30, 'starting'),
+    ({'actual_status': 'running', 'intended_status': 'running'}, 0, 30, 'installing'),
+])
+def test_the_phase_follows_the_wish_through_stop_and_start(inst, since, now, expected):
+    assert machine.phase(inst, False, since=since, now=now) == expected
+
+
+def test_start_is_not_read_as_a_failure(fake, client, monkeypatch):
+    monkeypatch.setenv('VAST_API_KEY', 'k-secret')
+    record = machine.rent('k-secret', routes._data_dir(), vast.rank(fake.offers)[0])
+    fake.instances[int(record['id'])].update(actual_status='exited', intended_status='stopped')
+    started = client.post('/api/lds-cloud/machine/start', json={}).get_json()['machine']
+    assert started['phase'] == 'starting'                     # vast.ai still says exited for a while
+
+
+class FakePortal:
+    """The Instance Portal answering /get-all-quick-tunnels through the pinned certificate."""
+    answer = None
+
+    def __init__(self, host, port, context=None, timeout=None):
+        self.port = port
+
+    def request(self, method, path, headers=None):
+        assert (method, path) == ('GET', '/get-all-quick-tunnels') and headers['Authorization'] == 'Bearer tok'
+
+    def getresponse(self):
+        class Reply:
+            status = 200
+
+            def read(_self, n=-1):
+                return json.dumps(FakePortal.answer).encode()
+        return Reply()
+
+    def close(self):
+        pass
+
+
+INST = {'public_ipaddr': '203.0.113.7', 'jupyter_token': 'tok', 'actual_status': 'running', 'label': 'x',
+        'ports': {'5050/tcp': [{'HostPort': '23147'}], '1111/tcp': [{'HostPort': '23100'}]}}
+
+
+@pytest.mark.parametrize('answer, expected', [
+    ([{'targetUrl': 'https://localhost:1111', 'tunnelUrl': 'https://a-b.trycloudflare.com'},
+      {'targetUrl': 'https://localhost:5050', 'tunnelUrl': 'https://lds-x.trycloudflare.com'}],
+     'https://lds-x.trycloudflare.com'),
+    ({'tunnels': [{'target_url': 'https://localhost:5050', 'tunnel_url': 'https://lds-y.trycloudflare.com/'}]},
+     'https://lds-y.trycloudflare.com'),
+    ({'https://localhost:5050': 'https://lds-z.trycloudflare.com'}, 'https://lds-z.trycloudflare.com'),
+    ([{'targetUrl': 'https://localhost:5050', 'tunnelUrl': 'https://evil.example.com'}], None),
+    ([{'targetUrl': 'https://localhost:5050', 'tunnelUrl': 'http://lds.trycloudflare.com'}], None),
+    ([{'targetUrl': 'https://localhost:5050', 'tunnelUrl': 'https://lds.trycloudflare.com/x?y=1'}], None),
+    ([{'targetUrl': 'https://localhost:8188', 'tunnelUrl': 'https://comfy.trycloudflare.com'}], None),
+    ({'detail': 'Tunnel config not found'}, None),
+])
+def test_open_reads_the_portal_tunnel_fresh_and_keeps_the_direct_link(monkeypatch, answer, expected):
+    """Finding 00: the portal publishes LDS on a trusted Cloudflare quick tunnel, renamed at each boot."""
+    import http.client
+    monkeypatch.setattr(http.client, 'HTTPSConnection', FakePortal)
+    monkeypatch.setattr(vast, 'pinned_context', lambda pem: None)
+    FakePortal.answer = answer
+    assert vast.lds_tunnel(INST, 'pem') == expected
+    url = vast.open_url(INST, vast.lds_tunnel(INST, 'pem'))
+    assert url == (expected or 'https://203.0.113.7:23147') + '/?token=tok'
+    assert vast.lds_tunnel(INST, None) is None                # nothing pinned yet: the direct link
+
+
+def test_the_disk_grows_with_the_profile_and_its_price_counts(fake, client, monkeypatch):
+    """Finding 11: 150 GB cannot hold the public plugin set."""
+    from app.services.lds_cloud import profile
+    small = profile._empty()
+    assert profile.totals(small)['disk_gb'] == 150
+    big = profile._empty()
+    big['setup'] = {f'a{i}': {'action': f'a{i}', 'bytes': 20 * 10 ** 9} for i in range(10)}   # 200 GB of models
+    big['plugins'] = {'local.video': {'id': 'local.video'}}                                     # 1 GiB counted
+    assert profile.totals(big)['disk_gb'] == 252                                                # 201.07 GB + 50
+    big['setup']['huge'] = {'action': 'huge', 'bytes': 300 * 10 ** 9}
+    assert profile.totals(big)['disk_gb'] == 400                                                # capped
+    assert vast.search_body(251)['disk_space'] == {'gte': 251}
+    offered = vast.rank([OFFER], disk_gb=251)[0]
+    assert offered['disk_gb'] == 251 and offered['per_hour'] == round(0.43 + 0.1333 * 251 / 720, 3)
+    assert vast.rental_body('ldscloud-x', 251)['disk'] == 251
+
+
+def test_photo_imports_stay_under_the_tunnel_cap_on_a_machine():
+    env = [line for line in vast.PROVISION.read_text(encoding='utf-8').splitlines() if line.startswith('environment=PATH=')]
+    assert 'LDS_DATASET_IMPORT_MAX_UPLOAD_BYTES="94371840"' in env[0]          # 90 MiB < the ~100 MB cap

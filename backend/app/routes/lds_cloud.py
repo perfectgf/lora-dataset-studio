@@ -6,6 +6,8 @@ confirmation of the offer they saw (``confirm: true``), and the offer is checked
 renting. Stop, start and destroy only ever name the machine this installation rented; destroy also
 checks the machine still carries its label.
 """
+import time
+
 from flask import Blueprint, jsonify, request
 
 from .. import config as cfg
@@ -79,9 +81,11 @@ def offers():
     key = _key()
     if not key:
         return _needs_key()
-    gigabytes = _profile_view()['totals']['gigabytes']
-    return _answer(lambda: jsonify({'ok': True, 'offers': vast.offers(key, gigabytes=gigabytes),
-                                    'hours': vast.PLAN_HOURS, 'gigabytes': gigabytes, 'disk_gb': vast.DISK_GB}))
+    totals = _profile_view()['totals']
+    gigabytes, disk_gb = totals['gigabytes'], totals['disk_gb']
+    return _answer(lambda: jsonify({'ok': True, 'offers': vast.offers(key, gigabytes=gigabytes, disk_gb=disk_gb),
+                                    'hours': vast.PLAN_HOURS, 'gigabytes': gigabytes, 'disk_gb': disk_gb,
+                                    'price_slack': vast.PRICE_SLACK}))
 
 
 # ── the cloud profile: what the next machine gets back ──────────────────────
@@ -129,14 +133,19 @@ def rent():
     data = request.get_json(silent=True) or {}
     if data.get('confirm') is not True:
         return _error('Confirm the machine and its price before renting.')
-    offer_id = str(data.get('offer_id') or '')
-    if not offer_id.isdigit():
+    offer_id, seen = str(data.get('offer_id') or ''), data.get('per_hour')
+    machine_id = str(data.get('machine_id') or '')
+    if (not offer_id.isdigit() or not isinstance(seen, (int, float)) or isinstance(seen, bool) or seen <= 0
+            or (machine_id and not machine_id.isdigit())):
         return _error('Choose a machine first.')
+    # The machine the person saw, not only its offer id: vast.ai renames a multi-GPU host's offer at
+    # each search. The price they saw sets the cap the confirmation showed (vast.PRICE_SLACK).
+    chosen = {'id': offer_id, 'machine_id': machine_id or None, 'gpu': str(data.get('gpu') or ''), 'per_hour': seen}
 
     def run():
-        offer = vast.find_offer(key, offer_id)
+        offer = vast.find_offer(key, chosen, disk_gb=_profile_view()['totals']['disk_gb'])
         if offer is None:
-            raise vast.VastError('This machine was just taken or its price changed. Choose another one.', 409)
+            raise vast.VastError('This machine was just taken. Look again and choose another one.', 409)
         machine.rent(key, _data_dir(), offer)
         worker.reset('prepare')
         worker.reset('destroy')
@@ -159,13 +168,19 @@ def open_machine():
     if not key:
         return _needs_key()
 
+    direct = (request.get_json(silent=True) or {}).get('direct') is True
+
     def run():
+        # The portal's trusted tunnel (no certificate warning), read fresh at each Open since its
+        # name changes at every boot; the machine's own address when there is none, or on request
+        # ("Direct address"): a tunnel carries at most about 100 MB in one request.
         record = machine.remembered(_data_dir())
         inst = vast.instance(key, record['id'])
-        url = vast.open_url(inst) if inst else None
+        tunnel = None if direct or not inst else vast.lds_tunnel(inst, record.get('pem'))
+        url = vast.open_url(inst, tunnel) if inst else None
         if not url:
             raise vast.VastError('The machine is not ready to open yet.', 409)
-        response = jsonify({'ok': True, 'url': url})
+        response = jsonify({'ok': True, 'url': url, 'via': 'tunnel' if tunnel else 'direct'})
         response.headers['Cache-Control'] = 'no-store'
         return response
     return _answer(run)
@@ -178,6 +193,8 @@ def _change(state):
 
     def run():
         record = machine.remembered(_data_dir())
+        if state == 'running':          # the start window, which phase() tells from a failure
+            machine.note(_data_dir(), record['id'], started_at=time.time())
         vast.set_state(key, record['id'], state)
         return jsonify({'ok': True, 'machine': machine.view(key, _data_dir(), probe=False)})
     return _answer(run)

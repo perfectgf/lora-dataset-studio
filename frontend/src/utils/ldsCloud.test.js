@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  currentStep, formatBytes, formatDollars, formatDuration, offerLine, phaseInfo, pollDelay, prepareLine, profileDetail,
-  profileLabel, FAST_POLL_MS, SLOW_POLL_MS,
+  currentStep, formatBytes, formatDollars, formatDuration, offerLine, phaseInfo, pollDelay, prepareLine, priceCap,
+  profileDetail, profileLabel, FAST_POLL_MS, SLOW_POLL_MS,
 } from './ldsCloud.js'
 
 test('the walkthrough goes from the introduction to the machine, skipping what is already done', () => {
@@ -26,6 +26,9 @@ test('prices, durations and offers read the way the page says them', () => {
   assert.equal(formatDuration(4320), '1 h 12')
   assert.equal(offerLine({ gpu: 'RTX 4090', where: 'Washington, US', per_hour: 0.508, estimate: 1.1 }, 2),
     'RTX 4090 · Washington, US · $0.51 per hour · about $1.10 for 2 hours with the first downloads')
+  assert.equal(offerLine({ gpu: 'RTX 4090', per_hour: 0.53, disk_gb: 210, estimate: 1.2 }, 2),
+    'RTX 4090 · $0.53 per hour with a 210 GB disk · about $1.20 for 2 hours with the first downloads')
+  assert.equal(priceCap(0.518, 0.05), 0.544)
 })
 
 test('the page polls fast only while the machine is busy', () => {

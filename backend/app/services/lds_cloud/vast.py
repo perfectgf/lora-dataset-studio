@@ -25,8 +25,11 @@ API = 'https://console.vast.ai/api/v0'
 IMAGE = 'vastai/comfy:v0.47.0-cuda-12.9-py312'
 # Never 'lds-': LDS installations clean up the 'lds-*' training machines they do not know.
 LABEL_PREFIX = 'ldscloud-'
-DISK_GB = 150
+DISK_GB = 150             # the smallest disk; a cloud profile can ask for more (profile.totals)
+MAX_DISK_GB = 400
 MAX_PER_HOUR = 0.80
+# A price that moved by up to this much since the list still rents: the confirmation shows the cap.
+PRICE_SLACK = 0.05
 GPU_RANK = {'RTX 4090': 0, 'RTX 5090': 1}
 PLAN_HOURS = 2.0          # the estimate shown next to each offer
 PLAN_GB = 60              # what a first session downloads: LDS, Krea 2, a training base
@@ -99,14 +102,20 @@ def account(key):
 
 # ── the offers ──────────────────────────────────────────────────────────────
 
-def per_hour(offer):
-    """GPU and the machine's 150 GB disk, per hour (vast.ai bills storage per GB per 30-day month)."""
-    storage = float(offer.get('storage_cost') or 0) * DISK_GB / 720
+def per_hour(offer, disk_gb=DISK_GB):
+    """GPU and the machine's disk, per hour (vast.ai bills storage per GB per 30-day month)."""
+    storage = float(offer.get('storage_cost') or 0) * disk_gb / 720
     return float(offer.get('dph_total') or 0) + storage
 
 
-def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB):
-    """The offers worth showing, cheapest first for a first session (GPU time plus downloads)."""
+def search_body(disk_gb=DISK_GB):
+    """vast.ai's search, for hosts that can give the machine this disk."""
+    return {**SEARCH, 'disk_space': {'gte': disk_gb}}
+
+
+def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB, disk_gb=DISK_GB):
+    """The offers worth showing, cheapest first for a first session (GPU time, disk and downloads).
+    ``machine_id`` names the host machine: vast.ai gives it a new offer id at each search."""
     kept = []
     for offer in offers or []:
         price = offer.get('dph_total')
@@ -117,8 +126,9 @@ def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB):
         if (offer.get('cpu_ram') or 10 ** 9) < 30000:
             continue
         traffic = float(offer.get('inet_down_cost') or 0)
-        hourly = per_hour(offer)
-        kept.append({'id': offer.get('id'), 'gpu': offer['gpu_name'], 'per_hour': round(hourly, 3),
+        hourly = per_hour(offer, disk_gb)
+        kept.append({'id': offer.get('id'), 'machine_id': offer.get('machine_id'), 'gpu': offer['gpu_name'],
+                     'per_hour': round(hourly, 3), 'disk_gb': disk_gb,
                      'traffic_per_gb': round(traffic, 4), 'download_mbps': round(offer.get('inet_down') or 0),
                      'reliability': round(float(offer.get('reliability2') or offer.get('reliability') or 0), 4),
                      'where': str(offer.get('geolocation') or ''),
@@ -127,22 +137,40 @@ def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB):
     return kept
 
 
-def offers(key, limit=3, gigabytes=PLAN_GB):
-    """The best offers; ``gigabytes`` is what the machine downloads first (the cloud profile's)."""
-    code, data = call(key, 'POST', '/bundles/', SEARCH)
+def offers(key, limit=3, gigabytes=PLAN_GB, disk_gb=DISK_GB):
+    """The best offers; ``gigabytes`` is what the machine downloads first and ``disk_gb`` its disk
+    (both from the cloud profile)."""
+    code, data = call(key, 'POST', '/bundles/', search_body(disk_gb))
     if _refused(code):
         raise VastError('vast.ai refused this key. Create a new key and paste it again.', 401)
     if code != 200:
         raise VastError('vast.ai did not list its machines. Try again in a moment.')
-    return rank((data or {}).get('offers'), gigabytes=gigabytes)[:limit]
+    return rank((data or {}).get('offers'), gigabytes=gigabytes, disk_gb=disk_gb)[:limit]
 
 
-def find_offer(key, offer_id):
-    """The offer as it stands now, or None when it is gone or no longer qualifies."""
-    for offer in offers(key, limit=200):
-        if str(offer['id']) == str(offer_id):
-            return offer
-    return None
+def price_cap(per_hour_seen):
+    """The most LDS rents the machine for, after the person saw ``per_hour_seen`` in the list."""
+    return round(float(per_hour_seen) * (1 + PRICE_SLACK), 3)
+
+
+def find_offer(key, chosen, disk_gb=DISK_GB):
+    """The machine the person chose, as vast.ai offers it now: the same offer when still listed,
+    else another offer of the same host machine and GPU (a multi-GPU host gets a new offer id at
+    each search, one per free slot). None when that machine is no longer offered; 409 when it now
+    costs more than the cap the confirmation showed."""
+    listed = offers(key, limit=200, disk_gb=disk_gb)
+    same = [o for o in listed if str(o['id']) == str(chosen.get('id'))]
+    if not same and chosen.get('machine_id') is not None:
+        same = [o for o in listed if str(o.get('machine_id')) == str(chosen['machine_id'])
+                and o['gpu'] == chosen.get('gpu')]
+    if not same:
+        return None
+    offer = min(same, key=lambda o: o['per_hour'])
+    cap = price_cap(chosen['per_hour'])
+    if offer['per_hour'] > cap:
+        raise VastError(f'This machine now costs ${offer["per_hour"]:.2f} per hour, more than the ${cap:.2f} '
+                        'you accepted. Look again and choose.', 409)
+    return offer
 
 
 # ── the rental ──────────────────────────────────────────────────────────────
@@ -201,8 +229,8 @@ def build_onstart(script=None, source=None):
     return text
 
 
-def rental_body(label):
-    return {'image': IMAGE, 'label': label, 'disk': DISK_GB, 'runtype': 'jupyter',
+def rental_body(label, disk_gb=DISK_GB):
+    return {'image': IMAGE, 'label': label, 'disk': disk_gb, 'runtype': 'jupyter',
             'env': build_env(), 'onstart': build_onstart(source=cloud_source())}
 
 
@@ -210,10 +238,10 @@ def new_label():
     return LABEL_PREFIX + secrets.token_hex(3)
 
 
-def rent(key, offer_id, label):
+def rent(key, offer_id, label, disk_gb=DISK_GB):
     """Rent the offer. Returns the new machine id; raises VastError, with status 409 when the offer is gone,
     and 504 when the answer was lost (the caller then looks the label up before saying anything)."""
-    code, data = call(key, 'PUT', f'/asks/{int(offer_id)}/', rental_body(label), timeout=60)
+    code, data = call(key, 'PUT', f'/asks/{int(offer_id)}/', rental_body(label, disk_gb), timeout=60)
     contract = str((data or {}).get('new_contract') or '') if isinstance(data, dict) else ''
     if code == 200 and isinstance(data, dict) and data.get('success') is True and contract.isdigit():
         return contract
@@ -272,12 +300,68 @@ def published_port(inst, port):
     return (entries[0] or {}).get('HostPort') if entries else None
 
 
-def open_url(inst):
-    """The machine's LDS, signed in by the portal's own token (what vast.ai's Open button does)."""
+def open_url(inst, tunnel=None):
+    """The machine's LDS, signed in by the portal's own token (what vast.ai's Open button does):
+    through ``tunnel`` (lds_tunnel) when there is one, else at the machine's own address."""
     host, port, token = inst.get('public_ipaddr'), published_port(inst, PORTS['lds']), inst.get('jupyter_token')
-    if not (host and port and token):
+    if not token:
         return None
-    return f'https://{host}:{port}/?token={urllib.parse.quote(str(token), safe="")}'
+    query = f'/?token={urllib.parse.quote(str(token), safe="")}'
+    if tunnel:
+        return tunnel + query
+    return f'https://{host}:{port}{query}' if host and port else None
+
+
+TUNNEL_DOMAIN = '.trycloudflare.com'
+
+
+def _tunnel_entries(data):
+    """The portal's quick tunnels as (target, tunnel) pairs, whatever list or mapping holds them."""
+    if isinstance(data, dict):
+        for key in ('tunnels', 'quick_tunnels', 'quickTunnels', 'data'):
+            if isinstance(data.get(key), (list, dict)):
+                return _tunnel_entries(data[key])
+        if all(isinstance(value, str) for value in data.values()):
+            return list(data.items())                       # {target: tunnel}
+        data = [dict(value, targetUrl=value.get('targetUrl') or key) if isinstance(value, dict) else value
+                for key, value in data.items()]
+    pairs = []
+    for entry in data if isinstance(data, list) else []:
+        if isinstance(entry, dict):
+            target = entry.get('targetUrl') or entry.get('target_url') or entry.get('target') or ''
+            tunnel = entry.get('tunnelUrl') or entry.get('tunnel_url') or entry.get('url') or entry.get('tunnel') or ''
+            pairs.append((str(target), str(tunnel)))
+    return pairs
+
+
+def lds_tunnel(inst, pem, timeout=8):
+    """The Instance Portal's trusted HTTPS tunnel to LDS, read fresh: the portal opens a Cloudflare
+    quick tunnel per published port at each boot, behind the same token, with a new name each
+    time. None when there is none, or the portal does not answer through the pinned certificate."""
+    host, port, token = inst.get('public_ipaddr'), published_port(inst, PORTS['portal']), inst.get('jupyter_token')
+    if not (host and port and token and pem):
+        return None
+    try:
+        conn = http.client.HTTPSConnection(host, int(port), context=pinned_context(pem), timeout=timeout)
+        try:
+            conn.request('GET', '/get-all-quick-tunnels',
+                         headers={'Authorization': 'Bearer ' + str(token), 'Accept': 'application/json'})
+            response = conn.getresponse()
+            raw = response.read(1_000_000)
+            if response.status != 200:
+                return None
+            data = json.loads(raw)
+        finally:
+            conn.close()
+    except (OSError, ssl.SSLError, http.client.HTTPException, ValueError):
+        return None
+    for target, tunnel in _tunnel_entries(data):
+        found = urllib.parse.urlsplit(tunnel.strip())
+        if (urllib.parse.urlsplit(target.strip()).port == PORTS['lds'] and found.scheme == 'https'
+                and (found.hostname or '').endswith(TUNNEL_DOMAIN) and found.path in ('', '/')
+                and not found.query and not found.username and found.port is None):
+            return f'https://{found.hostname}'
+    return None
 
 
 def pinned_context(pem):

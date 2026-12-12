@@ -91,13 +91,15 @@ EOF
 fi
 
 # 5. Supervisor runs LDS through start.sh, which keeps backend/supervise.py in
-#    charge of "Update & restart" and plugin changes. The image's Python 3.12
+#    charge of "Update & restart" and plugin changes. Photo imports go in
+#    requests under 90 MiB: the portal's Cloudflare tunnel carries at most
+#    about 100 MB in one request. The image's Python 3.12
 #    closes the PATH so start.sh always finds a supported interpreter.
 $SUDO tee "$SUPERVISOR_CONF" >/dev/null <<EOF
 [program:lora-dataset-studio]
 command=/bin/bash $LDS_DIR/start.sh
 directory=$LDS_DIR
-environment=PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/venv/main/bin",LDS_HOST="127.0.0.1",LDS_PORT="$LDS_INTERNAL_PORT",LDS_OPEN_BROWSER="0",LDS_DATA_DIR="$LDS_DATA",LDS_CONFIG="$LDS_DATA/config.json",PYTHONUNBUFFERED="1",LDS_CLOUD_MACHINE="1"
+environment=PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/venv/main/bin",LDS_HOST="127.0.0.1",LDS_PORT="$LDS_INTERNAL_PORT",LDS_OPEN_BROWSER="0",LDS_DATA_DIR="$LDS_DATA",LDS_CONFIG="$LDS_DATA/config.json",PYTHONUNBUFFERED="1",LDS_DATASET_IMPORT_MAX_UPLOAD_BYTES="94371840",LDS_CLOUD_MACHINE="1"
 autostart=true
 autorestart=true
 startsecs=10

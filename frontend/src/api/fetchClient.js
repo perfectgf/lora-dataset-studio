@@ -94,8 +94,29 @@ export const CONNECTION_BACK_MESSAGE = 'Back online.';
  *   Everything else keeps today's behaviour, so no existing call site changes
  *   meaning by staying silent about the flag; only pollers opt in.
  */
+/* LDS Cloud opens a rented machine through its portal's Cloudflare tunnel, which carries at most
+   about 100 MB in one request (photo imports are already split below that on such a machine).
+   A single bigger file goes through the machine's direct address instead. */
+export const TUNNEL_MAX_UPLOAD_BYTES = 90 * 1024 * 1024;
+export const TUNNEL_UPLOAD_MESSAGE = 'This upload is over 90 MB, more than LDS Cloud’s secure link carries. '
+  + 'On your computer, open the machine from LDS Cloud with Direct address, then upload it again.';
+
+export function onTunnel(hostname = globalThis.location?.hostname) {
+  return /\.trycloudflare\.com$/i.test(String(hostname || ''));
+}
+
+// The message when a FormData body is too big for the tunnel this page came through, else ''.
+export function tunnelUploadRefusal(body, hostname) {
+  if (!onTunnel(hostname) || typeof FormData === 'undefined' || !(body instanceof FormData)) return '';
+  let size = 0;
+  for (const [, value] of body.entries()) size += Number(value?.size) || 0;
+  return size > TUNNEL_MAX_UPLOAD_BYTES ? TUNNEL_UPLOAD_MESSAGE : '';
+}
+
 export async function apiFetch(url, options = {}) {
   const { background = false, ...init } = options;
+  const refusal = tunnelUploadRefusal(init.body);
+  if (refusal) throw new Error(refusal);
   let res;
   try {
     res = await fetchWithCsrfRetry(url, init);
@@ -122,6 +143,7 @@ export async function apiFetch(url, options = {}) {
       parsed = true;
       msg = (body && (body.error || body.detail || body.message)) || msg;
     } catch { /* not JSON: the status text above stands */ }
+    if (res.status === 413 && !parsed && onTunnel()) msg = TUNNEL_UPLOAD_MESSAGE;
 
     if (res.status === 400 && !parsed) {
       // A 400 whose body still isn't our JSON envelope after the retry above is

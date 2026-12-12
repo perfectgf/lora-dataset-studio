@@ -10,7 +10,7 @@ import { installActionLabel } from '../hooks/useSetupSteps'
 import { VAST_REFERRAL_ID, vastSignupUrl } from '../utils/vastReferral'
 import {
   BASE, LOW_CREDIT, SIGNUP_DISCLOSURE, currentStep, formatBytes, formatDollars, formatDuration, offerLine, phaseInfo,
-  pollDelay, prepareLine, profileDetail, profileLabel,
+  pollDelay, prepareLine, priceCap, profileDetail, profileLabel,
 } from '../utils/ldsCloud'
 
 const BTN = 'min-h-10 inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-raised disabled:opacity-50'
@@ -110,7 +110,11 @@ function Offers({ status, onRented }) {
   }
   const rent = async () => {
     setBusy(true)
-    try { await postJson(`${BASE}/rent`, { offer_id: chosen.id, confirm: true }); await onRented() } catch (e) {
+    try {
+      await postJson(`${BASE}/rent`, { offer_id: chosen.id, machine_id: chosen.machine_id, gpu: chosen.gpu,
+        per_hour: chosen.per_hour, confirm: true })
+      await onRented()
+    } catch (e) {
       toast.error(e.message); setChosen(null)
     } finally { setBusy(false) }
   }
@@ -131,7 +135,9 @@ function Offers({ status, onRented }) {
     </ul>}
     {chosen && <div role="alertdialog" aria-label="Confirm the rental" className="space-y-2 rounded-lg border border-primary/50 bg-primary/5 p-3">
       <p>This starts billing your vast.ai account: about <strong>{formatDollars(chosen.per_hour)} per hour</strong> for
-        the {chosen.gpu} and its disk, until you stop or destroy the machine here.</p>
+        the {chosen.gpu} and its {chosen.disk_gb ? `${chosen.disk_gb} GB ` : ''}disk, until you stop or destroy the machine here.
+        If its price moved since this list, LDS rents it for up to {formatDollars(priceCap(chosen.per_hour, list?.price_slack))} per
+        hour, and asks you again above that.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={PRIMARY} onClick={rent} disabled={busy}>{busy ? 'Renting…' : 'Rent now'}</button>
         <button type="button" className={BTN} onClick={() => setChosen(null)} disabled={busy}>Cancel</button>
@@ -182,10 +188,10 @@ function Machine({ machine, sync, saved, onChanged }) {
       setBusy(false); setConfirming(false)
     }
   }
-  const open = async () => {
+  const open = async (direct = false) => {
     setBusy(true)
     try {
-      const { url } = await postJson(`${BASE}/machine/open`, {})
+      const { url } = await postJson(`${BASE}/machine/open`, { direct })
       window.open(url, '_blank', 'noopener,noreferrer')
     } catch (e) { toast.error(e.message) } finally { setBusy(false) }
   }
@@ -199,13 +205,15 @@ function Machine({ machine, sync, saved, onChanged }) {
     <p className="text-content-muted">{info.text}{machine.message ? ` (${machine.message})` : ''}</p>
     {machine.phase === 'ready' && <Preparation prepare={sync?.prepare} />}
     <div className="flex flex-wrap gap-2">
-      {machine.phase === 'ready' && <button type="button" className={PRIMARY} onClick={open} disabled={busy}>Open LDS Cloud</button>}
+      {machine.phase === 'ready' && <button type="button" className={PRIMARY} onClick={() => open()} disabled={busy}>Open LDS Cloud</button>}
+      {machine.phase === 'ready' && <button type="button" className={BTN} onClick={() => open(true)} disabled={busy}>Direct address</button>}
       {running && <button type="button" className={BTN} onClick={() => act('stop')} disabled={busy || destroying}>Stop</button>}
       {machine.phase === 'stopped' && <button type="button" className={PRIMARY} onClick={() => act('start')} disabled={busy}>Start again</button>}
       <button type="button" className={DANGER} onClick={() => setConfirming(true)} disabled={busy || destroying}>Destroy…</button>
     </div>
-    {machine.phase === 'ready' && <p className="text-xs text-content-muted">The first time, your browser warns about the machine's own
-      certificate: choose Advanced, then Continue. The link signs you in; do not share it.</p>}
+    {machine.phase === 'ready' && <p className="text-xs text-content-muted">Open LDS Cloud uses the machine's secure link. For a file
+      over 90 MB (a full backup, a dataset or plugin archive, a video), use Direct address: the first time, your browser warns
+      about the machine's own certificate (Advanced, then Continue). Both links sign you in; do not share them.</p>}
     {!destroy?.state && <SavedWork sync={sync} saved={saved} />}
     {confirming && !destroying && !(asked && destroy?.state === 'save_failed') && <div role="alertdialog" aria-label="Confirm the destruction"
       className="space-y-2 rounded-lg border border-red-500/50 p-3">

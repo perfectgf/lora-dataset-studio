@@ -23,6 +23,8 @@ UNKNOWN_BYTES = 1 << 30       # a Setup action of unknown size counts 1 GB in th
 DOWNLOAD_RATE = 60e6          # bytes/s a machine downloads (offers are filtered on 1.5 Gb/s)
 UPLOAD_RATE = 4e6             # bytes/s the backup goes up from this computer (a home connection)
 STEP_SECONDS = 45             # installing one item, beyond its download
+DISK_MIN_GB, DISK_MAX_GB = 150, 400   # vast.DISK_GB, vast.MAX_DISK_GB
+DISK_ROOM_GB = 50             # free room on top of what the profile installs
 _lock = threading.RLock()
 
 
@@ -152,13 +154,16 @@ def items(profile):
 
 
 def totals(profile):
-    """{'bytes': what the next machine downloads, 'seconds': the estimate, 'gigabytes': for the offers}."""
+    """{'bytes': what the next machine downloads, 'seconds': the estimate, 'gigabytes': for the
+    offers, 'disk_gb': the disk to rent, what the profile installs plus room, from 150 to 400 GB}."""
     listed = items(profile)
     downloads = sum((item['bytes'] if item['bytes'] is not None else (UNKNOWN_BYTES if item['kind'] == 'setup' else 0))
                     for item in listed)
+    installed = downloads + UNKNOWN_BYTES * sum(1 for item in listed if item['kind'] == 'plugins')
     seconds = sum(item['seconds'] for item in listed)
     return {'count': len(listed), 'bytes': downloads, 'seconds': seconds,
-            'gigabytes': PLAN_GB if not listed else BASE_GB + math.ceil(downloads / 1e9)}
+            'gigabytes': PLAN_GB if not listed else BASE_GB + math.ceil(downloads / 1e9),
+            'disk_gb': min(DISK_MAX_GB, max(DISK_MIN_GB, math.ceil(installed / 1e9) + DISK_ROOM_GB))}
 
 
 # ── the next machine: what to do, in order ──────────────────────────────────

@@ -52,11 +52,17 @@ export function formatDuration(seconds) {
   return rest ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`
 }
 
-// One line per offer: what it is, where, and what a first session costs.
+// One line per offer: what it is, where, its disk, and what a first session costs.
 export function offerLine(offer, hours = 2) {
   if (!offer) return ''
   const where = offer.where ? ` · ${offer.where}` : ''
-  return `${offer.gpu}${where} · ${formatDollars(offer.per_hour)} per hour · about ${formatDollars(offer.estimate)} for ${hours} hours with the first downloads`
+  const disk = offer.disk_gb ? ` with a ${offer.disk_gb} GB disk` : ''
+  return `${offer.gpu}${where} · ${formatDollars(offer.per_hour)} per hour${disk} · about ${formatDollars(offer.estimate)} for ${hours} hours with the first downloads`
+}
+
+// The most LDS rents the chosen machine for, when its price moved since the list (vast.PRICE_SLACK).
+export function priceCap(perHour, slack = 0.05) {
+  return Math.round(perHour * (1 + slack) * 1000) / 1000
 }
 
 // Fast while the machine starts, while LDS prepares it from the cloud profile, or saves it before Destroy.

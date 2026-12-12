@@ -61,18 +61,26 @@ def previous(data_dir):
     return {'id': record.get('id'), 'label': record.get('label'), 'patreon': record.get('patreon')}
 
 
-def phase(inst, answers):
-    """What the page says about the machine: starting, installing, ready, stopped or failed."""
+START_GRACE = 600     # seconds a machine may stay exited while vast.ai starts it, before "failed"
+_ERROR_WORDS = ('error', 'fail', 'unable', 'cannot')
+
+
+def phase(inst, answers, since=None, now=None):
+    """What the page says about the machine: starting, installing, ready, stopping, stopped or failed.
+
+    The wish comes first: right after Stop, vast.ai still reports the machine running (with intended
+    stopped), and right after Start it still reports it exited (with intended running) for a while.
+    ``since``, the last rental or Start, tells that start window from a machine that did not start."""
     actual = str(inst.get('actual_status') or '').lower()
     intended = str(inst.get('intended_status') or inst.get('next_state') or '').lower()
+    if intended == 'stopped':
+        return 'stopped' if actual in ('exited', 'stopped', 'offline') else 'stopping'
     if actual == 'running':
         return 'ready' if answers else 'installing'
-    if actual in ('exited', 'stopped', 'offline') and intended == 'stopped':
-        return 'stopped'
-    if actual in ('exited', 'error') and intended == 'running':
+    message = str(inst.get('status_msg') or '').lower()
+    late = since is not None and (time.time() if now is None else now) - float(since) > START_GRACE
+    if actual == 'error' or (actual == 'exited' and (late or any(word in message for word in _ERROR_WORDS))):
         return 'failed'
-    if intended == 'stopped':
-        return 'stopping'
     return 'starting'
 
 
@@ -92,7 +100,7 @@ def view(key, data_dir, *, probe=True):
             if pem and pem != record.get('pem'):
                 record['pem'] = pem
                 save(data_dir, record)
-        current = phase(inst, answers)
+        current = phase(inst, answers, since=max(record.get('rented_at') or 0, record.get('started_at') or 0) or None)
         if current == 'ready' and not record.get('ready_at'):
             record['ready_at'] = time.time()
             save(data_dir, record)
@@ -114,7 +122,7 @@ def rent(key, data_dir, offer):
             raise vast.VastError('A machine is already rented from this LDS. Destroy it before renting another.', 409)
         label = vast.new_label()
         try:
-            machine_id = vast.rent(key, offer['id'], label)
+            machine_id = vast.rent(key, offer['id'], label, offer.get('disk_gb') or vast.DISK_GB)
         except vast.VastError as exc:
             if exc.status != 504:
                 raise
@@ -125,7 +133,7 @@ def rent(key, data_dir, offer):
         # 'prepare': a new machine, put back from the cloud profile once it is Ready (worker.py).
         record = {'id': machine_id, 'label': label, 'rented_at': time.time(), 'gpu': offer.get('gpu'),
                   'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id'),
-                  'prepare': True}
+                  'disk_gb': offer.get('disk_gb') or vast.DISK_GB, 'prepare': True}
         save(data_dir, record)
         try:
             (Path(data_dir) / PREVIOUS).unlink()      # a new machine: the previous one's notes are done

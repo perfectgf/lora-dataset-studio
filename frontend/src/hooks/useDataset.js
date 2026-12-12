@@ -5,7 +5,10 @@
  * classify/caption/status/caption-edit/crop/regenerate/export).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getCsrfToken, fetchWithCsrfRetry, CSRF_EXPIRED_MESSAGE, putJson } from '../api/fetchClient';
+import {
+  getCsrfToken, fetchWithCsrfRetry, CSRF_EXPIRED_MESSAGE, putJson, onTunnel, tunnelUploadRefusal,
+  TUNNEL_UPLOAD_MESSAGE,
+} from '../api/fetchClient';
 import { useToast } from '../components/common/Toast';
 import { useJobs } from '../context/JobsContext';
 import { serializeWatermarkRegions } from '../utils/watermarkRegions';
@@ -71,6 +74,8 @@ async function getJsonResult(url) {
  * Exported for reuse by the dataset-adjacent hooks (useLoraTestStudio).
  */
 export async function postJson(url, body, isForm) {
+  const refusal = tunnelUploadRefusal(body);
+  if (refusal) return { ok: false, error: refusal };
   try {
     const r = await post(url, body, isForm);
     let d = null;
@@ -81,8 +86,8 @@ export async function postJson(url, body, isForm) {
     if (!r.ok) {
       // A 400 that STILL isn't our JSON envelope after the shared retry = a CSRF
       // token that aged out mid-session → actionable message, not "Server error (400)".
-      const fallback = (!parsed && r.status === 400)
-        ? CSRF_EXPIRED_MESSAGE : `Server error (${r.status})`;
+      const fallback = (!parsed && r.status === 400) ? CSRF_EXPIRED_MESSAGE
+        : (!parsed && r.status === 413 && onTunnel()) ? TUNNEL_UPLOAD_MESSAGE : `Server error (${r.status})`;
       return { ...(d || {}), ok: false, error: (d && d.error) || fallback };
     }
     return d || { ok: true };
