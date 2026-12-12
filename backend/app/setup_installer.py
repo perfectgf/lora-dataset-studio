@@ -2329,6 +2329,20 @@ def _download_auth(spec):
     return ({'Authorization': f'Bearer {token}'} if token else {}), provider
 
 
+def _cloud_gated_url(action, spec, url, provider, headers):
+    """On a machine LDS Cloud rented that has no Hugging Face token, a gated Hugging Face file
+    comes as a temporary link the LDS on the person's computer reads with ITS token, which never
+    reaches the machine (services/lds_cloud/hf.py): (that link, no credential). Unchanged
+    everywhere else. Raises RuntimeError with a message for the log when the computer refuses
+    or does not answer."""
+    if provider != 'hf' or headers.get('Authorization') or not spec.get('gated')             or not capabilities.cloud_machine():
+        return url, headers
+    from .services.lds_cloud import hf as cloud_hf
+    _append(action, 'gated on Hugging Face: asking LDS on your computer for a download link '
+                    '(your Hugging Face token stays there)')
+    return cloud_hf.signed(url)['url'], {'Accept-Encoding': 'identity'}
+
+
 # Where the user creates a credential, per provider, for the 401/403 recovery
 # steps. Same shape as the Hugging Face path that already existed.
 _AUTH_RECOVERY = {
@@ -3592,8 +3606,9 @@ def _fetch_companions(action, spec, companions) -> int:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             _append(action, f"downloading {comp['url']}")
             _append(action, f'-> {dest}')
-            with requests.get(comp['url'], stream=True, timeout=network_timeout((10, 120)),
-                              headers=headers, allow_redirects=True) as resp:
+            url, sent = _cloud_gated_url(action, {**spec, **comp}, comp['url'], provider, headers)
+            with requests.get(url, stream=True, timeout=network_timeout((10, 120)),
+                              headers=sent, allow_redirects=True) as resp:
                 if resp.status_code in (401, 403):
                     _log_denied(action, resp.status_code,
                                 comp.get('license_url') or spec.get('license_url'), provider)
@@ -3601,7 +3616,7 @@ def _fetch_companions(action, spec, companions) -> int:
                 if resp.status_code >= 400:
                     _append(action, f'HTTP {resp.status_code} on {os.path.basename(dest)}')
                     return 1
-                _stream_model_download(action, resp, comp['url'], part, headers)
+                _stream_model_download(action, resp, url, part, sent)
             if comp.get('kind') == 'json':
                 reason = _companion_unusable_reason(comp, part)
                 if reason:
@@ -3697,11 +3712,12 @@ def _run_primary_download(action) -> int:
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     headers, provider = _download_auth(spec)
     headers = {**headers, 'Accept-Encoding': 'identity'}
+    url, headers = _cloud_gated_url(action, spec, spec['url'], provider, headers)
     _append(action, f"downloading {spec['url']}")
     _append(action, f'-> {dest}')
     part = dest + '.part'
     try:
-        with requests.get(spec['url'], stream=True, timeout=network_timeout((10, 120)),
+        with requests.get(url, stream=True, timeout=network_timeout((10, 120)),
                           headers=headers, allow_redirects=True) as resp:
             if resp.status_code in (401, 403):
                 if spec.get('gated') or spec.get('license_url'):
@@ -3715,7 +3731,7 @@ def _run_primary_download(action) -> int:
             if resp.status_code >= 400:
                 _append(action, f'HTTP {resp.status_code}')
                 return 1
-            _stream_model_download(action, resp, spec['url'], part, headers)
+            _stream_model_download(action, resp, url, part, headers)
         # Verify BEFORE the rename: a 200-with-a-login-page must not have already
         # taken the place of whatever was there.
         if not _verify_downloaded_model(action, part, spec, provider):

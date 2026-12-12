@@ -16,7 +16,7 @@ import urllib.parse
 import zipfile
 
 from ... import config as cfg
-from .. import civitai_link
+from .. import civitai_link, hf_link
 from . import channel, machine, profile, vast
 
 log = logging.getLogger(__name__)
@@ -177,6 +177,7 @@ def tick():
         if link is None:
             return IDLE
         resolve_waiting(link)
+        resolve_gated(link)
         if now - _last['capture'] >= CAPTURE_EVERY:
             _last['capture'] = now
             capture(link, record)
@@ -211,6 +212,29 @@ def resolve_waiting(link):
         except civitai_link.LinkError as exc:
             body = {'id': job['id'], 'error': str(exc)}
         link.post_json('/api/cloud-machine/resolve', body)
+    return len(jobs)
+
+
+def _hf_token():
+    return (cfg.secret('HF_TOKEN') or cfg.secret('HF_CLOUD_TOKEN') or '').strip()
+
+
+def resolve_gated(link):
+    """Answer each gated Hugging Face file waiting on the machine: the temporary link, read here
+    with the token that never leaves this computer. Returns how many were answered."""
+    status_code, data = link.get_json('/api/cloud-machine/hf-queue')
+    if status_code != 200 or not isinstance(data, dict):
+        return 0
+    jobs = [job for job in data.get('jobs') or [] if isinstance(job, dict) and job.get('id')]
+    if not jobs:
+        return 0
+    token = _hf_token()
+    for job in jobs:
+        try:
+            body = {'id': job['id'], **hf_link.resolve(job.get('url'), token)}
+        except hf_link.HfError as exc:
+            body = {'id': job['id'], 'error': str(exc)}
+        link.post_json('/api/cloud-machine/hf-resolve', body)
     return len(jobs)
 
 

@@ -9076,6 +9076,10 @@ def launch_training(user_id, dataset_id, steps: int | None = None, check_caption
         vae_path, te_path, _state_resume_journal)
     ds.train_base_model = base_model
     ds.train_variant = variant
+    # On a machine LDS Cloud rented, with no Hugging Face token there, a gated base comes through
+    # the computer that rented it (its token stays there): refused until it is in the cache.
+    from .lds_cloud import hf as cloud_hf
+    cloud_hf.require_training_base(ds, launch_fam, variant)
     # Persist the resolved SDXL VAE/TE overrides (None on every other family) so the
     # run-dir tag, the config, and continue/queue replays all read the same triplet.
     ds.train_vae_path = eff_vae

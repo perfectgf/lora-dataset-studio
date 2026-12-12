@@ -4,18 +4,20 @@ Cloud rented (capabilities.cloud_machine), 404 everywhere else.
 Test Studio's "Add a model" queues Civitai links here (``/models``). The LDS on the person's
 computer, reaching this machine through the portal token and its pinned certificate, collects the
 waiting links (``/resolve-queue``), answers each one with the file's description and a temporary
-download link (``/resolve``), reads what was installed here for the cloud profile (``/profile``)
-and removes the backup archives it has saved (``/backup/forget``). Every POST passes the app's
-CSRF guard, the computer's included; the Civitai key never comes here.
+download link (``/resolve``), does the same for the gated Hugging Face files Setup or a training
+waits for (``/hf-queue``, ``/hf-resolve``), reads what was installed here for the cloud profile
+(``/profile``) and removes the backup archives it has saved (``/backup/forget``). Every POST passes
+the app's CSRF guard, the computer's included; neither the Civitai key nor the Hugging Face token
+ever comes here.
 """
 import os
 
 from flask import Blueprint, abort, current_app, jsonify, request
 
 from .. import capabilities
-from ..services import civitai_link
+from ..services import civitai_link, hf_link
 from ..services import full_backup as fb
-from ..services.lds_cloud import journal, models
+from ..services.lds_cloud import hf, journal, models
 
 bp = Blueprint('cloud_machine', __name__, url_prefix='/api/cloud-machine')
 
@@ -29,7 +31,7 @@ def _only_on_a_rented_machine():
 def _answer(fn):
     try:
         response = jsonify({'ok': True, **fn()})
-    except civitai_link.LinkError as exc:
+    except (civitai_link.LinkError, hf_link.HfError) as exc:
         return jsonify({'ok': False, 'error': str(exc)}), exc.status
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -68,6 +70,20 @@ def resolve():
         return _answer(lambda: {'job': models.failed(data.get('id'), data['error'])})
     return _answer(lambda: {'job': models.resolved(data.get('id'), data.get('item'), data.get('url'),
                                                    data.get('expires_at'))})
+
+
+@bp.get('/hf-queue')
+def hf_queue():
+    return _answer(lambda: {'jobs': hf.pending()})
+
+
+@bp.post('/hf-resolve')
+def hf_resolve():
+    data = _body()
+    if data.get('error'):
+        hf.failed(data.get('id'), data['error'])
+        return _answer(dict)
+    return _answer(lambda: hf.resolved(data.get('id'), data) or {})
 
 
 @bp.get('/profile')

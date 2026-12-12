@@ -107,6 +107,12 @@ def computer_online():
     return time.time() - _pc_seen < PC_ONLINE_SECONDS
 
 
+def mark_computer():
+    """The computer just asked this machine for its waiting links (models or gated files)."""
+    global _pc_seen
+    _pc_seen = time.time()
+
+
 def jobs():
     """The list Test Studio shows, newest first, and whether the computer is answering."""
     with _lock:
@@ -146,9 +152,8 @@ def add(link, expect=None):
 
 def pending():
     """The links waiting for the computer. Asking is how the computer says it is running."""
-    global _pc_seen
+    mark_computer()
     with _lock:
-        _pc_seen = time.time()
         return [{'id': job['id'], 'link': job['link'], 'expect': job.get('expect') or {}}
                 for job in _load() if job['state'] == 'waiting']
 
