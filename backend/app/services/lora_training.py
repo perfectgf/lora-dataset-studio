@@ -7582,8 +7582,9 @@ def _pf_launch_refusals(ds, dataset_id, ttype, label, lane, slider, blockers,
     except Exception:
         missing_arch = False
     if missing_arch:
+        article = 'an' if label[:1].lower() in 'aeiou' else 'a'
         message = (f"ai-toolkit doesn't support {label} yet ({guard[0]} arch missing) - "
-                   f"update it (git pull) before training a {label} LoRA.")
+                   f"update it (git pull) before training {article} {label} LoRA.")
         blockers.append(message)
         _machine_warn(message)
         _check('aitoolkit_arch', f'{label} trainer', 'fail', message,
