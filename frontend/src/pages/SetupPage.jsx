@@ -14,9 +14,8 @@ import { deriveSetupSteps, deriveCapabilitySummary, SETUP_STEP_IDS, kleinMissing
   from '../hooks/useSetupSteps'
 import SettingsLink from '../components/common/SettingsLink'
 import GuidedSteps from '../components/setup/GuidedSteps'
-import ComfyManualInstall from '../components/setup/ComfyManualInstall'
-import OllamaManualDownload from '../components/setup/OllamaManualDownload'
 import SetupStart from '../components/setup/SetupStart'
+import ComfyManualInstall from '../components/setup/ComfyManualInstall'
 import { normalizeJourney } from '../components/setup/setupJourney'
 import { completeCoreSetup } from '../components/setup/completeCoreSetup'
 import { mlInstallCards, cardInstalled } from '../components/setup/mlInstallCards'
@@ -1337,9 +1336,12 @@ export default function SetupPage() {
       }
       return (
         <GuidedSteps
-          intro="Ollama runs local models for captioning and auto-framing. Installing it is not enough — you also need to pull a vision model."
-          steps={[{ text: 'Start Ollama from its extracted folder. Its default port is 11434.' }]}>
-          <OllamaManualDownload />
+          intro="Ollama runs local models for captioning and auto-framing."
+          steps={[{ text: caps.ollama?.runtime_installable
+            ? 'Install Ollama, start it, then select your vision model.'
+            : 'Start the Ollama server at the configured address.' }]}>
+          {caps.ollama?.runtime_installable && <InstallRunner action="ollama_runtime"
+            buttonLabel="Install Ollama from LDS" onDone={() => refresh(true)} />}
           {fields}
         </GuidedSteps>
       )
@@ -1354,8 +1356,7 @@ export default function SetupPage() {
           <p className="text-sm font-medium text-content">Which local LLM do you run?</p>
           <p className="mt-1 text-xs leading-relaxed text-content-muted">
             One server does captioning, auto-framing and the prompt helpers. Pick the one
-            you already have — this app installs neither, and switching changes nothing
-            else about your setup.
+            you want to use. You can install Ollama from LDS on this machine.
           </p>
           <div className="mt-2 flex flex-wrap gap-2" role="group"
             aria-label="Local LLM provider">

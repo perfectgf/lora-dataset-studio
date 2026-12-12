@@ -102,7 +102,7 @@ def start_ollama(*, wait_timeout: float = _READY_TIMEOUT,
     if not binary:
         return {'ok': False, 'reachable': False,
                 'error': 'Ollama is not installed (no binary on PATH or in the default '
-                         'install location). Install it from https://ollama.com/download.'}
+                         'install location). Open Settings, Local tools to install the Ollama runtime.'}
     try:
         proc = _spawn_detached(binary)
     except OSError as e:

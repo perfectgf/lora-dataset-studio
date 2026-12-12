@@ -384,15 +384,19 @@ def _ollama_binary() -> str:
                     return str(cand)
             except OSError:
                 pass
-    return ''
+    from .services import ollama_runtime
+    return ollama_runtime.installed_binary()
 
 
 def probe_ollama_installed() -> dict:
     """Is the Ollama binary present on disk (independent of the server running)?
     The `installed` capability the UI reads alongside `reachable` to pick between
     an install guide (not installed) and a Start button (installed but stopped)."""
+    from .services import ollama_runtime
     path = _ollama_binary()
-    return {'ok': bool(path), 'binary_path': path,
+    available = (ollama_runtime._platform() in ollama_runtime.PINS['platforms']
+                 and ollama_runtime.local_endpoint(cfg.get('ollama.url')))
+    return {'ok': bool(path), 'binary_path': path, 'runtime_installable': available,
             'detail': path or 'ollama binary not found (PATH or default install location)'}
 
 
@@ -2659,6 +2663,7 @@ def _probe_uncached():
             # reads (installed, reachable) as three states: not installed /
             # installed-but-stopped (→ "Start Ollama" button) / running.
             'installed': ollama_installed['ok'],
+            'runtime_installable': ollama_installed.get('runtime_installable', False),
             'binary_path': ollama_installed['binary_path'],   # local-only; drives the Start route
             'url': cfg.get('ollama.url') or '',
             'vision_model': cfg.get('ollama.vision_model') or '',
