@@ -84,6 +84,18 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-studio-missing-krea-files', date: '2026-12-13',
+    title: 'The Studio says how to install missing Krea 2 files',
+    blurb: 'When a Krea 2 Turbo test is missing its model, text encoder or VAE, the Studio now shows where Setup installs each file and links to Setup, which downloads them for you. Before, it only asked you to place the files yourself, and named a path Setup does not use.',
+    to: '/studio',
+  },
+  {
+    id: '2026-12-13-plugin-removal-deletes-models', date: '2026-12-13',
+    title: 'Removing a plugin can also delete the models it downloaded',
+    blurb: 'After you confirm a plugin\'s removal, the Plugins page offers to delete the model files that preparing it downloaded into ComfyUI, with their sizes, so the disk space comes back. A file that another installed plugin or a Setup action still uses is kept.',
+    to: '/plugins',
+  },
+  {
     id: '2026-12-12-lds-cloud-profile', date: '2026-12-12',
     title: 'Your cloud machine comes back with your models and your work',
     blurb: 'LDS Cloud now keeps a cloud profile on your computer: the Setup models, plugins and Civitai models you install on your rented machine, and your work, saved here every half hour and before Destroy. Your next machine gets it all back by itself once it is ready. On the machine, Test Studio adds a LoRA or a checkpoint from its Civitai link, and your Civitai key never leaves your computer.',
