@@ -167,8 +167,12 @@ def ensure_captioning_ready(model: str | None = None) -> dict:
     url = _url()
     if not _reachable(url):
         if not _is_loopback_url(url):
+            # Docker's companion or host Ollama, a server on another machine: LDS
+            # only ever starts an Ollama on this one, so say where to act.
             return {'ok': False, 'reachable': False, 'cause': 'stopped',
-                    'error': f'Remote Ollama server is unreachable: {url}' }
+                    'error': f'Remote Ollama server is unreachable: {url}. LDS only '
+                             'starts an Ollama on this machine — start it where it runs '
+                             '(or check its address in Setup ▸ Ollama), then try again.'}
         started = start_ollama()
         if not started.get('ok') or not started.get('reachable'):
             if not capabilities._ollama_binary():
