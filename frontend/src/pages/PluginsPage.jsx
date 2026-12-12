@@ -9,6 +9,7 @@ import Catalog, { InstallPlan } from './store/Catalog.jsx';
 import { useCapabilities } from '../context/CapabilitiesContext';
 import Library from './store/Library.jsx';
 import { catalogView } from './store/catalogModel.js';
+import { downloadsQuestion, downloadsResult } from './store/pluginDownloads.js';
 
 // Store packages bring their screens, services and help together. The running
 // registry remains authoritative until a prepared transaction restarts LDS.
@@ -171,7 +172,14 @@ export default function PluginsPage() {
     if (!window.confirm(`Remove ${plugin.name} after restarting? Its data will be kept and reused when you reinstall it.`)) return;
     setBusy(true);
     try {
-      await del(`/api/plugins/${encodeURIComponent(plugin.id)}`);
+      const id = encodeURIComponent(plugin.id);
+      // Its downloaded models live in ComfyUI, outside the plugin: offer them too.
+      const found = await apiFetch(`/api/plugins/${id}/downloads`).catch(() => null);
+      const question = downloadsQuestion(plugin.name, found);
+      const deleteFiles = Boolean(question) && window.confirm(question);
+      const result = await del(`/api/plugins/${id}${deleteFiles ? '?delete_downloads=1' : ''}`);
+      const deleted = downloadsResult(result?.downloads_deleted);
+      if (deleted) toast[deleted.failed ? 'error' : 'success'](deleted.text);
       setApplyError('');
       await load();
     } catch (e) {
