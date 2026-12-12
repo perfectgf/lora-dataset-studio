@@ -49,4 +49,4 @@
 | [License](../LICENSE) | PolyForm Noncommercial License 1.0.0 |
 | [Responsible use](responsible-use.md) | Consent, privacy, source rights, prohibited uses and warranty |
 
-Current news, support and feature discussions live on [Discord](https://discord.gg/j6hnJBFtXE).
+Current news, support and feature discussions live on [Discord](https://discord.gg/RYmF7qMfdh).
