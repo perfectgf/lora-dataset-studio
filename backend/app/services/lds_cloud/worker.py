@@ -230,8 +230,12 @@ def resolve_gated(link):
         return 0
     token = _hf_token()
     for job in jobs:
+        url = job.get('url')
         try:
-            body = {'id': job['id'], **hf_link.resolve(job.get('url'), token)}
+            if hf_link.is_listing(url):        # the commit and files of a gated base, then each file
+                body = {'id': job['id'], **hf_link.listing(url, token)}
+            else:
+                body = {'id': job['id'], **hf_link.resolve(url, token, inline=job.get('inline') is True)}
         except hf_link.HfError as exc:
             body = {'id': job['id'], 'error': str(exc)}
         link.post_json('/api/cloud-machine/hf-resolve', body)

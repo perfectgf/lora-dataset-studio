@@ -1,6 +1,8 @@
 """Gated Hugging Face files on a machine LDS Cloud rented, without the network: the computer's
-resolver, the machine's queue, the file placed where huggingface_hub finds it, the training's
-refusal while it is not there, Setup's gated downloads, and the computer's answer."""
+resolver and listing, the machine's queue, a gated base placed as one complete snapshot where
+huggingface_hub finds it, the training's refusal while it is not there, Setup's gated downloads,
+and the computer's answer."""
+import base64
 import hashlib
 import json
 import threading
@@ -13,28 +15,41 @@ from app.services import hf_link
 from app.services.lds_cloud import hf, worker
 
 URL = 'https://huggingface.co/krea/Krea-2-Raw/resolve/main/raw.safetensors'
+LISTING = 'https://huggingface.co/api/models/black-forest-labs/FLUX.1-dev/revision/main'
 CDN = ('https://us.aws.cdn.hf.co/xet-bridge-us/abc/def?Expires=1797117392&Policy=p&Signature=s'
        '&Key-Pair-Id=k&response-content-disposition=x')
 COMMIT, SHA = 'c' * 40, 'a' * 64
 
 
 class Reply:
-    def __init__(self, status, headers=None):
-        self.status_code, self.headers, self.closed = status, headers or {}, False
+    def __init__(self, status, headers=None, data=None, body=b''):
+        self.status_code, self.headers, self.closed, self._data, self._body = status, headers or {}, False, data, body
+
+    def json(self):
+        if self._data is None:
+            raise ValueError('no json')
+        return self._data
+
+    def iter_content(self, chunk_size=1):
+        yield self._body
 
     def close(self):
         self.closed = True
 
 
-def test_only_a_file_on_hugging_face_is_resolved():
-    assert hf_link.parse(URL) == {'repo': 'krea/Krea-2-Raw', 'revision': 'main', 'filename': 'raw.safetensors',
-                                  'page': 'https://huggingface.co/krea/Krea-2-Raw'}
+# ── the computer: listing and links ─────────────────────────────────────────
+
+def test_only_a_file_or_a_listing_on_hugging_face_is_resolved():
+    assert hf_link.parse(URL)['repo'] == 'krea/Krea-2-Raw'
+    assert hf_link.is_listing(LISTING) and not hf_link.is_listing(URL)
     for bad in ('http://huggingface.co/krea/Krea-2-Raw/resolve/main/raw.safetensors',
                 'https://evil.example/krea/Krea-2-Raw/resolve/main/raw.safetensors',
                 'https://huggingface.co/krea/Krea-2-Raw/blob/main/raw.safetensors',
                 'https://huggingface.co/krea/Krea-2-Raw/resolve/main/../../x', ''):
         with pytest.raises(hf_link.HfError):
             hf_link.parse(bad)
+    with pytest.raises(hf_link.HfError):
+        hf_link.listing('https://evil.example/api/models/a/b/revision/main', 'hf-secret')
 
 
 def test_the_computer_passes_the_signed_link_and_never_the_token(monkeypatch):
@@ -49,11 +64,37 @@ def test_the_computer_passes_the_signed_link_and_never_the_token(monkeypatch):
     assert reply.closed and 'hf-secret' not in json.dumps(got)
 
 
+def test_a_small_file_kept_in_git_comes_as_its_content_only_when_asked(monkeypatch):
+    body = b'{"_class_name": "FluxPipeline"}'
+    monkeypatch.setattr(hf_link, '_http', lambda method, url, **kw: Reply(200, body=body))
+    got = hf_link.resolve(URL, 'hf-secret', inline=True)
+    assert base64.b64decode(got['content']) == body and got['sha256'] == hashlib.sha256(body).hexdigest()
+    with pytest.raises(hf_link.HfError) as refused:
+        hf_link.resolve(URL, 'hf-secret')                   # Setup's single files: a link or nothing
+    assert 'only with your token' in str(refused.value)
+    monkeypatch.setattr(hf_link, 'CONTENT_MAX', 10)
+    with pytest.raises(hf_link.HfError):
+        hf_link.resolve(URL, 'hf-secret', inline=True)      # too big to pass as content
+
+
+def test_the_computer_lists_a_base_at_one_commit(monkeypatch):
+    data = {'sha': COMMIT, 'siblings': [
+        {'rfilename': 'model_index.json', 'size': 536},
+        {'rfilename': 'transformer/diffusion_pytorch_model-00001-of-00003.safetensors', 'size': 9983,
+         'lfs': {'sha256': SHA, 'size': 9983}},
+        {'rfilename': '../escape', 'size': 1}]}
+    seen = []
+    monkeypatch.setattr(hf_link, '_http', lambda method, url, **kw: seen.append(kw) or Reply(200, data=data))
+    assert hf_link.listing(LISTING, 'hf-secret') == {'commit': COMMIT, 'files': [
+        {'path': 'model_index.json', 'size': 536, 'sha256': None},
+        {'path': 'transformer/diffusion_pytorch_model-00001-of-00003.safetensors', 'size': 9983, 'sha256': SHA}]}
+    assert seen[0]['params'] == {'blobs': 'true'} and seen[0]['allow_redirects'] is False
+
+
 @pytest.mark.parametrize('reply, words', [
     (Reply(401), 'refused your token'),
     (Reply(403), 'accept its licence on https://huggingface.co/krea/Krea-2-Raw'),
     (Reply(404), 'no such file'),
-    (Reply(200), 'only with your token'),
     (Reply(302, {'location': 'https://huggingface.co/krea/other/resolve/main/x'}), 'does not pass on'),
     (Reply(302, {'location': CDN + '&t=hf-secret'}), 'does not pass on'),
 ])
@@ -71,6 +112,8 @@ def test_no_token_on_the_computer_says_where_to_add_it(monkeypatch):
     assert 'Settings → API keys' in str(refused.value)
 
 
+# ── the machine: its queue ──────────────────────────────────────────────────
+
 def test_a_waiting_file_gets_the_computers_answer(monkeypatch):
     monkeypatch.setattr(hf, '_jobs', {})
     got = {}
@@ -84,7 +127,7 @@ def test_a_waiting_file_gets_the_computers_answer(monkeypatch):
         if waiting:
             break
         time.sleep(0.02)
-    assert [job['url'] for job in waiting] == [URL]
+    assert waiting == [{'id': waiting[0]['id'], 'url': URL, 'inline': False}]
     hf.resolved(waiting[0]['id'], {'url': CDN, 'expires_at': 1, 'commit': COMMIT, 'sha256': SHA, 'bytes': 3})
     thread.join(5)
     assert got['result']['url'] == CDN and hf.pending() == []
@@ -100,6 +143,8 @@ def test_a_refusal_from_the_computer_reaches_the_machine(monkeypatch):
         hf.signed(URL, wait=5)
     assert 'Settings → API keys' in str(refused.value)
 
+
+# ── the machine: a gated base, one complete snapshot ────────────────────────
 
 class Download:
     def __init__(self, data):
@@ -121,55 +166,128 @@ class Download:
         pass
 
 
-def test_the_file_lands_where_huggingface_hub_finds_it(tmp_path, monkeypatch):
-    data = b'weights' * 100
-    got = {'url': CDN, 'commit': COMMIT, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
-    monkeypatch.setattr(hf.requests, 'get', lambda url, **kw: Download(data))
+def flux_like(commit):
+    """A FLUX.1-dev shaped repository: small files in git, weights in large-file storage."""
+    git = {'model_index.json': b'{"_class_name": "FluxPipeline"}', 'scheduler/scheduler_config.json': b'{}',
+           'transformer/config.json': b'{"in_channels": 64}', 'tokenizer_2/tokenizer.json': b'{"t": 1}',
+           'README.md': b'# readme'}
+    lfs = {'transformer/diffusion_pytorch_model-00001-of-00002.safetensors': b'shard-one' * 50,
+           'transformer/diffusion_pytorch_model-00002-of-00002.safetensors': b'shard-two' * 50,
+           'vae/diffusion_pytorch_model.safetensors': b'vae' * 40, 'flux1-dev.safetensors': b'duplicate' * 99}
+    files = [{'path': p, 'size': len(b), 'sha256': None} for p, b in git.items()]
+    files += [{'path': p, 'size': len(b), 'sha256': hashlib.sha256(b).hexdigest()} for p, b in lfs.items()]
+    return {'commit': commit, 'files': files}, git, lfs
+
+
+WANTED = ('model_index.json', 'scheduler/', 'transformer/', 'tokenizer_2/', 'vae/')
+
+
+def test_a_gated_base_lands_as_one_complete_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setenv('LDS_DATA_DIR', str(tmp_path / 'data'))
+    listing, git, lfs = flux_like(COMMIT)
+    asked, fetched = [], []
+
+    def ask(url, wait=hf.WAIT, inline=False):
+        asked.append((url, inline))
+        if hf_link.is_listing(url):
+            return listing
+        path = url.split(f'/resolve/{listing["commit"]}/', 1)[1]
+        if path in git:
+            return {'content': base64.b64encode(git[path]).decode()}
+        return {'url': 'https://cdn.example/' + path}
+    monkeypatch.setattr(hf.requests, 'get', lambda url, **kw: fetched.append(url) or Download(lfs[url.split('cdn.example/', 1)[1]]))
     cache = tmp_path / 'hub'
-    assert not hf.cached(cache, 'krea/Krea-2-Raw', 'raw.safetensors')
-    pointer = hf.place(cache, 'krea/Krea-2-Raw', 'raw.safetensors', got)
-    assert hf.cached(cache, 'krea/Krea-2-Raw', 'raw.safetensors') and pointer.read_bytes() == data
-    from huggingface_hub import try_to_load_from_cache
-    found = try_to_load_from_cache('krea/Krea-2-Raw', 'raw.safetensors', cache_dir=str(cache))
-    assert found and open(found, 'rb').read() == data        # what AI Toolkit's loader falls back to
-    bad = dict(got, sha256='b' * 64)
-    with pytest.raises(ValueError):
-        hf.place(tmp_path / 'other', 'krea/Krea-2-Raw', 'raw.safetensors', bad)
-    assert not hf.cached(tmp_path / 'other', 'krea/Krea-2-Raw', 'raw.safetensors')
-    assert not list((tmp_path / 'other').rglob('*.incomplete'))
+    repo = 'black-forest-labs/FLUX.1-dev'
+    snapshot = hf.place(cache, repo, WANTED, ask=ask)
+    assert snapshot == cache / 'models--black-forest-labs--FLUX.1-dev' / 'snapshots' / COMMIT
+    assert hf.cached(cache, repo, WANTED)
+    assert all(f'/resolve/{COMMIT}/' in url for url, _ in asked[1:])         # every file at the listed commit
+    assert not any('flux1-dev.safetensors' in url or 'README' in url for url, _ in asked)    # only what AI Toolkit reads
+    from huggingface_hub import snapshot_download, try_to_load_from_cache
+    for path, data in {**git, **lfs}.items():
+        found = try_to_load_from_cache(repo, path, cache_dir=str(cache))
+        if path in ('README.md', 'flux1-dev.safetensors'):
+            assert not isinstance(found, str)
+        else:
+            assert open(found, 'rb').read() == data
+    assert snapshot_download(repo, cache_dir=str(cache), local_files_only=True) == str(snapshot)
+    # The Hub moves to a new commit: the weights already here are reused, nothing large is fetched again.
+    fetched.clear()
+    listing2, _git, _lfs = flux_like('d' * 40)
+    listing.update(listing2)
+    hf.place(cache, repo, WANTED, ask=ask)
+    assert fetched == [] and hf.cached(cache, repo, WANTED)
+
+
+def test_a_file_that_does_not_match_its_hash_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv('LDS_DATA_DIR', str(tmp_path / 'data'))
+    listing, git, lfs = flux_like(COMMIT)
+    same_size_other_bytes = lambda url, **kw: Download(b'X' * len(lfs[url.split('cdn.example/', 1)[1]]))  # noqa: E731
+    monkeypatch.setattr(hf.requests, 'get', same_size_other_bytes)
+
+    def ask(url, wait=hf.WAIT, inline=False):
+        if hf_link.is_listing(url):
+            return listing
+        path = url.split(f'/resolve/{COMMIT}/', 1)[1]
+        return {'content': base64.b64encode(git[path]).decode()} if path in git else {'url': 'https://cdn.example/' + path}
+    with pytest.raises(ValueError) as refused:
+        hf.place(tmp_path / 'hub', 'black-forest-labs/FLUX.1-dev', WANTED, ask=ask)
+    assert 'SHA-256' in str(refused.value)
+    assert not hf.cached(tmp_path / 'hub', 'black-forest-labs/FLUX.1-dev', WANTED)
+    assert not list((tmp_path / 'hub').rglob('*.incomplete'))
 
 
 class Dataset:
-    train_base_model, train_variant, train_type = None, 'base', 'krea'
+    def __init__(self, family, variant):
+        self.train_base_model, self.train_variant, self.train_type = None, variant, family
 
 
-def test_a_krea_training_waits_for_its_gated_base_on_a_machine_without_token(tmp_path, monkeypatch):
+@pytest.mark.parametrize('family, variant, repo', [
+    ('krea', 'base', 'krea/Krea-2-Raw'),
+    ('flux', None, 'black-forest-labs/FLUX.1-dev'),
+    ('flux2klein', '9b', 'black-forest-labs/FLUX.2-klein-base-9B'),
+])
+def test_a_training_waits_for_its_gated_base_on_a_machine_without_token(tmp_path, monkeypatch, family, variant, repo):
     from app.services import lora_training as lt
     monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
     monkeypatch.delenv('HF_TOKEN', raising=False)
     monkeypatch.setattr(lt, '_hf_home', lambda: str(tmp_path / 'hf'))
     monkeypatch.setattr(lt, '_machine_hf_token_files', lambda: [])
+    monkeypatch.setattr(lt, 'official_base_repo', lambda ds, fam, var: {'krea': 'krea/Krea-2-Raw',
+                        'flux': 'black-forest-labs/FLUX.1-dev', 'flux2klein': 'black-forest-labs/FLUX.2-klein-base-9B',
+                        'sdxl': None}.get(fam) if fam != 'flux2klein' or var == '9b'
+                        else 'black-forest-labs/FLUX.2-klein-base-4B')
     started = []
-    monkeypatch.setattr(hf, 'fetch', lambda cache, repo, filename: started.append((repo, filename)) or {
-        'state': 'downloading', 'done': 13 * 10 ** 9, 'total': 26 * 10 ** 9, 'message': ''})
+    monkeypatch.setattr(hf, 'fetch', lambda cache, r, wanted: started.append((r, wanted)) or {
+        'state': 'downloading', 'done': 17 * 10 ** 9, 'total': 34 * 10 ** 9, 'message': ''})
     with pytest.raises(ValueError) as refused:
-        hf.require_training_base(Dataset(), 'krea', 'base')
-    assert started == [('krea/Krea-2-Raw', 'raw.safetensors')] and '50% of 26 GB' in str(refused.value)
-    assert hf.require_training_base(Dataset(), 'sdxl', None) is None              # not a gated Krea base
-    monkeypatch.setattr(hf, 'cached', lambda cache, repo, filename: True)
-    assert hf.require_training_base(Dataset(), 'krea', 'base') is None            # already in the cache
-    monkeypatch.setattr(hf, 'cached', lambda cache, repo, filename: False)
+        hf.require_training_base(Dataset(family, variant), family, variant)
+    assert started == [(repo, hf.TRAINING_BASES[repo])] and '50% of 34 GB' in str(refused.value)
+    assert hf.BASE_LABELS[repo] in str(refused.value)
+    assert hf.require_training_base(Dataset('flux2klein', '4b'), 'flux2klein', '4b') is None   # 4B is not gated
+    assert hf.require_training_base(Dataset('sdxl', None), 'sdxl', None) is None
+    monkeypatch.setattr(hf, 'cached', lambda cache, r, wanted: True)
+    monkeypatch.setattr(hf, '_commit', lambda cache, r: COMMIT)
+    monkeypatch.setattr(hf, '_hub_commit', lambda r: COMMIT)
+    assert hf.require_training_base(Dataset(family, variant), family, variant) is None        # in the cache, current
+    monkeypatch.setattr(hf, '_hub_commit', lambda r: 'e' * 40)
+    started.clear()
+    with pytest.raises(ValueError):
+        hf.require_training_base(Dataset(family, variant), family, variant)                    # the Hub moved on
+    assert started == [(repo, hf.TRAINING_BASES[repo])]
     monkeypatch.setenv('HF_TOKEN', 'own')
-    assert hf.require_training_base(Dataset(), 'krea', 'base') is None            # the machine has a token
+    assert hf.require_training_base(Dataset(family, variant), family, variant) is None         # a token here
     monkeypatch.delenv('HF_TOKEN')
     monkeypatch.delenv('LDS_CLOUD_MACHINE')
-    assert hf.require_training_base(Dataset(), 'krea', 'base') is None            # not a rented machine
+    assert hf.require_training_base(Dataset(family, variant), family, variant) is None         # not a rented machine
 
+
+# ── Setup, and the computer's answers ───────────────────────────────────────
 
 def test_setup_downloads_a_gated_file_through_the_computer(monkeypatch):
     from app import setup_installer
     monkeypatch.setattr(setup_installer, '_append', lambda action, line: None)
-    monkeypatch.setattr(hf, 'signed', lambda url, wait=hf.WAIT: {'url': CDN})
+    monkeypatch.setattr(hf, 'signed', lambda url, wait=hf.WAIT, inline=False: {'url': CDN})
     gated = {'gated': True}
     monkeypatch.delenv('LDS_CLOUD_MACHINE', raising=False)
     assert setup_installer._cloud_gated_url('a', gated, URL, 'hf', {}) == (URL, {})        # not a rented machine
@@ -187,7 +305,8 @@ class Machine:
 
     def get_json(self, path, timeout=None):
         assert path == '/api/cloud-machine/hf-queue'
-        return 200, {'ok': True, 'jobs': [{'id': 'h1', 'url': URL}]}
+        return 200, {'ok': True, 'jobs': [{'id': 'h0', 'url': LISTING, 'inline': False},
+                                          {'id': 'h1', 'url': URL, 'inline': True}]}
 
     def post_json(self, path, body=None, timeout=None):
         self.posted.append((path, body))
@@ -196,16 +315,20 @@ class Machine:
 
 def test_the_computer_answers_each_waiting_file_with_its_own_token(monkeypatch):
     monkeypatch.setattr(cfg, 'secret', lambda name: {'HF_TOKEN': 'hf-secret'}.get(name))
-    monkeypatch.setattr(hf_link, 'resolve', lambda url, token: {
-        'url': CDN, 'expires_at': 1, 'commit': COMMIT, 'sha256': SHA, 'bytes': 3} if token == 'hf-secret' else None)
+    monkeypatch.setattr(hf_link, 'listing', lambda url, token: {'commit': COMMIT, 'files': [{'path': 'a', 'size': 1,
+                                                                                         'sha256': None}]})
+    seen = []
+    monkeypatch.setattr(hf_link, 'resolve', lambda url, token, inline=False: seen.append((token, inline)) or {
+        'url': CDN, 'expires_at': 1, 'commit': COMMIT, 'sha256': SHA, 'bytes': 3})
     machine = Machine()
-    assert worker.resolve_gated(machine) == 1
-    (path, body), = machine.posted
-    assert path == '/api/cloud-machine/hf-resolve' and body['url'] == CDN and 'hf-secret' not in json.dumps(body)
+    assert worker.resolve_gated(machine) == 2
+    (p0, listing), (p1, file) = machine.posted
+    assert listing['commit'] == COMMIT and file['url'] == CDN and seen == [('hf-secret', True)]
+    assert 'hf-secret' not in json.dumps(machine.posted)
 
-    def refuse(url, token):
+    def refuse(url, token, inline=False):
         raise hf_link.HfError(hf_link.NO_TOKEN, 403)
     monkeypatch.setattr(hf_link, 'resolve', refuse)
     machine.posted.clear()
     worker.resolve_gated(machine)
-    assert machine.posted == [('/api/cloud-machine/hf-resolve', {'id': 'h1', 'error': hf_link.NO_TOKEN})]
+    assert machine.posted[1] == ('/api/cloud-machine/hf-resolve', {'id': 'h1', 'error': hf_link.NO_TOKEN})

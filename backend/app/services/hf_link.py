@@ -8,6 +8,8 @@ condition, so the machine can use it; the answer also names the commit (``X-Repo
 file's SHA-256 (``X-Linked-Etag``) and its size (``X-Linked-Size``), which the machine needs to
 place the file where huggingface_hub looks for it.
 """
+import base64
+import hashlib
 import re
 import urllib.parse
 
@@ -17,7 +19,9 @@ from .civitai_link import link_expiry
 
 HOST = 'huggingface.co'
 TIMEOUT = 30
+CONTENT_MAX = 20 * 1024 * 1024   # a small file Hugging Face keeps in git (configs, tokenizers)
 _RESOLVE = re.compile(r'/([A-Za-z0-9][\w.-]{0,95})/([\w.-]{1,96})/resolve/([\w.-]{1,96})/([\w./ -]{1,300})')
+_LISTING = re.compile(r'/api/models/([A-Za-z0-9][\w.-]{0,95})/([\w.-]{1,96})/revision/([\w.-]{1,96})')
 NO_TOKEN = ('This model is gated on Hugging Face. Add your Hugging Face token in LDS on your computer '
             '(Settings → API keys), then try again.')
 
@@ -48,9 +52,53 @@ def parse(url):
             'page': f'https://{HOST}/{repo}'}
 
 
-def resolve(url, token):
+def is_listing(url):
+    parts = urllib.parse.urlsplit(str(url or '').strip())
+    return parts.scheme == 'https' and parts.hostname == HOST and bool(_LISTING.fullmatch(parts.path))
+
+
+def listing(url, token=None):
+    """{'commit', 'files': [{'path', 'size', 'sha256'}]} of ``https://huggingface.co/api/models/<repo>/revision/<rev>``:
+    the commit every file is then resolved at, and the SHA-256 of each file Hugging Face keeps in
+    large-file storage (None for a small file kept in git)."""
+    parts = urllib.parse.urlsplit(str(url or '').strip())
+    if not is_listing(url) or parts.query or parts.port or parts.username:
+        raise HfError('This is not the listing of a model on Hugging Face.')
+    headers = {'Accept': 'application/json'}
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    try:
+        response = _http('GET', url, params={'blobs': 'true'}, headers=headers, allow_redirects=False, timeout=TIMEOUT)
+    except requests.RequestException:
+        raise HfError('Hugging Face did not answer. Try again in a moment.', 502) from None
+    if response.status_code in (401, 403):
+        raise HfError('Hugging Face refused to list this model with your token.', 403)
+    if response.status_code == 404:
+        raise HfError('Hugging Face has no such model.', 404)
+    try:
+        data = response.json() if response.status_code == 200 else None
+    except ValueError:
+        data = None
+    commit = str((data or {}).get('sha') or '').lower() if isinstance(data, dict) else ''
+    if not re.fullmatch(r'[0-9a-f]{40}', commit):
+        raise HfError('Hugging Face did not list this model. Try again in a moment.', 502)
+    files = []
+    for item in data.get('siblings') or []:
+        lfs = item.get('lfs') if isinstance(item, dict) and isinstance(item.get('lfs'), dict) else {}
+        path = str((item or {}).get('rfilename') or '') if isinstance(item, dict) else ''
+        sha = str(lfs.get('sha256') or '').lower()
+        size = item.get('size') or lfs.get('size')
+        if path and '..' not in path.split('/') and not path.startswith('/'):
+            files.append({'path': path, 'size': size if isinstance(size, int) and size >= 0 else None,
+                          'sha256': sha if re.fullmatch(r'[0-9a-f]{64}', sha) else None})
+    return {'commit': commit, 'files': files}
+
+
+def resolve(url, token, inline=False):
     """{'url', 'expires_at', 'commit', 'sha256', 'bytes'}: the temporary link of the file. The
-    redirect is never followed and the answer never carries the token."""
+    redirect is never followed and the answer never carries the token. With ``inline``, a small
+    file Hugging Face keeps in git (served only with the token, no link) comes as its content:
+    {'content' (base64), 'sha256', 'bytes'}."""
     ref = parse(url)
     if not token:
         raise HfError(NO_TOKEN, 403)
@@ -62,8 +110,12 @@ def resolve(url, token):
     try:
         status, headers = response.status_code, response.headers
         location = headers.get('location') or ''
+        content = _small_content(response) if status == 200 and inline else None
     finally:
         response.close()
+    if content is not None:
+        return {'content': base64.b64encode(content).decode('ascii'), 'sha256': hashlib.sha256(content).hexdigest(),
+                'bytes': len(content)}
     if status in (301, 302, 303, 307, 308) and location:
         target = urllib.parse.urljoin(url, location)
         found = urllib.parse.urlsplit(target)
@@ -87,3 +139,13 @@ def resolve(url, token):
     if status == 200:
         raise HfError('Hugging Face serves this file only with your token, so LDS cannot pass a link for it.', 502)
     raise HfError('Hugging Face did not give a download link. Try again in a moment.', 502)
+
+
+def _small_content(response):
+    """The body of a small file, or None when it is bigger than CONTENT_MAX."""
+    data = bytearray()
+    for chunk in response.iter_content(chunk_size=1024 * 1024):
+        data.extend(chunk)
+        if len(data) > CONTENT_MAX:
+            return None
+    return bytes(data)

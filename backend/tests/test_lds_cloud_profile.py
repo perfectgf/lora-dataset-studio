@@ -434,4 +434,5 @@ def test_the_machine_side_exists_only_on_a_rented_machine(client, monkeypatch):
     assert client.get('/api/cloud-machine/models').status_code == 404
     monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
     monkeypatch.setattr(models, '_jobs', None)
+    monkeypatch.setattr(models, '_pc_seen', 0.0)
     assert client.get('/api/cloud-machine/models').get_json() == {'ok': True, 'jobs': [], 'computer_online': False}
