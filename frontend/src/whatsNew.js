@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-12-lds-cloud-profile', date: '2026-12-12',
+    title: 'Your cloud machine comes back with your models and your work',
+    blurb: 'LDS Cloud now keeps a cloud profile on your computer: the Setup models, plugins and Civitai models you install on your rented machine, and your work, saved here every half hour and before Destroy. Your next machine gets it all back by itself once it is ready. On the machine, Test Studio adds a LoRA or a checkpoint from its Civitai link, and your Civitai key never leaves your computer.',
+    to: '/lds-cloud',
+  },
+  {
     id: '2026-12-08-lds-cloud', date: '2026-12-08',
     title: 'Run LDS on a rented GPU, chosen at Setup',
     blurb: 'Setup now asks first where LDS runs: on this computer, or in the cloud. In the cloud, LDS rents a GPU on vast.ai for you (about $0.50 per hour), installs itself there and opens it in your browser, with nothing heavy installed on this computer. The LDS Cloud page then starts, stops or destroys the machine.',
@@ -2418,7 +2424,7 @@ export function seedSeenBaseline(storage, entries = WHATS_NEW) {
 // Param-less top-level routes (mirror App.jsx <Routes>).
 const TOP_LEVEL_ROUTES = new Set([
   '/datasets', '/bank', '/video-bank', '/studio', '/cloud', '/canvas', '/gallery',
-  '/guide', '/help', '/setup', '/plugins',
+  '/guide', '/help', '/setup', '/plugins', '/lds-cloud',
 ]);
 
 const SETTINGS_IDS = new Set(SETTINGS_SECTIONS.map((s) => s.id));
