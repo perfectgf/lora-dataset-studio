@@ -6,16 +6,17 @@ computer, reaching this machine through the portal token and its pinned certific
 waiting links (``/resolve-queue``), answers each one with the file's description and a temporary
 download link (``/resolve``), does the same for the gated Hugging Face files Setup or a training
 waits for (``/hf-queue``, ``/hf-resolve``), reads what was installed here for the cloud profile
-(``/profile``) and removes the backup archives it has saved (``/backup/forget``). Every POST passes
-the app's CSRF guard, the computer's included; neither the Civitai key nor the Hugging Face token
-ever comes here.
+(``/profile``) and removes the backup archives it has saved (``/backup/forget``). While it prepares
+this machine from the cloud profile, it holds ComfyUI's automatic restarts (``/comfyui-hold``).
+Every POST passes the app's CSRF guard, the computer's included; neither the Civitai key nor the
+Hugging Face token ever comes here.
 """
 import os
 
 from flask import Blueprint, abort, current_app, jsonify, request
 
 from .. import capabilities
-from ..services import civitai_link, hf_link
+from ..services import civitai_link, comfyui_restart, hf_link
 from ..services import full_backup as fb
 from ..services.lds_cloud import hf, journal, models
 
@@ -90,6 +91,17 @@ def hf_resolve():
 def profile():
     registry = current_app.extensions.get('lds_plugins')
     return _answer(lambda: {'profile': journal.snapshot(registry), 'fingerprint': journal.backup_fingerprint()})
+
+
+@bp.post('/comfyui-hold')
+def comfyui_hold():
+    """``{"hold": true, "seconds": n}`` while the computer prepares this machine, renewed as it
+    goes; ``{"hold": false}`` at the plugins' restart and at the end: ComfyUI then restarts once
+    for every node pack installed meanwhile (services.comfyui_restart)."""
+    data = _body()
+    if data.get('hold'):
+        return _answer(lambda: comfyui_restart.hold(data.get('seconds')))
+    return _answer(comfyui_restart.release)
 
 
 @bp.post('/backup/forget')

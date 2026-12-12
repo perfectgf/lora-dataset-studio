@@ -975,3 +975,7 @@ def _start_workers(app):
         # LDS Cloud on the computer that rents: Civitai links, cloud profile, backups (idle without a machine).
         from .services.lds_cloud import worker as lds_cloud_sync
         lds_cloud_sync.start(app)
+    else:
+        # On a machine LDS Cloud rented: a ComfyUI restart asked before LDS restarted is still due.
+        from .services import comfyui_restart
+        comfyui_restart.resume()

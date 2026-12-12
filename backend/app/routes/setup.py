@@ -106,7 +106,7 @@ def restart_comfyui():
     if not comfyui_restart.available():
         return jsonify({'error': 'LDS restarts ComfyUI itself only on an LDS Cloud machine. '
                                  'Restart ComfyUI where it runs, then check again.'}), 409
-    return jsonify(comfyui_restart.request('requested from LDS')), 202
+    return jsonify(comfyui_restart.request('requested from LDS', manual=True)), 202
 
 
 @bp.get('/comfyui-folders')
