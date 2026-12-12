@@ -101,8 +101,9 @@ button there: the SDXL Studio's **ComfyUI-Detail-Daemon**, for example. LDS
 installs a fixed version whose archive it checks before anything reaches
 `custom_nodes/`, and never replaces a folder already there. A package that only
 adds files installs on any ComfyUI. One that adds Python packages (Detail Daemon
-adds `matplotlib`) installs by itself only on a ComfyUI Windows portable, where LDS
-manages ComfyUI's Python; on Desktop, manual or server installations the button
+adds `matplotlib`) installs by itself only where LDS manages ComfyUI's Python: a
+ComfyUI Windows portable or an LDS Cloud machine. On Desktop, manual or server
+installations the button
 installs nothing and lists the exact steps instead: the download, its SHA-256,
 where to extract it, and the `pip install` command with its pinned version.
 Restart ComfyUI after an install so it loads the nodes. Finish active jobs before updating or

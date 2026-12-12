@@ -205,7 +205,7 @@ def test_detail_daemon_on_a_non_portable_layout_returns_the_exact_steps_and_runs
     assert rc == 1
     assert run['manual_steps'] == expected
     assert installer.status('detail_daemon_nodes')['manual_steps'] == expected
-    assert 'installs those automatically only on a ComfyUI Windows portable' in run['log'][0]
+    assert 'installs those automatically only where it manages ComfyUI’s Python' in run['log'][0]
     assert _pack_names(comfy) == set()
 
 

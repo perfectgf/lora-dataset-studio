@@ -89,7 +89,8 @@ fresh ComfyUI does not have, so the Studio stops before wasting a run.
 **Fix:** in the Studio's error banner, choose **Fix missing ComfyUI nodes**, then
 **Install ComfyUI-Detail-Daemon**. LDS installs version 1.2.0 after checking its
 archive. The pack also needs the Python package `matplotlib`: on a ComfyUI
-Windows portable LDS adds `matplotlib` 3.11.2 to ComfyUI's Python. It never
+Windows portable or an LDS Cloud machine LDS adds `matplotlib` 3.11.2 to
+ComfyUI's Python. It never
 replaces an installed package, so if ComfyUI already has another `matplotlib`
 version the install stops with a message, and ComfyUI-Manager can install the
 pack instead. On Desktop, manual or server installations
