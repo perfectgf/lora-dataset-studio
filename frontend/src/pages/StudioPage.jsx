@@ -12,6 +12,7 @@
 import { useParams, useSearchParams } from 'react-router';
 import { Clapperboard, FlaskConical, Puzzle, Radio } from 'lucide-react';
 import StudioShell from '../components/dataset/studio/StudioShell';
+import StudioAddModel from '../components/ldsCloud/StudioAddModel';
 import { PluginPanel } from '../plugins/PluginSlot.jsx';
 import { contributions } from '../plugins/registry.js';
 import UnavailablePluginPage from './UnavailablePluginPage.jsx';
@@ -88,6 +89,7 @@ export default function StudioPage() {
   // leaves room so it never covers the last row of results.
   return (
     <div className="pb-24">
+      <StudioAddModel />
       {/* Not a probe panel: the fill check reads a panel's children as stacked
           ROWS, and these are equal tabs side by side — each one a share
           of the bar, which the check reports as a row two-thirds empty. The bar
