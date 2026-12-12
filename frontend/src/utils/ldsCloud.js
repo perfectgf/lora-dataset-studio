@@ -59,6 +59,49 @@ export function offerLine(offer, hours = 2) {
   return `${offer.gpu}${where} · ${formatDollars(offer.per_hour)} per hour · about ${formatDollars(offer.estimate)} for ${hours} hours with the first downloads`
 }
 
-export function pollDelay(machine) {
+// Fast while the machine starts, while LDS prepares it from the cloud profile, or saves it before Destroy.
+export function pollDelay(machine, sync = null) {
+  if (sync?.prepare?.state === 'running' || ['saving', 'destroying'].includes(sync?.destroy?.state)) return FAST_POLL_MS
   return machine && phaseInfo(machine.phase).busy ? FAST_POLL_MS : SLOW_POLL_MS
+}
+
+// 1 234 567 890 -> "1.2 GB", 56 075 028 -> "56 MB", null -> "".
+export function formatBytes(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return ''
+  if (value >= 1e9) return `${(value / 1e9).toFixed(1)} GB`
+  if (value >= 1e6) return `${Math.round(value / 1e6)} MB`
+  return `${Math.max(1, Math.round(value / 1e3))} kB`
+}
+
+// What an item of the cloud profile is called: a Setup action by its Setup label.
+export function profileLabel(item, setupLabel = (action) => action) {
+  if (item.kind === 'setup') return item.label || setupLabel(item.action || item.key)
+  return item.label || item.key
+}
+
+// The line under each item of "Your cloud profile": what it is, its size, its time.
+export function profileDetail(item, now = Date.now() / 1000) {
+  const kind = { setup: 'Setup', plugins: item.members ? 'Members plugin' : 'Plugin',
+    models: item.model_kind === 'checkpoint' ? 'Checkpoint' : 'LoRA' }[item.kind]
+  const size = formatBytes(item.bytes)
+  const saved = item.kind === 'backup' && item.at ? `saved ${formatDuration(now - item.at)} ago` : ''
+  const time = !item.seconds ? '' : item.seconds < 60 ? 'under a minute' : `about ${formatDuration(item.seconds)}`
+  return [kind, item.detail, size, saved, time].filter(Boolean).join(' · ')
+}
+
+// "Preparing your machine: 7/12 · Installing Krea 2 VAE (40%)", or its outcome.
+export function prepareLine(prepare, setupLabel = (action) => action) {
+  if (!prepare) return ''
+  if (prepare.state === 'running') {
+    const step = prepare.step === 'setup' && prepare.key ? `Installing ${setupLabel(prepare.key)}` : prepare.current
+    const pct = prepare.progress?.total ? ` (${Math.floor((prepare.progress.done * 100) / prepare.progress.total)}%)` : ''
+    return `Preparing your machine: ${prepare.done}/${prepare.total}${step ? ` · ${step}${pct}` : ''}`
+  }
+  if (prepare.state === 'paused') return prepare.message || ''
+  if (prepare.state === 'done' && prepare.total) {
+    const failed = prepare.failed?.length || 0
+    return failed ? `Your machine is prepared: ${prepare.total - failed} of ${prepare.total} items put back.`
+      : `Your machine is prepared: ${prepare.total} items put back.`
+  }
+  return ''
 }

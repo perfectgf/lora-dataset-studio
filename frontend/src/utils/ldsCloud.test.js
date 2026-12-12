@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  currentStep, formatDollars, formatDuration, offerLine, phaseInfo, pollDelay, FAST_POLL_MS, SLOW_POLL_MS,
+  currentStep, formatBytes, formatDollars, formatDuration, offerLine, phaseInfo, pollDelay, prepareLine, profileDetail,
+  profileLabel, FAST_POLL_MS, SLOW_POLL_MS,
 } from './ldsCloud.js'
 
 test('the walkthrough goes from the introduction to the machine, skipping what is already done', () => {
@@ -31,4 +32,37 @@ test('the page polls fast only while the machine is busy', () => {
   assert.equal(pollDelay({ phase: 'installing' }), FAST_POLL_MS)
   assert.equal(pollDelay({ phase: 'ready' }), SLOW_POLL_MS)
   assert.equal(phaseInfo('unknown').title, phaseInfo('starting').title)
+})
+
+test('the page polls fast while LDS prepares the machine or saves it before Destroy', () => {
+  assert.equal(pollDelay({ phase: 'ready' }, { prepare: { state: 'running' } }), FAST_POLL_MS)
+  assert.equal(pollDelay({ phase: 'ready' }, { destroy: { state: 'saving' } }), FAST_POLL_MS)
+  assert.equal(pollDelay({ phase: 'ready' }, { prepare: { state: 'done' }, destroy: { state: 'save_failed' } }), SLOW_POLL_MS)
+})
+
+test('the cloud profile reads as labels, sizes and times', () => {
+  assert.equal(formatBytes(1_234_567_890), '1.2 GB')
+  assert.equal(formatBytes(56_075_028), '56 MB')
+  assert.equal(formatBytes(null), '')
+  const labels = { krea_model: 'Krea 2 base model (Turbo)' }
+  assert.equal(profileLabel({ kind: 'setup', key: 'krea_model', action: 'krea_model', label: '' }, a => labels[a] || a),
+    'Krea 2 base model (Turbo)')
+  assert.equal(profileLabel({ kind: 'setup', key: 'x', action: 'x', label: 'Plugin model' }), 'Plugin model')
+  assert.equal(profileDetail({ kind: 'models', model_kind: 'lora', detail: 'v1 · Pony', bytes: 56_075_028, seconds: 46 }),
+    'LoRA · v1 · Pony · 56 MB · under a minute')
+  assert.equal(profileDetail({ kind: 'plugins', members: true, bytes: null, seconds: 45 }), 'Members plugin · under a minute')
+  assert.equal(profileDetail({ kind: 'setup', bytes: 9e9, seconds: 195 }), 'Setup · 9.0 GB · about 3 min')
+  assert.equal(profileDetail({ kind: 'backup', detail: 'Your work', bytes: 2e9, at: 1000, seconds: 545 }, 1000 + 7200),
+    'Your work · 2.0 GB · saved 2 h ago · about 9 min')
+})
+
+test('the preparation says where it is and how it ended', () => {
+  const label = (a) => ({ krea_vae: 'Krea 2 VAE' }[a] || a)
+  assert.equal(prepareLine({ state: 'running', done: 7, total: 12, step: 'setup', key: 'krea_vae', current: 'x',
+    progress: { done: 2, total: 5 } }, label), 'Preparing your machine: 7/12 · Installing Krea 2 VAE (40%)')
+  assert.equal(prepareLine({ state: 'running', done: 0, total: 3, step: 'restore', current: 'Restoring your saved work' }),
+    'Preparing your machine: 0/3 · Restoring your saved work')
+  assert.equal(prepareLine({ state: 'done', total: 5, failed: [{}] }), 'Your machine is prepared: 4 of 5 items put back.')
+  assert.equal(prepareLine({ state: 'done', total: 0, failed: [] }), '')
+  assert.equal(prepareLine(null), '')
 })

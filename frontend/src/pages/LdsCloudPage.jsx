@@ -6,9 +6,11 @@ import { useToast } from '../components/common/Toast'
 import VastLink from '../components/common/VastLink'
 import VastReferralDisclosure from '../components/common/VastReferralDisclosure'
 import { INPUT_CLASS } from '../components/settings/primitives'
+import { installActionLabel } from '../hooks/useSetupSteps'
 import { VAST_REFERRAL_ID, vastSignupUrl } from '../utils/vastReferral'
 import {
-  BASE, LOW_CREDIT, SIGNUP_DISCLOSURE, currentStep, formatDollars, formatDuration, offerLine, phaseInfo, pollDelay,
+  BASE, LOW_CREDIT, SIGNUP_DISCLOSURE, currentStep, formatBytes, formatDollars, formatDuration, offerLine, phaseInfo,
+  pollDelay, prepareLine, profileDetail, profileLabel,
 } from '../utils/ldsCloud'
 
 const BTN = 'min-h-10 inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-raised disabled:opacity-50'
@@ -45,7 +47,7 @@ function Intro({ onNext }) {
     <ul className="list-disc space-y-1.5 pl-5 text-content-muted">
       <li>The whole studio on an RTX 4090 or 5090: datasets, captions, the LDS Studio and LoRA training, in your browser.</li>
       <li>About $0.45 to $0.55 per hour while the machine runs, plus its first downloads. You pay vast.ai directly, from prepaid credit (from $5, by card or crypto).</li>
-      <li>Your work lives on the machine. <strong>Stop</strong> keeps everything and costs only the disk (about $1 a day). <strong>Destroy</strong> erases it: back up first.</li>
+      <li>Your work lives on the machine, and LDS saves it on this computer. <strong>Stop</strong> keeps everything and costs only the disk (about $1 a day). <strong>Destroy</strong> erases the machine: your next one gets your work, models and plugins back.</li>
     </ul>
     <button type="button" className={PRIMARY} onClick={onNext}>Get started</button>
   </>
@@ -138,12 +140,42 @@ function Offers({ status, onRented }) {
   </>
 }
 
-function Machine({ machine, onChanged }) {
+// The machine's preparation from the cloud profile, after Ready: progress, then what did not come back.
+function Preparation({ prepare }) {
+  const line = prepareLine(prepare, installActionLabel)
+  if (!line && !prepare?.notes?.length) return null
+  return <div role="status" className="space-y-1 rounded-lg border border-border p-3">
+    {line && <p className="font-medium text-content">{line}</p>}
+    {(prepare.notes || []).map(note => <p key={note} className="text-amber-500">{note}</p>)}
+    {prepare.failed?.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-content-muted">
+      {prepare.failed.map(item => <li key={`${item.kind}:${item.key}`}>
+        {item.kind === 'setup' ? installActionLabel(item.key) : item.label}: {item.message}</li>)}
+    </ul>}
+  </div>
+}
+
+// Where the machine's work stands on this computer: saved, saving, or why it was not.
+function SavedWork({ sync, saved }) {
+  const backup = sync?.backup
+  if (backup?.state === 'running') {
+    const pct = backup.total ? ` (${Math.floor((backup.done * 100) / backup.total)}%)` : ''
+    return <p role="status" className="text-xs text-content-muted">Saving your work to this computer{pct}…</p>
+  }
+  if (backup?.state === 'failed') return <p role="alert" className="text-xs text-amber-500">{backup.message}</p>
+  if (!saved?.at) return null
+  return <p className="text-xs text-content-muted">Your work was saved on this computer
+    {` ${formatDuration(Date.now() / 1000 - saved.at)} ago`}. LDS saves it again every half hour and before Destroy.</p>
+}
+
+function Machine({ machine, sync, saved, onChanged }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [asked, setAsked] = useState(false)   // this visit asked to destroy: show why it did not
   const info = phaseInfo(machine.phase)
   const since = machine.rented_at ? Date.now() / 1000 - machine.rented_at : null
+  const destroy = sync?.destroy
+  const destroying = ['saving', 'destroying'].includes(destroy?.state)
   const act = async (path, body = {}) => {
     setBusy(true)
     try { await postJson(`${BASE}/machine/${path}`, body); await onChanged() } catch (e) { toast.error(e.message) } finally {
@@ -165,23 +197,87 @@ function Machine({ machine, onChanged }) {
         since ? `rented ${formatDuration(since)} ago` : ''].filter(Boolean).join(' · ')}</span>
     </div>
     <p className="text-content-muted">{info.text}{machine.message ? ` (${machine.message})` : ''}</p>
+    {machine.phase === 'ready' && <Preparation prepare={sync?.prepare} />}
     <div className="flex flex-wrap gap-2">
       {machine.phase === 'ready' && <button type="button" className={PRIMARY} onClick={open} disabled={busy}>Open LDS Cloud</button>}
-      {running && <button type="button" className={BTN} onClick={() => act('stop')} disabled={busy}>Stop</button>}
+      {running && <button type="button" className={BTN} onClick={() => act('stop')} disabled={busy || destroying}>Stop</button>}
       {machine.phase === 'stopped' && <button type="button" className={PRIMARY} onClick={() => act('start')} disabled={busy}>Start again</button>}
-      <button type="button" className={DANGER} onClick={() => setConfirming(true)} disabled={busy}>Destroy…</button>
+      <button type="button" className={DANGER} onClick={() => setConfirming(true)} disabled={busy || destroying}>Destroy…</button>
     </div>
     {machine.phase === 'ready' && <p className="text-xs text-content-muted">The first time, your browser warns about the machine's own
       certificate: choose Advanced, then Continue. The link signs you in; do not share it.</p>}
-    {confirming && <div role="alertdialog" aria-label="Confirm the destruction" className="space-y-2 rounded-lg border border-red-500/50 p-3">
-      <p>Destroy erases everything on the machine and ends every charge. Keep your work first: in LDS Cloud, open
-        <strong> Datasets → Back up everything</strong> and download the archive.</p>
+    {!destroy?.state && <SavedWork sync={sync} saved={saved} />}
+    {confirming && !destroying && !(asked && destroy?.state === 'save_failed') && <div role="alertdialog" aria-label="Confirm the destruction"
+      className="space-y-2 rounded-lg border border-red-500/50 p-3">
+      <p>Destroy erases the machine and ends every charge. LDS first saves your work on this computer (settings without
+        API keys, datasets, training runs and LDS-trained LoRAs) and puts it back on your next machine.</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={DANGER} onClick={() => act('destroy', { confirm: true })} disabled={busy}>Destroy now</button>
+        <button type="button" className={DANGER} onClick={() => { setAsked(true); act('destroy', { confirm: true }) }}
+          disabled={busy}>Save and destroy</button>
         <button type="button" className={BTN} onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
       </div>
     </div>}
+    {destroying && <p role="status" className="text-content-muted">{destroy.state === 'saving'
+      ? 'Saving your work to this computer… The machine is destroyed right after.' : 'Destroying the machine…'}</p>}
+    {asked && destroy?.state === 'save_failed' && <div role="alertdialog" aria-label="Your work was not saved"
+      className="space-y-2 rounded-lg border border-red-500/50 p-3">
+      <p className="text-amber-500">{destroy.message}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={BTN} onClick={() => act('destroy', { confirm: true })} disabled={busy}>Try again</button>
+        <button type="button" className={DANGER} onClick={() => act('destroy', { confirm: true, skip_save: true })}
+          disabled={busy}>Destroy without saving</button>
+        <button type="button" className={BTN} onClick={() => setAsked(false)} disabled={busy}>Keep the machine</button>
+      </div>
+    </div>}
+    {destroy?.state === 'failed' && <p role="alert" className="text-amber-500">{destroy.message}</p>}
   </>
+}
+
+// "Your cloud profile": what LDS puts back on the next machine, kept on this computer.
+function CloudProfile({ profile, onChanged }) {
+  const toast = useToast()
+  const [link, setLink] = useState('')
+  const [busy, setBusy] = useState(false)
+  const items = profile?.items || []
+  const totals = profile?.totals
+  const change = async (path, body, after) => {
+    setBusy(true)
+    try { await postJson(`${BASE}/profile/${path}`, body); after?.(); await onChanged() } catch (e) { toast.error(e.message) } finally {
+      setBusy(false)
+    }
+  }
+  const add = (event) => {
+    event.preventDefault()
+    if (link.trim()) change('models', { link: link.trim() }, () => setLink(''))
+  }
+  return <section className="rounded-xl border border-border bg-surface/40 p-5">
+    <h2 className="text-base font-semibold text-content">Your cloud profile</h2>
+    <div className="mt-3 space-y-3 text-sm text-content">
+      <p className="text-content-muted">What LDS puts back on your next machine by itself, once it is ready. LDS adds what you
+        install on a machine (Setup models, plugins, models added by a Civitai link) and saves your work here.</p>
+      {items.length === 0 ? <p className="text-content-muted">Nothing yet.</p> : <ul className="space-y-2">
+        {items.map(item => <li key={`${item.kind}:${item.key}`}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+          <span className="min-w-0">
+            <span className="block font-medium">{profileLabel(item, installActionLabel)}</span>
+            <span className="block text-xs text-content-muted">{profileDetail(item)}</span>
+          </span>
+          {item.removable && <button type="button" className={BTN} disabled={busy}
+            onClick={() => change('remove', { kind: item.kind, key: item.key })}>Remove</button>}
+        </li>)}
+      </ul>}
+      {totals?.count > 0 && <p className="text-content-muted">{totals.count} {totals.count === 1 ? 'item' : 'items'}
+        {totals.bytes ? ` · ${formatBytes(totals.bytes)} to download` : ''} · about {formatDuration(totals.seconds)} to put
+        back. The offer prices count these downloads.</p>}
+      <form onSubmit={add} className="flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-1 font-medium">Add a model by its Civitai link
+          <input type="text" inputMode="url" autoComplete="off" placeholder="https://civitai.com/models/…" value={link}
+            onChange={e => setLink(e.target.value)} className={INPUT_CLASS} />
+        </label>
+        <button type="submit" className={BTN} disabled={busy || !link.trim()}>{busy ? 'Reading Civitai…' : 'Add'}</button>
+      </form>
+    </div>
+  </section>
 }
 
 export default function LdsCloudPage() {
@@ -196,11 +292,12 @@ export default function LdsCloudPage() {
   useEffect(() => { load() }, [load])
   useEffect(() => {
     if (!status?.machine) return undefined
-    timer.current = setTimeout(load, pollDelay(status.machine))
+    timer.current = setTimeout(load, pollDelay(status.machine, status.sync))
     return () => clearTimeout(timer.current)
   }, [status, load])
   const step = currentStep({ introSeen, accountSeen, status })
   const connected = Boolean(status?.key && status?.account?.connected)
+  const saved = (status?.profile?.items || []).find(item => item.kind === 'backup')
   // A div, not a main: the app shell already holds the page in its <main>.
   return <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
     <header>
@@ -226,8 +323,9 @@ export default function LdsCloudPage() {
         <Offers status={status} onRented={load} />
       </Step>
       <Step number={5} title="Your machine" step={step} done={status.machine?.phase === 'ready'}>
-        {status.machine && <Machine machine={status.machine} onChanged={load} />}
+        {status.machine && <Machine machine={status.machine} sync={status.sync} saved={saved} onChanged={load} />}
       </Step>
+      {(connected || status.profile?.items?.length > 0) && <CloudProfile profile={status.profile} onChanged={load} />}
     </>}
   </div>
 }
