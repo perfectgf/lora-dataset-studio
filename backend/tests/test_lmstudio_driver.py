@@ -324,11 +324,13 @@ def test_each_failure_names_the_gesture_that_fixes_it(app):
 
 def test_a_reachable_server_with_nothing_loaded_says_so_when_strict(app, monkeypatch):
     """JIT is off by default, so this is the NORMAL state right after installing
-    LM Studio — the most common failure deserves the most precise sentence."""
+    LM Studio — the most common failure deserves the most precise sentence. An
+    empty /api/v1/models lists nothing DOWNLOADED (this driver loads what is), so
+    the sentence sends them to the download, not to an empty Developer tab."""
     empty = {'models': []}
     monkeypatch.setattr(lms.requests, 'get', _router({'/api/v1/models': empty}))
     with app.app_context():
-        with pytest.raises(RuntimeError, match='no model loaded'):
+        with pytest.raises(RuntimeError, match='no model downloaded'):
             lms.describe_image(_jpeg(), 'describe', strict=True)
 
 

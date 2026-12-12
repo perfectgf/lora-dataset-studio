@@ -46,13 +46,23 @@ ERRORS = frozenset({
 # unreadable or unsupported format, or over the image size budget. An HTTP error
 # never carries one of these (see usage_statistics_hooks.py).
 IMPORT_REFUSAL_REASONS = frozenset({'import_file_unreadable', 'import_file_too_large'})
+# Why a caption pass could not use the local vision engine, from the engine's own
+# state (operation_errors.LocalLlmUnavailable): not installed, not running and not
+# startable, vision model absent, an error answer, no answer in time. Plus a pass
+# that ran but whose engine refused every image it was given (skipped > 0).
+CAPTION_FAILURE_REASONS = frozenset({
+    'vision_engine_missing', 'vision_engine_stopped', 'vision_model_missing',
+    'vision_engine_failed', 'vision_engine_timeout', 'caption_images_skipped',
+})
+_CAPTION_PREPARATION_REASONS = frozenset({
+    'vision_engine_missing', 'vision_engine_stopped', 'vision_model_missing'})
 ERROR_REASONS = frozenset({
     'none', 'unknown', 'training_already_running', 'caption_backend_unavailable',
     'gpu_busy', 'dataset_busy', 'bank_busy', 'ollama_fence_blocked',
     'bank_name_required', 'bank_folder_unavailable', 'bank_dataset_folder_conflict',
     'bank_image_limit', 'training_process_failed', 'training_resume_failed',
     'studio_generation_failed', 'studio_result_save_failed', 'cloud_training_failed',
-}) | IMPORT_REFUSAL_REASONS
+}) | IMPORT_REFUSAL_REASONS | CAPTION_FAILURE_REASONS
 CONTEXT_VALUES = {
     'execution': frozenset({'local', 'cloud', 'unknown'}),
     'model_family': frozenset({'zimage', 'krea', 'flux2klein', 'sdxl', 'flux',
@@ -84,6 +94,8 @@ def failure_stage(error_code, error_reason):
         return 'unknown'
     if error_reason in {'caption_backend_unavailable', 'training_resume_failed'}:
         return 'preparation'
+    if error_reason in CAPTION_FAILURE_REASONS:
+        return 'preparation' if error_reason in _CAPTION_PREPARATION_REASONS else 'generation'
     if error_reason.startswith('bank_') and error_reason not in {'bank_busy'}:
         return 'validation'
     if error_reason in IMPORT_REFUSAL_REASONS:

@@ -81,7 +81,16 @@ skipped files carries the dominant cause of those skips (`import_file_unreadable
 unreadable or unsupported format; `import_file_too_large`: over the image size
 budget), counted by the server without any file name; an import refused with an
 HTTP error never carries one, so the two stay apart. Older builds reported both
-as `operation_failed`/`unknown`.
+as `operation_failed`/`unknown`. A caption pass whose local vision engine could
+not answer carries what was missing, from the engine's state and never its
+message: `vision_engine_missing` (not installed), `vision_engine_stopped` (not
+running and not startable), `vision_model_missing` (model not downloaded), all at
+the `preparation` stage, or `vision_engine_failed` / `vision_engine_timeout` (an
+error answer, no answer in time) at `generation`. A Dataset pass that ran but whose
+engine refused images (partial, or failed when none was captioned) carries
+`caption_images_skipped`. Older builds
+reported the first three as `caption_backend_unavailable` when JoyCaption was also
+unavailable, and every one of them as `operation_failed`/`unknown` otherwise.
 
 `error_reason` is an additional closed category, not an exception message. It
 distinguishes known refusals such as training already running, a caption backend

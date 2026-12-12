@@ -8025,6 +8025,30 @@ def _dataset_caption_recipe(ds, opts, mode=None):
             lambda text: base_cleaner(text, body=body, appearance=appearance))
 
 
+def _vision_refusal(exc, joycaption_note=''):
+    """What a caption pass raises when its local vision engine failed on the
+    first image (the only call allowed to start the server, so the only one
+    that raises).
+
+    A LocalLlmUnavailable keeps its cause: the statistics reason and the Setup
+    link the UI offers both read it, so a pass that forced the engine no longer
+    reports an untyped failure. 'auto' found JoyCaption unusable before falling
+    back: say so too, so nobody repairs blind (issue #6), but only where
+    JoyCaption was set up at all — without an ai-toolkit folder it is not a
+    captioner this install was ever going to use. Any other RuntimeError keeps
+    the historical shape."""
+    from ..operation_errors import LocalLlmUnavailable
+    if isinstance(exc, LocalLlmUnavailable):
+        if not joycaption_note or not (cfg.get('aitoolkit.dir') or '').strip():
+            return exc
+        return LocalLlmUnavailable(
+            f'{exc} (JoyCaption unavailable too: {joycaption_note})', exc.cause)
+    if joycaption_note:
+        return CaptionBackendUnavailable(
+            f'JoyCaption unavailable: {joycaption_note} · Ollama: {exc}')
+    return exc
+
+
 def caption_images(user_id, dataset_id, force=False, mode=None, image_ids=None, report=None,
                    outcome=None):
     """Caption kept images, by default only those without captions. force=True
@@ -8275,10 +8299,11 @@ def caption_images(user_id, dataset_id, force=False, mode=None, image_ids=None, 
                 # 'auto' tried JoyCaption first and it was unavailable, then Ollama
                 # failed too — report BOTH so the user isn't repairing blind (they'd
                 # otherwise see only the Ollama error and never learn JoyCaption's deps
-                # are missing, issue #6). backend='ollama' has no note -> re-raise as-is.
-                if joycaption_note:
-                    raise CaptionBackendUnavailable(f'JoyCaption unavailable: {joycaption_note} · Ollama: {e}') from e
-                raise
+                # are missing, issue #6). A typed engine refusal keeps its cause.
+                refusal = _vision_refusal(e, joycaption_note)
+                if refusal is e:
+                    raise
+                raise refusal from e
             finally:
                 unload_vision_model()  # Release VRAM to ComfyUI at batch end.
         logger.info('captioning finished: dataset=%s backend=%s captioned=%s '
@@ -8489,9 +8514,11 @@ def caption_paths(paths, *, prompt=None, backend=None, ollama_model=None,
         except RuntimeError as e:
             # 'auto' tried JoyCaption first and it was unavailable, then Ollama failed too
             # — report BOTH so the caller isn't debugging blind (issue #6 reasoning).
-            if joycaption_note:
-                raise CaptionBackendUnavailable(f'JoyCaption unavailable: {joycaption_note} · Ollama: {e}') from e
-            raise
+            # Same refusal as the dataset pass (_vision_refusal).
+            refusal = _vision_refusal(e, joycaption_note)
+            if refusal is e:
+                raise
+            raise refusal from e
         finally:
             unload_vision_model()  # hand the VRAM back to ComfyUI
     return out

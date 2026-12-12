@@ -91,6 +91,7 @@ def install_hooks(app):
                   and isinstance(data.get('skipped'), (int, float)) and data['skipped'] > 0):
                 result = 'partial' if data.get('captioned', 0) else 'failed'
                 error = 'operation_failed'
+                reason = 'caption_images_skipped'
             elif status == 202:
                 result = 'accepted'
             if error != 'none' and reason == 'none':

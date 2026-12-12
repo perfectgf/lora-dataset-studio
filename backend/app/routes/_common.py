@@ -11,6 +11,7 @@ from ..job_queue import (ComfyUIRecoveryRequired, auto_resolve_comfyui_barrier,
                          require_comfyui_enqueue_ready)
 from ..services.vision_ollama import LocalOllamaFenceError
 from ..usage_statistics import record_operation_error
+from ..operation_errors import LocalLlmUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,12 @@ def _map_error(e: Exception):
         # (Ollama's idle unload). A code — not a sentence to string-match —
         # tells the UI it may offer both instead of ending the story here.
         return jsonify({'error': str(e), 'code': 'ollama_fence_blocked'}), 409
+    if isinstance(e, LocalLlmUnavailable):
+        # The local vision engine is missing, stopped, without its model, or failed.
+        # `cause` is closed (LocalLlmUnavailable.CAUSES): the UI turns it into the
+        # one link that fixes it (Setup's local-LLM step) instead of a dead end.
+        return jsonify({'error': str(e), 'code': 'local_llm_unavailable',
+                        'cause': e.cause}), 409
     if isinstance(e, RuntimeError):
         return jsonify({'error': str(e)}), 409
     if isinstance(e, IntegrityError):

@@ -498,6 +498,9 @@ def get(bank_id):
                                     'started_at')}
         pipeline = job.get('pipeline')
         snap['pipeline'] = dict(pipeline) if pipeline else None
+        # A failed pass's machine-readable refusal ({code, cause, message}), set by the pass
+        # itself (the caption pass names a missing local vision engine), or None.
+        snap['refusal'] = job.get('refusal')
         # `.get` on purpose: a job mapping built before this field existed (an
         # in-memory entry surviving a live upgrade, or one of the historical
         # hand-built mappings some callers still pass) must not KeyError the
