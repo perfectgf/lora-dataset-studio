@@ -9978,7 +9978,7 @@ def stop_training(expected_dataset_id=None, expected_run_token=None,
             rechecked_pid_alive = _pid_alive(pid)
             if rechecked_pid_alive is None:
                 logger.error(
-                    'stop_training: cannot re-prove training pid %r immediately before kill; ',
+                    'stop_training: cannot re-prove training pid %r immediately before kill; '
                     'keeping the GPU fence', pid)
                 return False
             pid_alive = rechecked_pid_alive
