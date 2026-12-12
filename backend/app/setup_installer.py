@@ -2351,7 +2351,8 @@ def _cloud_gated_url(action, spec, url, provider, headers):
     reaches the machine (services/lds_cloud/hf.py): (that link, no credential). Unchanged
     everywhere else. Raises RuntimeError with a message for the log when the computer refuses
     or does not answer."""
-    if provider != 'hf' or headers.get('Authorization') or not spec.get('gated')             or not capabilities.cloud_machine():
+    if provider != 'hf' or headers.get('Authorization') or not spec.get('gated') \
+            or not capabilities.cloud_machine():
         return url, headers
     from .services.lds_cloud import hf as cloud_hf
     _append(action, 'gated on Hugging Face: asking LDS on your computer for a download link '
