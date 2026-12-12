@@ -34,6 +34,7 @@ test('the node repair panel offers the Detail Daemon install where the SDXL node
   const InstallRunner = (props) => { runners.push(props); return createElement('button', null, props.buttonLabel); };
   const context = vm.createContext({
     createElement, Fragment, InstallRunner, HelpBadge: () => null, SettingsLink: () => null,
+    ComfyCloudRestart: () => null,
     // expanded, method, comfyUrl, addressError, checking, error, result
     useState: withState([true, 'portable', '', '', false, '', null]),
     useRef: () => ({ current: null }), useId: () => 'repair', useEffect: () => {},

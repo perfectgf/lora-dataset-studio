@@ -7,7 +7,9 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef } f
 import { apiFetch } from '../api/fetchClient'
 import { mergeStartupCapabilities } from './startupCapabilities.js'
 
-const CapabilitiesContext = createContext(null)
+// Exported for the few components that render outside the provider in tests
+// and read it null-safe; everything else goes through useCapabilities().
+export const CapabilitiesContext = createContext(null)
 
 const EMPTY_CAPS = {
   configured: false,

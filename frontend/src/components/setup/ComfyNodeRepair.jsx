@@ -3,6 +3,7 @@ import { apiFetch } from '../../api/fetchClient';
 import { HelpBadge } from '../../help/HelpMode';
 import InstallRunner from './InstallRunner';
 import ComfyManualInstall from './ComfyManualInstall';
+import ComfyCloudRestart from './ComfyCloudRestart';
 import SettingsLink from '../common/SettingsLink';
 
 const UPDATE_GUIDE = 'https://docs.comfy.org/installation/update_comfyui';
@@ -109,6 +110,7 @@ export default function ComfyNodeRepair({ nodes = [], nodePacks = [], onRefresh 
           {checking ? 'Checking ComfyUI…' : 'Check nodes again'}
         </button>
       </div>
+      <ComfyCloudRestart onDone={recheck} />
       <div aria-live="polite" className="space-y-1">
         {resolved && <p>All listed nodes were detected. Return to the test setup to continue.</p>}
         {currentResult?.missing.length > 0 && (
