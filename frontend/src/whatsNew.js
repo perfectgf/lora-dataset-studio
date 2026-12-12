@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-the-store-adds-required-plugins', date: '2026-12-13',
+    title: 'Installing a plugin brings the plugins it needs',
+    blurb: 'When a plugin needs another one that is not installed, the store now adds it to the installation plan, from the catalog you get it from and in a version that works with it. The plan names it before you confirm, and both install in one restart. Before, the store refused the installation until you had installed the other plugin yourself.',
+    to: '/plugins',
+  },
+  {
     id: '2026-12-13-studio-missing-krea-files', date: '2026-12-13',
     title: 'The Studio says how to install missing Krea 2 files',
     blurb: 'When a Krea 2 Turbo test is missing its model, text encoder or VAE, the Studio now shows where Setup installs each file and links to Setup, which downloads them for you. Before, it only asked you to place the files yourself, and named a path Setup does not use.',
