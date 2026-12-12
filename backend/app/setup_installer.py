@@ -1323,6 +1323,13 @@ def _execute(action):
     try:
         rc = _worker_for(action)(action)
         _finish_run(action, rc, 'success' if rc == 0 else 'error')
+        if rc == 0 and capabilities.cloud_machine():
+            # On a machine LDS Cloud rented: remember it for the cloud profile on the computer.
+            try:
+                from .services.lds_cloud import journal
+                journal.record_setup(action)
+            except Exception:
+                logger.debug('the LDS Cloud journal missed %s', action, exc_info=True)
         if (action in _IMPORT_CACHE_ACTIONS or plugin_action_spec(action) is not None) and rc == 0:
             try:
                 capabilities.clear_import_cache()
