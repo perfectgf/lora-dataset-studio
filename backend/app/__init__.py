@@ -954,3 +954,8 @@ def _start_workers(app):
     run_boot_hooks(app)
     from .services.legacy_cloud_recovery import start as recover_legacy_cloud
     recover_legacy_cloud(app)
+    from . import capabilities
+    if not capabilities.cloud_machine():
+        # LDS Cloud on the computer that rents: Civitai links, cloud profile, backups (idle without a machine).
+        from .services.lds_cloud import worker as lds_cloud_sync
+        lds_cloud_sync.start(app)

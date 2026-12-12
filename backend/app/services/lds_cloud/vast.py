@@ -121,13 +121,14 @@ def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB):
     return kept
 
 
-def offers(key, limit=3):
+def offers(key, limit=3, gigabytes=PLAN_GB):
+    """The best offers; ``gigabytes`` is what the machine downloads first (the cloud profile's)."""
     code, data = call(key, 'POST', '/bundles/', SEARCH)
     if _refused(code):
         raise VastError('vast.ai refused this key. Create a new key and paste it again.', 401)
     if code != 200:
         raise VastError('vast.ai did not list its machines. Try again in a moment.')
-    return rank((data or {}).get('offers'))[:limit]
+    return rank((data or {}).get('offers'), gigabytes=gigabytes)[:limit]
 
 
 def find_offer(key, offer_id):
@@ -250,6 +251,15 @@ def open_url(inst):
     return f'https://{host}:{port}/?token={urllib.parse.quote(str(token), safe="")}'
 
 
+def pinned_context(pem):
+    """TLS that trusts only the machine's own self-signed certificate, pinned at its first answer."""
+    context = ssl.create_default_context(cadata=pem)
+    context.check_hostname = False
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
 def lds_answers(inst, pem=None, timeout=8):
     """(answers, pem): whether the machine's LDS answers through its portal. The machine's own
     self-signed certificate is pinned the first time and checked afterwards, since the token travels."""
@@ -259,10 +269,7 @@ def lds_answers(inst, pem=None, timeout=8):
     try:
         if pem is None:
             pem = ssl.get_server_certificate((host, int(port)), timeout=timeout)
-        context = ssl.create_default_context(cadata=pem)
-        context.check_hostname = False
-        context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
-        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        context = pinned_context(pem)
         conn = http.client.HTTPSConnection(host, int(port), context=context, timeout=timeout)
         try:
             conn.request('GET', '/api/health?token=' + urllib.parse.quote(str(token), safe=''),

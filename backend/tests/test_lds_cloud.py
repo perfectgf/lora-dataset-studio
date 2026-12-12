@@ -127,7 +127,8 @@ def test_the_key_is_saved_in_the_core_secret_store_and_never_answered(client):
 
 
 def test_routes_ask_for_the_key_then_for_confirmation(fake, client):
-    assert client.get('/api/lds-cloud/status').get_json() == {
+    first = client.get('/api/lds-cloud/status').get_json()
+    assert {k: first[k] for k in ('ok', 'key', 'account', 'machine')} == {
         'ok': True, 'key': False, 'account': None, 'machine': None}
     assert client.get('/api/lds-cloud/offers').status_code == 409
     assert client.post('/api/lds-cloud/key', json={'key': 'k-secret'}).status_code == 200
@@ -148,10 +149,11 @@ def test_destroy_needs_confirmation_and_spares_a_relabelled_machine(fake, client
     record = machine.rent('k-secret', routes._data_dir(), offer)
     assert client.post('/api/lds-cloud/machine/destroy', json={}).status_code == 400
     fake.instances[int(record['id'])]['label'] = 'someone-else'
-    assert client.post('/api/lds-cloud/machine/destroy', json={'confirm': True}).status_code == 409
+    now = {'confirm': True, 'skip_save': True}      # saving first: test_lds_cloud_profile.py
+    assert client.post('/api/lds-cloud/machine/destroy', json=now).status_code == 409
     assert int(record['id']) in fake.instances
     fake.instances[int(record['id'])]['label'] = record['label']
-    assert client.post('/api/lds-cloud/machine/destroy', json={'confirm': True}).status_code == 200
+    assert client.post('/api/lds-cloud/machine/destroy', json=now).status_code == 200
     assert int(record['id']) not in fake.instances and machine.load(routes._data_dir()) is None
     deletes = [c for c in fake.calls if c[0] == 'DELETE']
     assert deletes == [('DELETE', f'/instances/{record["id"]}/', None)]

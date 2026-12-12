@@ -1,0 +1,200 @@
+"""The cloud profile, kept on the person's computer: what LDS Cloud puts back on the next machine.
+
+It needs no setup. While a machine runs, the sync worker reads what was installed there (Setup
+actions, plugins, and models added by a Civitai link, as their source, hash and size) and adds
+what is NEW since its previous reading of that machine: an item the person removed here does not
+come back unless it is installed again. A plugin uninstalled on the machine leaves the profile.
+The person can also add a model by its Civitai link before renting. The latest full backup of the
+machine is saved beside it (``backups/``) and restored first on the next machine.
+"""
+import json
+import math
+import os
+import threading
+import time
+from pathlib import Path
+
+FILE = 'profile.json'
+BACKUPS = 'backups'
+KINDS = ('setup', 'plugins', 'models')
+PLAN_GB = 60                  # vast.PLAN_GB: a first session without a profile
+BASE_GB = 10                  # every machine before its profile: LDS, its packages, Ollama
+UNKNOWN_BYTES = 1 << 30       # a Setup action of unknown size counts 1 GB in the estimate
+DOWNLOAD_RATE = 60e6          # bytes/s a machine downloads (offers are filtered on 1.5 Gb/s)
+UPLOAD_RATE = 4e6             # bytes/s the backup goes up from this computer (a home connection)
+STEP_SECONDS = 45             # installing one item, beyond its download
+_lock = threading.RLock()
+
+
+def _empty():
+    return {'setup': {}, 'plugins': {}, 'models': {}, 'seen': {}, 'backup': None}
+
+
+def load(folder):
+    try:
+        data = json.loads((Path(folder) / FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        data = {}
+    profile = _empty()
+    if isinstance(data, dict):
+        for name in KINDS + ('seen',):
+            if isinstance(data.get(name), dict):
+                profile[name] = data[name]
+        if isinstance(data.get('backup'), dict):
+            profile['backup'] = data['backup']
+    return profile
+
+
+def save(folder, profile):
+    path = Path(folder) / FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(profile, indent=1), encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def lock():
+    return _lock
+
+
+# ── capture: what a machine has, merged into the profile ────────────────────
+
+def _keyed(snapshot):
+    """{kind: {key: item}} of a machine's snapshot (journal.snapshot)."""
+    snapshot = snapshot if isinstance(snapshot, dict) else {}
+    out = {'setup': {}, 'plugins': {}, 'models': {}}
+    for item in snapshot.get('setup') or []:
+        if isinstance(item, dict) and isinstance(item.get('action'), str) and item['action']:
+            out['setup'][item['action']] = {name: item.get(name) for name in ('action', 'plugin', 'bytes', 'label')}
+    for item in snapshot.get('plugins') or []:
+        if isinstance(item, dict) and isinstance(item.get('id'), str) and item['id']:
+            out['plugins'][item['id']] = {name: item.get(name) for name in ('id', 'name', 'version', 'members')}
+    for item in snapshot.get('models') or []:
+        if isinstance(item, dict) and str(item.get('key') or '').startswith('civitai:') and item.get('sha256'):
+            out['models'][item['key']] = dict(item)
+    return out
+
+
+def merge(profile, label, snapshot):
+    """Add what is new on machine ``label`` since its previous snapshot; keep known items up to
+    date; drop the plugins uninstalled there. Returns whether the profile changed."""
+    current = _keyed(snapshot)
+    before = profile['seen'].get(label) or {}
+    changed = False
+    for kind in KINDS:
+        known = set(before.get(kind) or [])
+        for key, item in current[kind].items():
+            if key in profile[kind]:
+                if profile[kind][key] != {**profile[kind][key], **item}:
+                    profile[kind][key] = {**profile[kind][key], **item}
+                    changed = True
+            elif key not in known:
+                profile[kind][key] = dict(item, added_at=time.time())
+                changed = True
+    for key in set(before.get('plugins') or []) - set(current['plugins']):
+        if profile['plugins'].pop(key, None) is not None:
+            changed = True
+    seen = {kind: sorted(current[kind]) for kind in KINDS}
+    if profile['seen'].get(label) != seen:
+        profile['seen'][label] = seen
+        changed = True
+    return changed
+
+
+def add_model(profile, item):
+    """A model the person added here by its Civitai link (civitai_link.read)."""
+    entry = {name: item.get(name) for name in ('key', 'source', 'model_id', 'version_id', 'file_id', 'name', 'version',
+                                               'kind', 'civitai_type', 'base_model', 'family', 'file', 'sha256', 'bytes',
+                                               'download_url')}
+    profile['models'][entry['key']] = dict(entry, added_at=time.time())
+    return entry
+
+
+def remove(profile, kind, key):
+    if kind not in KINDS or key not in profile[kind]:
+        return False
+    del profile[kind][key]
+    if kind == 'plugins':       # a removed plugin takes its own Setup actions with it
+        for action in [a for a, item in profile['setup'].items() if (item or {}).get('plugin') == key]:
+            del profile['setup'][action]
+    return True
+
+
+# ── what the page shows, and what the next machine downloads ────────────────
+
+def _seconds(nbytes, rate):
+    return STEP_SECONDS + (nbytes or 0) / rate
+
+
+def items(profile):
+    """The list "Your cloud profile" shows, in the order the next machine is prepared."""
+    out = []
+    backup = profile.get('backup')
+    if backup:
+        out.append({'kind': 'backup', 'key': backup.get('name'), 'label': 'Your saved work',
+                    'detail': 'Settings, datasets, training runs and LDS-trained LoRAs', 'at': backup.get('at'),
+                    'bytes': backup.get('bytes'), 'seconds': round(_seconds(backup.get('bytes'), UPLOAD_RATE)),
+                    'removable': False})
+    for action, item in sorted(profile['setup'].items(), key=lambda kv: (bool((kv[1] or {}).get('plugin')), kv[0])):
+        out.append({'kind': 'setup', 'key': action, 'label': (item or {}).get('label') or '', 'action': action,
+                    'plugin': (item or {}).get('plugin'), 'bytes': (item or {}).get('bytes'),
+                    'seconds': round(_seconds((item or {}).get('bytes') or UNKNOWN_BYTES, DOWNLOAD_RATE)),
+                    'removable': True})
+    for pid, item in sorted(profile['plugins'].items()):
+        out.append({'kind': 'plugins', 'key': pid, 'label': item.get('name') or pid, 'members': bool(item.get('members')),
+                    'version': item.get('version'), 'bytes': None, 'seconds': STEP_SECONDS, 'removable': True})
+    for key, item in sorted(profile['models'].items(), key=lambda kv: str(kv[1].get('name') or kv[0]).lower()):
+        out.append({'kind': 'models', 'key': key, 'label': item.get('name') or item.get('file') or key,
+                    'detail': ' · '.join(x for x in (item.get('version'), item.get('base_model')) if x),
+                    'model_kind': item.get('kind'), 'source': item.get('source'), 'bytes': item.get('bytes'),
+                    'seconds': round(_seconds(item.get('bytes'), DOWNLOAD_RATE)), 'removable': True})
+    return out
+
+
+def totals(profile):
+    """{'bytes': what the next machine downloads, 'seconds': the estimate, 'gigabytes': for the offers}."""
+    listed = items(profile)
+    downloads = sum((item['bytes'] if item['bytes'] is not None else (UNKNOWN_BYTES if item['kind'] == 'setup' else 0))
+                    for item in listed)
+    seconds = sum(item['seconds'] for item in listed)
+    return {'count': len(listed), 'bytes': downloads, 'seconds': seconds,
+            'gigabytes': PLAN_GB if not listed else BASE_GB + math.ceil(downloads / 1e9)}
+
+
+# ── the next machine: what to do, in order ──────────────────────────────────
+
+def plan(profile, members_allowed):
+    """(steps, notes) to prepare a new machine: the latest backup, the Setup actions, the plugins
+    (members plugins only when the machine's membership allows them) and their restart, the
+    plugins' own Setup actions, then the models. Each step has a stable ``id`` for resuming."""
+    steps, notes = [], []
+    backup = profile.get('backup')
+    if backup and backup.get('name'):
+        steps.append({'id': 'restore:' + backup['name'], 'kind': 'restore', 'key': backup['name'],
+                      'label': 'Restoring your saved work'})
+    for action, item in sorted(profile['setup'].items()):
+        if not (item or {}).get('plugin'):
+            steps.append({'id': 'setup:' + action, 'kind': 'setup', 'key': action,
+                          'label': f'Installing {(item or {}).get("label") or action}'})
+    skipped = []
+    installed = set()
+    for pid, item in sorted(profile['plugins'].items()):
+        if item.get('members') and not members_allowed:
+            skipped.append(item.get('name') or pid)
+            continue
+        installed.add(pid)
+        steps.append({'id': 'plugin:' + pid, 'kind': 'plugin', 'key': pid,
+                      'label': f'Installing the plugin {item.get("name") or pid}'})
+    if installed:
+        steps.append({'id': 'apply', 'kind': 'apply', 'key': 'apply', 'label': 'Restarting LDS with its plugins'})
+    for action, item in sorted(profile['setup'].items()):
+        if (item or {}).get('plugin') in installed:
+            steps.append({'id': 'setup:' + action, 'kind': 'setup', 'key': action,
+                          'label': f'Installing {(item or {}).get("label") or action}'})
+    for key, item in sorted(profile['models'].items()):
+        steps.append({'id': 'model:' + key, 'kind': 'model', 'key': key,
+                      'label': f'Downloading {item.get("name") or item.get("file") or key}'})
+    if skipped:
+        notes.append('Link Patreon on the machine (Plugins → Patreon) to reinstall your members plugins: '
+                     + ', '.join(sorted(skipped)) + '.')
+    return steps, notes

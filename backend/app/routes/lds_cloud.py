@@ -9,7 +9,8 @@ checks the machine still carries its label.
 from flask import Blueprint, jsonify, request
 
 from .. import config as cfg
-from ..services.lds_cloud import machine, vast
+from ..services import civitai_link
+from ..services.lds_cloud import machine, profile, vast, worker
 
 bp = Blueprint('lds_cloud', __name__, url_prefix='/api/lds-cloud')
 
@@ -52,15 +53,23 @@ def save_key():
     return jsonify({'ok': True})
 
 
+def _profile_view():
+    with profile.lock():
+        current = profile.load(_data_dir())
+    return {'items': profile.items(current), 'totals': profile.totals(current)}
+
+
 @bp.get('/status')
 def status():
     key = _key()
     if not key:
-        return jsonify({'ok': True, 'key': False, 'account': None, 'machine': None})
+        return jsonify({'ok': True, 'key': False, 'account': None, 'machine': None, 'profile': _profile_view(),
+                        'sync': worker.status()})
 
     def run():
-        return jsonify({'ok': True, 'key': True, 'account': vast.account(key),
-                        'machine': machine.view(key, _data_dir())})
+        view = machine.view(key, _data_dir())
+        return jsonify({'ok': True, 'key': True, 'account': vast.account(key), 'machine': view,
+                        'profile': _profile_view(), 'sync': worker.status((view or {}).get('id'))})
     return _answer(run)
 
 
@@ -69,8 +78,46 @@ def offers():
     key = _key()
     if not key:
         return _needs_key()
-    return _answer(lambda: jsonify({'ok': True, 'offers': vast.offers(key), 'hours': vast.PLAN_HOURS,
-                                    'gigabytes': vast.PLAN_GB, 'disk_gb': vast.DISK_GB}))
+    gigabytes = _profile_view()['totals']['gigabytes']
+    return _answer(lambda: jsonify({'ok': True, 'offers': vast.offers(key, gigabytes=gigabytes),
+                                    'hours': vast.PLAN_HOURS, 'gigabytes': gigabytes, 'disk_gb': vast.DISK_GB}))
+
+
+# ── the cloud profile: what the next machine gets back ──────────────────────
+
+@bp.get('/profile')
+def profile_list():
+    return jsonify({'ok': True, 'profile': _profile_view()})
+
+
+@bp.post('/profile/models')
+def profile_add_model():
+    """Add a model by its Civitai link before renting: read here, with the key that stays here."""
+    link = (request.get_json(silent=True) or {}).get('link')
+    try:
+        from .. import setup_installer
+        item = civitai_link.read(link, setup_installer._civitai_key())
+    except civitai_link.LinkError as exc:
+        return _error(str(exc), exc.status)
+    with profile.lock():
+        current = profile.load(_data_dir())
+        profile.add_model(current, item)
+        profile.save(_data_dir(), current)
+    return jsonify({'ok': True, 'profile': _profile_view()})
+
+
+@bp.post('/profile/remove')
+def profile_remove():
+    data = request.get_json(silent=True) or {}
+    kind, key = data.get('kind'), data.get('key')
+    if kind not in profile.KINDS or not isinstance(key, str):
+        return _error('Choose an item of your cloud profile.')
+    with profile.lock():
+        current = profile.load(_data_dir())
+        if not profile.remove(current, kind, key):
+            return _error('This item is no longer in your cloud profile.', 404)
+        profile.save(_data_dir(), current)
+    return jsonify({'ok': True, 'profile': _profile_view()})
 
 
 @bp.post('/rent')
@@ -90,6 +137,9 @@ def rent():
         if offer is None:
             raise vast.VastError('This machine was just taken or its price changed. Choose another one.', 409)
         machine.rent(key, _data_dir(), offer)
+        worker.reset('prepare')
+        worker.reset('destroy')
+        worker.wake()
         return jsonify({'ok': True, 'machine': machine.view(key, _data_dir(), probe=False)})
     return _answer(run)
 
@@ -144,20 +194,21 @@ def start_machine():
 
 @bp.post('/machine/destroy')
 def destroy_machine():
+    """Destroy saves the work on this computer first (a full backup, in the background; the page
+    follows it in ``sync.destroy``). ``skip_save`` destroys at once, when the person chose it."""
     key = _key()
     if not key:
         return _needs_key()
-    if (request.get_json(silent=True) or {}).get('confirm') is not True:
+    data = request.get_json(silent=True) or {}
+    if data.get('confirm') is not True:
         return _error('Confirm before destroying the machine: everything on it is erased.')
 
     def run():
         record = machine.remembered(_data_dir())
-        inst = vast.instance(key, record['id'])
-        if inst is not None and inst.get('label') not in (None, '', record.get('label')):
-            raise vast.VastError('This machine no longer carries the label LDS gave it, so LDS leaves it alone. '
-                                 'Destroy it from the vast.ai console if it is yours.', 409)
-        if inst is not None:
-            vast.destroy(key, record['id'])
-        machine.forget(_data_dir())
-        return jsonify({'ok': True, 'machine': None})
+        if data.get('skip_save') is True:
+            machine.destroy(key, _data_dir(), record)
+            return jsonify({'ok': True, 'machine': None})
+        if not worker.spawn('destroy', worker.destroy, key, record):
+            raise vast.VastError('LDS is already saving your work before destroying the machine.', 409)
+        return jsonify({'ok': True, 'saving': True})
     return _answer(run)

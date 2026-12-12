@@ -105,10 +105,36 @@ def rent(key, data_dir, offer):
             if machine_id is None:
                 raise vast.VastError('vast.ai did not confirm the rental. Check the vast.ai console before '
                                      'trying again.', 504)
+        # 'prepare': a new machine, put back from the cloud profile once it is Ready (worker.py).
         record = {'id': machine_id, 'label': label, 'rented_at': time.time(), 'gpu': offer.get('gpu'),
-                  'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id')}
+                  'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id'),
+                  'prepare': True}
         save(data_dir, record)
         return record
+
+
+def note(data_dir, machine_id, **fields):
+    """Add fields to the record (preparation progress, the pinned certificate), only while it is
+    still the same machine. Returns the record, or None."""
+    with _lock:
+        record = load(data_dir)
+        if record is None or record['id'] != machine_id:
+            return None
+        record.update(fields)
+        save(data_dir, record)
+        return record
+
+
+def destroy(key, data_dir, record):
+    """Destroy the remembered machine, only while it still carries the label LDS gave it, then
+    forget it. A machine already gone is simply forgotten."""
+    inst = vast.instance(key, record['id'])
+    if inst is not None and inst.get('label') not in (None, '', record.get('label')):
+        raise vast.VastError('This machine no longer carries the label LDS gave it, so LDS leaves it alone. '
+                             'Destroy it from the vast.ai console if it is yours.', 409)
+    if inst is not None:
+        vast.destroy(key, record['id'])
+    forget(data_dir)
 
 
 def remembered(data_dir):

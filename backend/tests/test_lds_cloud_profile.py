@@ -1,0 +1,402 @@
+"""LDS Cloud's cloud profile without the network: the folder a Civitai file lands in, the machine's
+download pipeline, the profile's capture and merge, the order a new machine is prepared in, and
+Destroy saving the work first. Fake channels stand for the machine, a fake Civitai for Civitai."""
+import io
+import json
+import struct
+import time
+import zipfile
+
+import pytest
+
+from app import config as cfg
+from app.routes import lds_cloud as routes
+from app.services import civitai_link
+from app.services.lds_cloud import journal, machine, models, profile, vast, worker
+
+SHA = 'ab' * 32
+
+
+def safetensors(path, keys, metadata=None, payload=b''):
+    header = {key: {'dtype': 'F16', 'shape': [1], 'data_offsets': [0, 2]} for key in keys}
+    if metadata:
+        header['__metadata__'] = metadata
+    blob = json.dumps(header).encode('utf-8')
+    path.write_bytes(struct.pack('<Q', len(blob)) + blob + payload)
+    return path
+
+
+def item(**changes):
+    base = {'key': 'civitai:11:22', 'source': 'https://civitai.com/models/1?modelVersionId=11', 'model_id': 1,
+            'version_id': 11, 'file_id': 22, 'name': 'Style', 'version': 'v1', 'kind': 'lora', 'civitai_type': 'LORA',
+            'base_model': 'Pony', 'family': 'sdxl', 'file': 'style.safetensors', 'sha256': SHA, 'bytes': None,
+            'download_url': 'https://civitai.com/api/download/models/11'}
+    return {**base, **changes}
+
+
+# ── the folder: the file's own header decides, the listing only labels ──────
+
+KOHYA_SD = ['lora_unet_input_blocks_4_1_proj_in.lora_down.weight']
+KREA_LORA = ['diffusion_model.txtfusion.0.lora_A.weight']
+FLUX_LORA = ['double_blocks.0.img_attn.qkv.lora_A.weight']
+
+
+@pytest.mark.parametrize('keys, listed, expected', [
+    (KOHYA_SD, {'family': 'sdxl', 'base_model': 'Pony'}, ('loras', 'sdxl', 'sdxl')),
+    (KREA_LORA, {'family': 'sdxl', 'base_model': 'Pony'}, ('loras', 'krea', 'krea')),          # bytes win
+    (FLUX_LORA, {'family': 'flux2klein', 'base_model': 'Flux.2 Klein 9B'}, ('loras', 'flux2klein', 'flux2klein')),
+    (KOHYA_SD, {'family': None, 'base_model': 'SD 1.5'}, ('loras', '', None)),                  # SD 1.x, not SDXL
+])
+def test_a_lora_goes_to_the_family_folder_the_studio_reads(tmp_path, keys, listed, expected):
+    path = safetensors(tmp_path / 'f.part', keys)
+    folder_type, sub, family, note = models.destination(path, item(**listed))
+    assert (folder_type, sub, family) == expected
+    assert bool(note) == (family is None)
+    if note:
+        assert 'The Studio does not test SD 1.5 LoRAs' in note and "ComfyUI's loras folder" in note
+
+
+@pytest.mark.parametrize('keys, listed, expected', [
+    (['model.diffusion_model.input_blocks.0.0.weight', 'first_stage_model.decoder.conv_in.weight',
+      'conditioner.embedders.1.model.ln_final.weight'], {'family': 'sdxl', 'base_model': 'SDXL 1.0'},
+     ('checkpoints', '', 'sdxl')),
+    (['layers.0.attention.qkv.weight'], {'family': 'zimage', 'base_model': 'ZImageTurbo'},
+     ('diffusion_models', 'z image', 'zimage')),
+    (['txtfusion.0.weight', 'blocks.0.attn.wq.weight'], {'family': None, 'base_model': 'Other'},
+     ('diffusion_models', 'krea', 'krea')),
+    (['blocks.0.self_attn.q.weight'], {'family': None, 'base_model': 'Wan Video'}, ('diffusion_models', '', None)),
+])
+def test_a_checkpoint_or_a_unet_only_model_is_told_apart_by_its_header(tmp_path, keys, listed, expected):
+    path = safetensors(tmp_path / 'f.part', keys)
+    folder_type, sub, family, note = models.destination(path, item(kind='checkpoint', **listed))
+    assert (folder_type, sub, family) == expected
+    assert bool(note) == (family is None)
+
+
+@pytest.fixture
+def comfy(tmp_path, monkeypatch):
+    """A ComfyUI models folder and a data folder of their own; this LDS is a rented machine."""
+    models_dir = tmp_path / 'ComfyUI' / 'models'
+    monkeypatch.setenv('LDS_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    monkeypatch.setattr(cfg, 'comfyui_dir', lambda kind: models_dir if kind == 'models' else None)
+    from app.services import comfy_model_paths
+    monkeypatch.setattr(comfy_model_paths, 'write_root',
+                        lambda kind: str(models_dir / 'loras') if kind == 'loras' else None)
+    monkeypatch.setattr(models, '_jobs', None)
+    monkeypatch.setattr(models, '_pc_seen', 0.0)
+    return models_dir
+
+
+def test_the_same_file_is_kept_and_another_one_gets_its_own_name(comfy, tmp_path):
+    first = tmp_path / 'a.part'
+    first.write_bytes(b'one')
+    import hashlib
+    same = item(sha256=hashlib.sha256(b'one').hexdigest())
+    dest = models.place(first, 'loras', 'sdxl', same)
+    assert dest == comfy / 'loras' / 'sdxl' / 'style.safetensors' and dest.read_bytes() == b'one'
+    again = tmp_path / 'b.part'
+    again.write_bytes(b'one')
+    assert models.place(again, 'loras', 'sdxl', same) == dest and not again.exists()
+    other = tmp_path / 'c.part'
+    other.write_bytes(b'two')
+    moved = models.place(other, 'loras', 'sdxl', item(sha256=hashlib.sha256(b'two').hexdigest()))
+    assert moved.name == 'style-11.safetensors' and dest.read_bytes() == b'one'
+    assert models.safe_name('../x/My: LoRA?.safetensors') == 'My_ LoRA.safetensors'
+
+
+class Download:
+    def __init__(self, data, status=200):
+        self.data, self.status_code = data, status
+        self.headers = {'content-length': str(len(data))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size=1):
+        yield self.data
+
+    def close(self):
+        pass
+
+
+def _finished(job_id, timeout=10):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        job = next(j for j in models.jobs()['jobs'] if j['id'] == job_id)
+        if job['state'] not in models.ACTIVE:
+            return job
+        time.sleep(0.05)
+    raise AssertionError('the download did not finish')
+
+
+def test_a_pasted_link_waits_for_the_computer_then_lands_checked(comfy, tmp_path, monkeypatch):
+    import hashlib
+    weights = tmp_path / 'weights'
+    safetensors(weights, KOHYA_SD, payload=b'x' * 64)
+    data = weights.read_bytes()
+    fetched = []
+    monkeypatch.setattr(models.requests, 'get', lambda url, **kw: fetched.append(url) or Download(data))
+    job = models.add('https://civitai.com/models/1?modelVersionId=11')
+    assert job['state'] == 'waiting' and job['message'] == models.PC_OFFLINE      # no computer asked yet
+    assert models.pending() == [{'id': job['id'], 'link': job['link'], 'expect': {}}]
+    assert models.jobs()['jobs'][0]['message'] == models.WAITING_PC
+    described = item(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+    models.resolved(job['id'], described, 'https://b2.civitai.com/file/x?Authorization=t', 1)
+    done = _finished(job['id'])
+    assert done['state'] == 'done' and done['dest'] == 'loras/sdxl/style.safetensors'
+    assert (comfy / 'loras' / 'sdxl' / 'style.safetensors').read_bytes() == data
+    assert not list((comfy / models.STAGING).iterdir())
+    assert 'b2.civitai.com' not in (journal.folder() / models.STORE).read_text(encoding='utf-8')
+    recorded = journal.snapshot()['models']
+    assert [(m['key'], m['sha256'], m['bytes'], m['folder']) for m in recorded] == [
+        ('civitai:11:22', described['sha256'], len(data), 'loras/sdxl/style.safetensors')]
+    assert models.add('https://civitai.com/models/1?modelVersionId=11')['id'] == job['id']   # already there
+    assert fetched == ['https://b2.civitai.com/file/x?Authorization=t']
+
+
+def test_a_file_that_does_not_match_its_published_hash_is_refused(comfy, monkeypatch):
+    monkeypatch.setattr(models.requests, 'get', lambda url, **kw: Download(b'not the published file'))
+    job = models.add('https://civitai.com/api/download/models/11')
+    models.pending()
+    models.resolved(job['id'], item(), 'https://b2.civitai.com/file/x', None)
+    failed = _finished(job['id'])
+    assert failed['state'] == 'failed' and 'does not match the SHA-256' in failed['message']
+    assert not (comfy / 'loras' / 'sdxl').exists() and not list((comfy / models.STAGING).iterdir())
+    assert models.retry(job['id'])['state'] == 'waiting'
+    with pytest.raises(civitai_link.LinkError):
+        models.resolved(job['id'], dict(item(), sha256='short'), 'https://b2.civitai.com/file/x')
+
+
+# ── the profile: capture and merge ──────────────────────────────────────────
+
+def snapshot(setup=(), plugins=(), models_=()):
+    return {'setup': [{'action': a, 'plugin': p, 'bytes': b} for a, p, b in setup],
+            'plugins': [{'id': i, 'name': i.title(), 'version': v, 'members': i.startswith('patreon.')}
+                        for i, v in plugins],
+            'models': [item(key=k, sha256=SHA, bytes=b) for k, b in models_]}
+
+
+def test_capture_adds_what_is_new_and_a_removal_holds():
+    p = profile._empty()
+    first = snapshot(setup=[('face_scoring', None, None)], plugins=[('local.video', '1.0')],
+                     models_=[('civitai:11:22', 100)])
+    assert profile.merge(p, 'ldscloud-a', first)
+    assert set(p['setup']) == {'face_scoring'} and set(p['plugins']) == {'local.video'} and set(p['models']) == {'civitai:11:22'}
+    assert profile.remove(p, 'models', 'civitai:11:22')
+    assert not profile.merge(p, 'ldscloud-a', first)              # still on the machine, not new: stays out
+    assert 'civitai:11:22' not in p['models']
+    later = snapshot(setup=[('face_scoring', None, None), ('krea_model', None, 9 * 10 ** 9)],
+                     plugins=[('local.video', '1.1')], models_=[('civitai:11:22', 100)])
+    assert profile.merge(p, 'ldscloud-a', later)
+    assert p['setup']['krea_model']['bytes'] == 9 * 10 ** 9 and p['plugins']['local.video']['version'] == '1.1'
+    assert profile.merge(p, 'ldscloud-a', snapshot(setup=[('face_scoring', None, None)]))
+    assert 'local.video' not in p['plugins']                     # uninstalled on the machine
+    assert profile.merge(p, 'ldscloud-b', snapshot(models_=[('civitai:11:22', 100)]))
+    assert 'civitai:11:22' in p['models']                        # installed again on the next machine
+
+
+def test_removing_a_plugin_takes_its_own_setup_actions():
+    p = profile._empty()
+    profile.merge(p, 'a', snapshot(setup=[('face_scoring', None, None), ('video_model', 'local.video', 5)],
+                                   plugins=[('local.video', '1.0')]))
+    profile.remove(p, 'plugins', 'local.video')
+    assert set(p['setup']) == {'face_scoring'}
+
+
+def test_the_estimate_counts_the_profile_downloads():
+    p = profile._empty()
+    assert profile.totals(p)['gigabytes'] == vast.PLAN_GB == profile.PLAN_GB
+    profile.merge(p, 'a', snapshot(setup=[('krea_model', None, 9 * 10 ** 9), ('face_scoring', None, None)],
+                                   models_=[('civitai:11:22', 2 * 10 ** 9)]))
+    p['backup'] = {'name': 'lds-full-backup-1.zip', 'bytes': 10 ** 9, 'at': 1}
+    totals = profile.totals(p)
+    assert totals['bytes'] == 9 * 10 ** 9 + profile.UNKNOWN_BYTES + 2 * 10 ** 9 + 10 ** 9
+    assert totals['gigabytes'] == profile.BASE_GB + 14 and totals['count'] == 4
+    assert [i['kind'] for i in profile.items(p)] == ['backup', 'setup', 'setup', 'models']
+    assert not profile.items(p)[0]['removable']
+
+
+# ── the next machine: the order of its preparation ──────────────────────────
+
+def full_profile():
+    p = profile._empty()
+    profile.merge(p, 'a', snapshot(setup=[('face_scoring', None, None), ('video_model', 'local.video', 5),
+                                          ('members_model', 'patreon.studio', 5)],
+                                   plugins=[('local.video', '1.0'), ('patreon.studio', '2.0')],
+                                   models_=[('civitai:11:22', 100)]))
+    p['backup'] = {'name': 'lds-full-backup-20261212-120000.zip', 'bytes': 10, 'at': 1}
+    return p
+
+
+def test_a_new_machine_gets_the_backup_setup_plugins_then_models():
+    steps, notes = profile.plan(full_profile(), members_allowed=False)
+    assert [s['id'] for s in steps] == ['restore:lds-full-backup-20261212-120000.zip', 'setup:face_scoring',
+                                        'plugin:local.video', 'apply', 'setup:video_model', 'model:civitai:11:22']
+    assert notes == ['Link Patreon on the machine (Plugins → Patreon) to reinstall your members plugins: '
+                     'Patreon.Studio.']
+    steps, notes = profile.plan(full_profile(), members_allowed=True)
+    assert [s['id'] for s in steps][2:6] == ['plugin:local.video', 'plugin:patreon.studio', 'apply',
+                                             'setup:members_model'] and notes == []
+
+
+class FakeMachine:
+    """The machine's LDS as the worker sees it through its channel."""
+
+    def __init__(self, backup_zip=b''):
+        self.calls, self.boot, self.backup_zip, self.forgotten = [], 'boot-1', backup_zip, []
+        self.host, self.port, self.token, self.csrf = 'h', 1, 't', None
+
+    def get_json(self, path, timeout=None):
+        self.calls.append(('GET', path))
+        if path == '/api/plugins/store/patreon':
+            return 200, {'status': 'ready', 'patreon': {'linked': False, 'status': None}}
+        if path == '/api/health':
+            return 200, {'ok': True, 'boot': self.boot}
+        if path.endswith('/status') and path.startswith('/api/setup/install/'):
+            return 200, {'state': 'success'}
+        if path in ('/api/backup/full/restore/status',):
+            return 200, {'state': 'done', 'result': {'ok': True}}
+        if path == '/api/backup/full/status':
+            return 200, {'state': 'done', 'result': {'name': 'lds-full-backup-20261212-130000.zip',
+                                                    'size_bytes': len(self.backup_zip)}}
+        if path == '/api/cloud-machine/models':
+            return 200, {'ok': True, 'jobs': [{'id': 'j1', 'state': 'done'}]}
+        if path == '/api/cloud-machine/profile':
+            return 200, {'ok': True, 'profile': snapshot(), 'fingerprint': 'fp-1'}
+        if path == '/api/cloud-machine/resolve-queue':
+            return 200, {'ok': True, 'jobs': [{'id': 'j9', 'link': 'https://civitai.com/models/1?modelVersionId=11'}]}
+        raise AssertionError(path)
+
+    def post_json(self, path, body=None, timeout=None):
+        self.calls.append(('POST', path, body))
+        if path == '/api/plugins/store/plan':
+            return 200, {'plan_id': 'p' * 64, 'packages': [{'id': body['id']}], 'patreon_required': [],
+                         'purchase_required': []}
+        if path == '/api/plugins/apply':
+            self.boot = 'boot-2'
+            return 200, {'ok': True, 'restarting': True}
+        if path == '/api/cloud-machine/models':
+            return 200, {'ok': True, 'job': {'id': 'j1', 'state': 'waiting'}}
+        if path == '/api/cloud-machine/backup/forget':
+            self.forgotten.append(body['name'])
+        return 200, {'ok': True}
+
+    def upload(self, path, field, file_path, progress=None, timeout=None):
+        self.calls.append(('UPLOAD', path, field))
+        return 200, {'ok': True, 'kind': 'full', 'running': True}
+
+    def download(self, path, dest, progress=None, timeout=None):
+        self.calls.append(('DOWNLOAD', path))
+        dest.write_bytes(self.backup_zip)
+        return len(self.backup_zip)
+
+
+@pytest.fixture
+def computer(tmp_path, monkeypatch):
+    monkeypatch.setenv('LDS_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.delenv('LDS_CLOUD_MACHINE', raising=False)
+    monkeypatch.setattr(worker, 'POLL', 0)
+    for name in ('prepare', 'backup', 'destroy'):
+        worker.reset(name)
+    record = {'id': '501', 'label': 'ldscloud-abc', 'rented_at': 1, 'prepare': True}
+    machine.save(worker.folder(), record)
+    return record
+
+
+def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monkeypatch):
+    p = full_profile()
+    profile.save(worker.folder(), p)
+    (worker.folder() / profile.BACKUPS).mkdir(parents=True)
+    (worker.folder() / profile.BACKUPS / p['backup']['name']).write_bytes(b'zip')
+    fake = FakeMachine()
+    monkeypatch.setattr(worker, 'connect', lambda key, record, force=False: fake)
+    worker.prepare('k', computer)
+    order = [c[1] if c[0] != 'POST' or c[1] != '/api/plugins/store/plan' else 'plan:' + c[2]['id']
+             for c in fake.calls if c[0] in ('POST', 'UPLOAD') and c[1] != '/api/plugins/store/install']
+    assert order == ['/api/backup/full/restore', '/api/setup/install/face_scoring', 'plan:local.video',
+                     '/api/plugins/apply', '/api/setup/install/video_model', '/api/cloud-machine/models']
+    assert ('POST', '/api/cloud-machine/models', {'link': 'https://civitai.com/api/download/models/11',
+                                                  'expect': {'sha256': SHA}}) in fake.calls
+    state = worker.status('501')['prepare']
+    assert state['state'] == 'done' and state['done'] == state['total'] == 6 and state['failed'] == []
+    assert 'Link Patreon on the machine' in state['notes'][0]
+    record = machine.load(worker.folder())
+    assert record['prepared'] is True and len(record['prepared_steps']) == 6
+    fake.calls.clear()
+    worker.prepare('k', record)                                  # nothing is done twice
+    assert [c for c in fake.calls if c[0] in ('POST', 'UPLOAD')] == []
+
+
+def test_waiting_links_are_answered_here_and_the_key_stays_here(computer, monkeypatch):
+    fake = FakeMachine()
+    monkeypatch.setattr(worker, '_civitai_key', lambda: 'c-key-secret')
+    monkeypatch.setattr(civitai_link, 'read', lambda link, key: item())
+    monkeypatch.setattr(civitai_link, 'resolve_download', lambda url, key: {
+        'url': 'https://b2.civitai.com/file/x?Authorization=temp', 'expires_at': 5})
+    assert worker.resolve_waiting(fake) == 1
+    (_post, path, body), = [c for c in fake.calls if c[0] == 'POST']
+    assert path == '/api/cloud-machine/resolve' and body['url'].startswith('https://b2.civitai.com/')
+    assert body['item']['sha256'] == SHA and 'c-key-secret' not in json.dumps(body)
+
+    def refuse(link, key):
+        raise civitai_link.LinkError(civitai_link.SIGN_IN, 403)
+    monkeypatch.setattr(civitai_link, 'read', refuse)
+    fake.calls.clear()
+    worker.resolve_waiting(fake)
+    assert [c[2] for c in fake.calls if c[0] == 'POST'] == [{'id': 'j9', 'error': civitai_link.SIGN_IN}]
+
+
+def _zip():
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as z:
+        z.writestr('manifest.json', '{}')
+    return buffer.getvalue()
+
+
+def _quiet(timeout=10):
+    deadline = time.time() + timeout
+    while worker.busy('destroy') and time.time() < deadline:
+        time.sleep(0.05)
+
+
+def test_destroy_saves_the_work_here_first(client, monkeypatch):
+    monkeypatch.setenv('VAST_API_KEY', 'k-secret')
+    monkeypatch.setattr(worker, 'POLL', 0)
+    worker.reset('destroy')
+    record = {'id': '501', 'label': 'ldscloud-abc', 'rented_at': 1, 'prepare': True, 'prepared': True}
+    machine.save(routes._data_dir(), record)
+    destroyed = []
+    monkeypatch.setattr(vast, 'instance', lambda key, mid: {'id': int(mid), 'label': 'ldscloud-abc'})
+    monkeypatch.setattr(vast, 'destroy', lambda key, mid: destroyed.append(mid))
+    monkeypatch.setattr(vast, 'account', lambda key: {'connected': True, 'credit': 5})
+    fake = FakeMachine(_zip())
+    monkeypatch.setattr(worker, 'connect', lambda key, rec, force=False: None)
+    answer = client.post('/api/lds-cloud/machine/destroy', json={'confirm': True})
+    assert answer.status_code == 200 and answer.get_json()['saving'] is True
+    _quiet()
+    assert destroyed == [] and machine.load(routes._data_dir()) is not None      # not answering: kept
+    assert worker.status('501')['destroy']['state'] == 'save_failed'
+    monkeypatch.setattr(worker, 'connect', lambda key, rec, force=False: fake)
+    assert client.post('/api/lds-cloud/machine/destroy', json={'confirm': True}).status_code == 200
+    _quiet()
+    assert destroyed == ['501'] and machine.load(routes._data_dir()) is None
+    saved = profile.load(worker.folder())['backup']
+    assert saved['name'] == 'lds-full-backup-20261212-130000.zip' and saved['fingerprint'] == 'fp-1'
+    assert (worker.folder() / profile.BACKUPS / saved['name']).read_bytes() == fake.backup_zip
+    assert fake.forgotten == [saved['name']]
+    assert ('POST', '/api/backup/full/start', {'include_loras': True}) in fake.calls
+
+
+def test_the_machine_side_exists_only_on_a_rented_machine(client, monkeypatch):
+    monkeypatch.delenv('LDS_CLOUD_MACHINE', raising=False)
+    assert client.get('/api/cloud-machine/models').status_code == 404
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    monkeypatch.setattr(models, '_jobs', None)
+    assert client.get('/api/cloud-machine/models').get_json() == {'ok': True, 'jobs': [], 'computer_online': False}

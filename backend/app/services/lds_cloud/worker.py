@@ -1,0 +1,523 @@
+"""LDS Cloud's link between this computer and the machine it rented, while the machine runs.
+
+A background thread of the local LDS. Every few seconds it collects the Civitai links waiting on
+the machine and answers each one with Civitai's description of the file and a temporary download
+link, both read HERE with the Civitai key, which never leaves this computer. Every minute it
+merges what was installed on the machine into the cloud profile. Every half hour, when the work
+changed, it saves a full backup of the machine on this computer, and Destroy saves one first.
+Once per new machine, after Ready, it prepares the machine from the profile (``profile.plan``)
+and shows its progress on the LDS Cloud page.
+"""
+import logging
+import os
+import threading
+import time
+import urllib.parse
+import zipfile
+
+from ... import config as cfg
+from .. import civitai_link
+from . import channel, machine, profile, vast
+
+log = logging.getLogger(__name__)
+
+TICK = 5                  # seconds between two looks at the links waiting on the machine
+IDLE = 20                 # no machine, or it does not answer yet
+INSTANCE_EVERY = 60       # vast.ai is asked about the machine at most once a minute
+CAPTURE_EVERY = 60
+BACKUP_EVERY = 30 * 60
+PREPARE_RETRY = 60        # after the machine stopped answering during its preparation
+SETUP_RETRY_AFTER = 60    # a Setup item that failed during the preparation is tried once more
+POLL = 3                  # while something runs on the machine
+STEP_TIMEOUT = 3 * 3600
+RESTART_TIMEOUT = 300
+KEEP_BACKUPS = 2
+
+_state_lock = threading.Lock()
+_state = {'prepare': None, 'backup': None, 'destroy': None}
+_cache_lock = threading.Lock()
+_cache = {'machine': None, 'link': None, 'until': 0.0}
+_backup_lock = threading.Lock()
+_running = set()
+_last = {'machine': None, 'capture': 0.0, 'backup': 0.0, 'prepare': 0.0}
+_wake = threading.Event()
+_thread = None
+
+
+class StepError(Exception):
+    """A step the machine answered about: reported, and the preparation goes on."""
+
+
+class BackupError(Exception):
+    """A message for the person: the work could not be saved here."""
+
+
+def folder():
+    return cfg.data_dir() / 'lds-cloud'
+
+
+def _vast_key():
+    return (cfg.secret('VAST_API_KEY') or '').strip()
+
+
+def _civitai_key():
+    from ... import setup_installer
+    return setup_installer._civitai_key()
+
+
+# ── what the page reads ─────────────────────────────────────────────────────
+
+def status(machine_id=None):
+    """The sync's view for the LDS Cloud page: preparation and Destroy of this machine, last backup."""
+    with _state_lock:
+        out = {name: dict(value) if value else None for name, value in _state.items()}
+    for name in ('prepare', 'destroy'):
+        if out[name] and out[name].get('machine') != machine_id:
+            out[name] = None
+    return out
+
+
+def _set(name, **fields):
+    with _state_lock:
+        _state[name] = {**(_state.get(name) or {}), **fields}
+
+
+def reset(name):
+    with _state_lock:
+        _state[name] = None
+
+
+def spawn(name, target, *args):
+    """Run ``target`` in its own thread unless a job of that name already runs."""
+    with _state_lock:
+        if name in _running:
+            return False
+        _running.add(name)
+
+    def run():
+        try:
+            target(*args)
+        except Exception:
+            log.exception('LDS Cloud %s failed', name)
+        finally:
+            with _state_lock:
+                _running.discard(name)
+    threading.Thread(target=run, daemon=True, name='lds-cloud-' + name).start()
+    return True
+
+
+def busy(name):
+    with _state_lock:
+        return name in _running
+
+
+# ── the loop ────────────────────────────────────────────────────────────────
+
+def start(app):
+    global _thread
+    if _thread is not None and _thread.is_alive():
+        return
+    _thread = threading.Thread(target=_loop, args=(app,), daemon=True, name='lds-cloud-sync')
+    _thread.start()
+
+
+def wake():
+    _wake.set()
+
+
+def _loop(app):
+    while True:
+        try:
+            with app.app_context():
+                delay = tick()
+        except Exception:
+            log.exception('LDS Cloud sync failed; it tries again shortly')
+            delay = IDLE
+        _wake.wait(delay)
+        _wake.clear()
+
+
+def connect(key, record, force=False):
+    """A channel to the machine's LDS, or None while it does not answer (vast.ai asked once a minute)."""
+    now = time.time()
+    with _cache_lock:
+        if not force and _cache['machine'] == record['id'] and now < _cache['until']:
+            return _cache['link']
+    inst = vast.instance(key, record['id'])
+    link = None
+    if inst is not None and str(inst.get('actual_status') or '').lower() == 'running':
+        answers, pem = vast.lds_answers(inst, record.get('pem'))
+        if pem and pem != record.get('pem'):
+            machine.note(folder(), record['id'], pem=pem)
+        if answers:
+            link = channel.Machine(inst, pem)
+    with _cache_lock:
+        old = _cache['link']
+        if link is not None and old is not None and (old.host, old.port, old.token) == (link.host, link.port, link.token):
+            link = old          # keep its session cookie and CSRF token
+        _cache.update(machine=record['id'], link=link, until=now + (INSTANCE_EVERY if link else IDLE))
+    return link
+
+
+def _forget_link():
+    with _cache_lock:
+        _cache.update(link=None, until=0.0)
+
+
+def tick():
+    """One look at the machine. Returns the seconds until the next one."""
+    key, record = _vast_key(), machine.load(folder())
+    if not key or record is None:
+        return IDLE
+    now = time.time()
+    if _last['machine'] != record['id']:       # a new machine: read it now, first backup in half an hour
+        _last.update(machine=record['id'], capture=0.0, backup=now, prepare=0.0)
+    try:
+        link = connect(key, record)
+        if link is None:
+            return IDLE
+        resolve_waiting(link)
+        if now - _last['capture'] >= CAPTURE_EVERY:
+            _last['capture'] = now
+            capture(link, record)
+    except (channel.ChannelError, vast.VastError):
+        _forget_link()
+        return IDLE
+    if record.get('prepare') and not record.get('prepared'):
+        if now - _last['prepare'] >= PREPARE_RETRY and not busy('destroy'):
+            _last['prepare'] = now
+            spawn('prepare', prepare, key, record)
+    elif now - _last['backup'] >= BACKUP_EVERY and not busy('destroy'):
+        _last['backup'] = now
+        spawn('backup', periodic_backup, key, record)
+    return TICK
+
+
+# ── Civitai links waiting on the machine ────────────────────────────────────
+
+def resolve_waiting(link):
+    """Answer each Civitai link waiting on the machine. Returns how many were answered."""
+    status_code, data = link.get_json('/api/cloud-machine/resolve-queue')
+    jobs = [job for job in (data or {}).get('jobs') or [] if isinstance(job, dict) and job.get('id')] \
+        if status_code == 200 and isinstance(data, dict) else []
+    if not jobs:
+        return 0
+    key = _civitai_key()
+    for job in jobs:
+        try:
+            item = civitai_link.read(job.get('link'), key)
+            got = civitai_link.resolve_download(item['download_url'], key)
+            body = {'id': job['id'], 'item': item, 'url': got['url'], 'expires_at': got['expires_at']}
+        except civitai_link.LinkError as exc:
+            body = {'id': job['id'], 'error': str(exc)}
+        link.post_json('/api/cloud-machine/resolve', body)
+    return len(jobs)
+
+
+# ── the profile: what the machine has ───────────────────────────────────────
+
+def capture(link, record):
+    """Merge what was installed on the machine into the profile. Returns its backup fingerprint."""
+    status_code, data = link.get_json('/api/cloud-machine/profile')
+    if status_code != 200 or not isinstance(data, dict) or not data.get('ok'):
+        return None
+    with profile.lock():
+        current = profile.load(folder())
+        if profile.merge(current, record.get('label') or record['id'], data.get('profile')):
+            profile.save(folder(), current)
+    return data.get('fingerprint')
+
+
+# ── the backup: the machine's work, saved here ──────────────────────────────
+
+def _wait(link, path, label, timeout=STEP_TIMEOUT):
+    """Poll a background job of the machine ({state, result, error}) until it ends."""
+    deadline = time.time() + timeout
+    misses = 0
+    while time.time() < deadline:
+        try:
+            status_code, data = link.get_json(path)
+            misses = 0
+        except channel.ChannelError:
+            misses += 1
+            if misses > 20:
+                raise
+            time.sleep(POLL)
+            continue
+        state = (data or {}).get('state') if status_code == 200 and isinstance(data, dict) else None
+        if state == 'done':
+            return data.get('result') or {}
+        if state in ('error', 'idle'):
+            raise StepError((data or {}).get('error') or f'The machine stopped {label}.')
+        time.sleep(POLL)
+    raise StepError(f'The machine did not finish {label} in time.')
+
+
+def _prune(directory, keep):
+    archives = sorted((p for p in directory.glob('lds-full-backup-*.zip') if p.is_file()),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+    kept = [p for p in archives if p.name == keep] + [p for p in archives if p.name != keep][:KEEP_BACKUPS - 1]
+    for path in archives:
+        if path not in kept:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    for part in directory.glob('*.part'):
+        try:
+            part.unlink()
+        except OSError:
+            pass
+
+
+def save_backup(link, record):
+    """Save a full backup of the machine on this computer, unless nothing changed since the last
+    one. Returns 'saved' or 'unchanged'; raises BackupError with a message for the person."""
+    with _backup_lock:          # one at a time: Destroy waits for a periodic one
+        try:
+            return _save_backup(link, record)
+        except (StepError, channel.ChannelError, BackupError) as exc:
+            message = str(exc) or 'The machine stopped answering during the backup.'
+            _set('backup', state='failed', message=message)
+            raise BackupError(message) from None
+
+
+def _save_backup(link, record):
+    fingerprint = capture(link, record)
+    with profile.lock():
+        last = profile.load(folder()).get('backup')
+    directory = folder() / profile.BACKUPS
+    if (fingerprint and last and last.get('machine') == record['id'] and last.get('fingerprint') == fingerprint
+            and (directory / str(last.get('name'))).is_file()):
+        return 'unchanged'
+    _set('backup', state='running', message='', done=0, total=0)
+    for _attempt in range(2):
+        status_code, data = link.post_json('/api/backup/full/start', {'include_loras': True})
+        if status_code == 409 and 'already running' in str((data or {}).get('error') or ''):
+            _wait(link, '/api/backup/full/status', 'its backup')     # one the person started there
+            continue
+        break
+    if status_code != 200:
+        raise BackupError(str((data or {}).get('error') or 'The machine could not start its backup.'))
+    result = _wait(link, '/api/backup/full/status', 'its backup')
+    name, size = str(result.get('name') or ''), result.get('size_bytes')
+    if not name.startswith('lds-full-backup-') or not name.endswith('.zip') or os.path.basename(name) != name:
+        raise BackupError('The machine did not name its backup.')
+    directory.mkdir(parents=True, exist_ok=True)
+    part = directory / (name + '.part')
+    link.download('/api/backup/full/download?name=' + urllib.parse.quote(name), part,
+                  progress=lambda done, total: _set('backup', done=done, total=total))
+    if (isinstance(size, int) and os.path.getsize(part) != size) or not zipfile.is_zipfile(part):
+        part.unlink(missing_ok=True)
+        raise BackupError('The backup did not arrive whole. LDS tries again later.')
+    os.replace(part, directory / name)
+    with profile.lock():
+        current = profile.load(folder())
+        current['backup'] = {'name': name, 'bytes': os.path.getsize(directory / name), 'at': time.time(),
+                             'fingerprint': fingerprint, 'machine': record['id'], 'label': record.get('label')}
+        profile.save(folder(), current)
+    _prune(directory, name)
+    try:                    # the machine's disk keeps none of the archives saved here
+        link.post_json('/api/cloud-machine/backup/forget', {'name': name})
+    except channel.ChannelError:
+        pass
+    _set('backup', state='done', at=time.time(), message='')
+    return 'saved'
+
+
+def periodic_backup(key, record):
+    try:
+        link = connect(key, record)
+        if link is not None:
+            save_backup(link, record)
+    except (BackupError, channel.ChannelError, vast.VastError) as exc:
+        _set('backup', state='failed', message=str(exc))
+
+
+def destroy(key, record, save=True):
+    """Destroy, after saving the work here unless the person chose not to."""
+    _set('destroy', machine=record['id'], state='saving' if save else 'destroying', message='')
+    try:
+        if save:
+            link = connect(key, record, force=True)
+            if link is None:
+                raise BackupError('The machine is not answering, so LDS cannot save your work first. Start the '
+                                  'machine and try again, or destroy it without saving.')
+            save_backup(link, record)
+        _set('destroy', state='destroying')
+        machine.destroy(key, folder(), record)
+        _forget_link()
+        _set('destroy', state='done')
+    except (BackupError, channel.ChannelError) as exc:
+        _set('destroy', state='save_failed', message=str(exc))
+    except vast.VastError as exc:
+        _set('destroy', state='failed', message=str(exc))
+
+
+# ── the next machine, prepared from the profile ─────────────────────────────
+
+def _members_allowed(link):
+    try:
+        status_code, data = link.get_json('/api/plugins/store/patreon')
+    except channel.ChannelError:
+        return False
+    patreon = (data or {}).get('patreon') if isinstance(data, dict) else None
+    return (status_code == 200 and data.get('status') == 'ready' and isinstance(patreon, dict)
+            and patreon.get('linked') is True and patreon.get('status') == 'active')
+
+
+def _error(data, fallback):
+    return str((data or {}).get('error') or fallback) if isinstance(data, dict) else fallback
+
+
+def _restore(link, backup):
+    path = folder() / profile.BACKUPS / str(backup.get('name'))
+    if not path.is_file():
+        raise StepError('The saved backup is no longer on this computer.')
+    status_code, data = link.upload('/api/backup/full/restore', 'file', str(path), timeout=600,
+                                    progress=lambda done, total: _set('prepare', progress={'done': done, 'total': total}))
+    _set('prepare', progress=None)
+    if status_code != 200 or not (data or {}).get('ok'):
+        raise StepError(_error(data, 'The machine did not accept the backup.'))
+    if data.get('kind') == 'full':
+        _wait(link, '/api/backup/full/restore/status', 'restoring your work')
+
+
+def _setup(link, action):
+    path = '/api/setup/install/' + urllib.parse.quote(action, safe='')
+    status_code, data = link.post_json(path, {})
+    if status_code not in (200, 409):
+        raise StepError(_error(data, 'The machine could not start this Setup item.'))
+    deadline = time.time() + STEP_TIMEOUT
+    while time.time() < deadline:
+        time.sleep(POLL)
+        status_code, data = link.get_json(path + '/status')
+        state = (data or {}).get('state') if isinstance(data, dict) else None
+        if state == 'success':
+            return
+        if state in ('error', 'cancelled', 'idle'):
+            lines = [line for line in (data or {}).get('log') or [] if isinstance(line, str) and line.strip()]
+            raise StepError(lines[-1][:200] if lines else 'This Setup item did not finish.')
+    raise StepError('This Setup item did not finish in time.')
+
+
+def _plugin(link, plugin_id):
+    """Install one plugin through the machine's store. Returns whether a package was prepared."""
+    status_code, plan = link.post_json('/api/plugins/store/plan', {'id': plugin_id})
+    if status_code != 200 or not isinstance(plan, dict) or not plan.get('plan_id'):
+        raise StepError(_error(plan, 'The store could not plan this plugin.'))
+    if plan.get('patreon_required'):
+        raise StepError('Link Patreon on the machine to install this members plugin.')
+    if plan.get('purchase_required'):
+        raise StepError('This plugin needs a purchase on the machine.')
+    if not plan.get('packages'):
+        return False
+    status_code, data = link.post_json('/api/plugins/store/install', {'id': plugin_id, 'plan_id': plan['plan_id']})
+    if status_code != 200:
+        raise StepError(_error(data, 'The store could not install this plugin.'))
+    return True
+
+
+def _apply(link):
+    """Restart the machine's LDS with its new plugins and wait until it answers again."""
+    _status, health = link.get_json('/api/health')
+    boot = (health or {}).get('boot') if isinstance(health, dict) else None
+    status_code, data = link.post_json('/api/plugins/apply', {})
+    if status_code != 200:
+        raise StepError(_error(data, 'LDS on the machine could not restart with its plugins.'))
+    deadline = time.time() + RESTART_TIMEOUT
+    while time.time() < deadline:
+        time.sleep(POLL)
+        try:
+            status_code, health = link.get_json('/api/health', timeout=10)
+        except channel.ChannelError:
+            continue
+        if status_code == 200 and isinstance(health, dict) and health.get('boot') not in (None, boot):
+            link.csrf = None
+            return
+    raise StepError('LDS on the machine did not come back after its restart.')
+
+
+def _model(link, item):
+    source = item.get('download_url') or item.get('source')
+    status_code, data = link.post_json('/api/cloud-machine/models',
+                                       {'link': source, 'expect': {'sha256': item.get('sha256')}})
+    if status_code != 200 or not (data or {}).get('ok'):
+        raise StepError(_error(data, 'The machine did not accept this model.'))
+    job_id = data['job']['id']
+    deadline = time.time() + max(1800, (item.get('bytes') or 0) / 5e6 + 600)
+    while time.time() < deadline:
+        time.sleep(POLL * 2)
+        status_code, listing = link.get_json('/api/cloud-machine/models')
+        job = next((j for j in (listing or {}).get('jobs') or [] if isinstance(j, dict) and j.get('id') == job_id), None)
+        if job and job.get('state') == 'done':
+            return
+        if job and job.get('state') == 'failed':
+            raise StepError(job.get('message') or 'The download failed.')
+    raise StepError('The download did not finish in time. It goes on in Test Studio.')
+
+
+def run_step(link, step, current, installed):
+    """Run one step of profile.plan on the machine. ``installed`` collects the plugins prepared."""
+    kind = step['kind']
+    if kind == 'restore':
+        _restore(link, current.get('backup') or {})
+    elif kind == 'setup':
+        _setup(link, step['key'])
+    elif kind == 'plugin':
+        if _plugin(link, step['key']):
+            installed.add(step['key'])
+    elif kind == 'apply':
+        if installed:
+            _apply(link)
+    elif kind == 'model':
+        _model(link, current['models'].get(step['key']) or {})
+
+
+def prepare(key, record):
+    """Put the profile back on a new machine, resuming after the steps already done."""
+    link = connect(key, record)
+    if link is None:
+        return
+    with profile.lock():
+        current = profile.load(folder())
+    steps, notes = profile.plan(current, _members_allowed(link))
+    done = set(record.get('prepared_steps') or [])
+    failed = []
+    installed = set()
+    _set('prepare', machine=record['id'], state='running', total=len(steps), current='', notes=notes,
+         failed=[], progress=None, message='', done=sum(1 for step in steps if step['id'] in done))
+    again = []
+    try:
+        for step in steps:
+            if step['id'] in done:
+                continue
+            _set('prepare', current=step['label'])
+            try:
+                run_step(link, step, current, installed)
+            except StepError as exc:
+                if step['kind'] == 'setup':     # e.g. the caption model while the machine's Ollama starts
+                    again.append(step)
+                else:
+                    failed.append({'label': step['label'], 'message': str(exc)})
+                    _set('prepare', failed=list(failed))
+            done.add(step['id'])
+            machine.note(folder(), record['id'], prepared_steps=sorted(done))
+            _set('prepare', done=sum(1 for item in steps if item['id'] in done))
+        if again:
+            time.sleep(SETUP_RETRY_AFTER)
+        for step in again:                      # one more try, once everything else is in place
+            _set('prepare', current=step['label'])
+            try:
+                run_step(link, step, current, installed)
+            except StepError as exc:
+                failed.append({'label': step['label'], 'message': str(exc)})
+                _set('prepare', failed=list(failed))
+    except (channel.ChannelError, vast.VastError):
+        _forget_link()
+        _set('prepare', state='paused', current='', progress=None,
+             message='The machine stopped answering. LDS goes on when it answers again.')
+        return
+    machine.note(folder(), record['id'], prepared=True)
+    _last['backup'] = time.time()
+    _set('prepare', state='done', current='', progress=None, message='')
