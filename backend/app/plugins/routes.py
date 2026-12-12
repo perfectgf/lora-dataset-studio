@@ -29,7 +29,7 @@ from .lifecycle import state_change_lock
 from .manifest import load_manifest
 from .registry import PluginRecord
 from .. import setup_installer
-from . import environment, storage, official
+from . import downloads, environment, storage, official
 
 bp = Blueprint('plugins', __name__, url_prefix='/api/plugins')
 
@@ -320,14 +320,28 @@ def _remove_plugin_locked(plugin_id):
     if blocked is not None:
         return blocked
     keep_data = str(request.args.get('keep_data', '1')).lower() not in ('0', 'false', 'no')
+    delete_downloads = str(request.args.get('delete_downloads', '0')).lower() in ('1', 'true', 'yes')
     try:
         storage.prepare_remove(external_dir(), plugin_id, keep_data=keep_data)
     except storage.StorageError as exc:
         return jsonify({'error': str(exc)}), 409
     saved = storage.data_dir(plugin_id) if keep_data else None
     record.pending_restart = True
+    # Only once the removal is prepared, and only the files `downloads` proves are
+    # this plugin's alone: the paths are computed here, never taken from the request.
+    deleted = downloads.delete(registry, plugin_id) if delete_downloads else None
     return jsonify({'ok': True, 'id': plugin_id, 'data_kept_at': str(saved) if saved else None,
-                    'restart': restart_payload()})
+                    'downloads_deleted': deleted, 'restart': restart_payload()})
+
+
+@bp.get('/<plugin_id>/downloads')
+def plugin_downloads(plugin_id):
+    """The model files this plugin's preparation downloaded that removing it may
+    delete, and those it keeps because another plugin or Setup uses them."""
+    registry = _registry()
+    if registry is None or plugin_id not in registry.records:
+        return jsonify({'error': f'no plugin {plugin_id!r} in this install'}), 404
+    return jsonify(downloads.removable(registry, plugin_id))
 
 
 # Nest under the existing host access/CSRF boundary and keep the public

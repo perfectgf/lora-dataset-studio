@@ -90,6 +90,25 @@ def start_comfyui():
     return jsonify(comfyui_control.start_comfyui()), 200
 
 
+@bp.get('/comfyui/restart')
+def comfyui_restart_status():
+    """Where the ComfyUI restart LDS performs on an LDS Cloud machine stands."""
+    from ..services import comfyui_restart
+    return jsonify(comfyui_restart.status())
+
+
+@bp.post('/comfyui/restart')
+def restart_comfyui():
+    """Restart ComfyUI on an LDS Cloud machine, once Setup, ComfyUI's queue and
+    LDS's ComfyUI jobs are idle. No input is read. Elsewhere ComfyUI belongs to
+    whoever started it, and LDS does not restart it."""
+    from ..services import comfyui_restart
+    if not comfyui_restart.available():
+        return jsonify({'error': 'LDS restarts ComfyUI itself only on an LDS Cloud machine. '
+                                 'Restart ComfyUI where it runs, then check again.'}), 409
+    return jsonify(comfyui_restart.request('requested from LDS')), 202
+
+
 @bp.get('/comfyui-folders')
 def setup_resolve_comfyui_folders():
     """Resolve the four ComfyUI working folders (output/input/models/loras) for the

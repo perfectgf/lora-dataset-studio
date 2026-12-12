@@ -18,7 +18,7 @@ Install each from **Plugins → Store** and prepare it from its own settings; ne
 
 ## Prepare SeedVR2
 
-**Prepare SeedVR2** installs the node pack, its dependencies and both model files on a recognized Windows portable ComfyUI with Python 3.12 or later. For other installations, prepare the upstream node pack in ComfyUI first; LDS then downloads the missing model files and checks the loaded node classes. Restart ComfyUI yourself, then press **Re-check**. Installing the plugin alone starts no GPU work and no model download.
+**Prepare SeedVR2** installs the node pack, its dependencies and both model files on a recognized Windows portable ComfyUI or an LDS Cloud machine, with Python 3.12 or later. For other installations, prepare the upstream node pack in ComfyUI first; LDS then downloads the missing model files and checks the loaded node classes. Restart ComfyUI yourself, then press **Re-check**. Installing the plugin alone starts no GPU work and no model download.
 
 ## Where to run it
 

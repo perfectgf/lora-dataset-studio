@@ -7,6 +7,7 @@ import hmac
 import json
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 from flask import (
     Flask, Request, current_app, jsonify, request, send_from_directory)
 from sqlalchemy import event
@@ -933,6 +934,21 @@ def create_app(config_object=None):
         if request.path == '/' or request.path.startswith('/api'):
             from flask_wtf.csrf import generate_csrf
             resp.set_cookie('csrf_token', generate_csrf(), samesite='Lax')
+        return resp
+
+    @app.after_request
+    def _relative_self_redirect(resp):
+        # A redirect LDS builds itself (the trailing-slash redirect of a route
+        # above all) names the Host the request arrived with. Behind a reverse
+        # proxy that rewrites Host, as the LDS Cloud portal does
+        # (localhost:15050), that absolute URL sends the browser to an address
+        # only the server can reach. A relative Location resolves against the
+        # address the browser used, whatever proxy stands in front.
+        location = resp.headers.get('Location')
+        if location and 300 <= resp.status_code < 400:
+            parts = urlsplit(location)
+            if parts.scheme in ('http', 'https') and parts.netloc.lower() == request.host.lower():
+                resp.headers['Location'] = urlunsplit(('', '', parts.path or '/', parts.query, parts.fragment))
         return resp
 
     if not app.config.get('TESTING'):

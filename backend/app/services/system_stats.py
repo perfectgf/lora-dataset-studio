@@ -25,7 +25,9 @@ which is why the live one cannot simply reuse it.
 """
 from ..timeout_settings import processing_timeout
 import logging
+import os
 import subprocess
+import sys
 import threading
 import time
 
@@ -135,6 +137,49 @@ def _gpu_sample():
     return sample + (temp,)
 
 
+# A container sees the HOST's memory in /proc/meminfo, which is what psutil
+# reads: on a rented vast.ai machine that was 503.7 GB, other tenants' use
+# included, against the 183.6 GB the container may use (ComfyUI, on the same
+# machine, reported the latter). The memory cgroup holds the container's own
+# limit and use. cgroup v2 first, then v1; no limit, or one at or above the
+# machine's memory, keeps psutil's reading.
+_CGROUP_ROOT = '/sys/fs/cgroup'
+
+
+def _read_cgroup(*parts):
+    try:
+        with open(os.path.join(_CGROUP_ROOT, *parts), encoding='ascii') as fh:
+            return fh.read().strip()
+    except (OSError, ValueError):
+        return None
+
+
+def _cgroup_stat(text, key):
+    for line in (text or '').splitlines():
+        name, _, value = line.partition(' ')
+        if name == key and value.strip().isdigit():
+            return int(value)
+    return 0
+
+
+def _cgroup_memory():
+    """(limit, used) in bytes for this container's memory cgroup, or None.
+    `used` leaves out the inactive file cache the kernel reclaims first, like
+    `docker stats`."""
+    if not sys.platform.startswith('linux'):
+        return None
+    for limit_file, usage_file, stat_file, inactive in (
+            (('memory.max',), ('memory.current',), ('memory.stat',), 'inactive_file'),
+            (('memory', 'memory.limit_in_bytes'), ('memory', 'memory.usage_in_bytes'),
+             ('memory', 'memory.stat'), 'total_inactive_file')):
+        limit, usage = _read_cgroup(*limit_file), _read_cgroup(*usage_file)
+        if not (limit and limit.isdigit() and usage and usage.isdigit()):
+            continue
+        used = int(usage) - _cgroup_stat(_read_cgroup(*stat_file), inactive)
+        return int(limit), max(0, min(used, int(limit)))
+    return None
+
+
 def gpu_vram_used_gb():
     """VRAM in use on GPU 0 at THIS instant, in GB -- one fresh `nvidia-smi`
     read, no cache. The shared 3 s cache serves the readout's polling; a launch
@@ -160,8 +205,12 @@ def _collect():
             # total - available, not `vm.used`: on Windows `used` excludes the
             # cache the OS will hand back on demand, and the widget's job is to
             # answer "how much of this machine is left", which is `available`.
-            out['ram_used_gb'] = round((vm.total - vm.available) / _BYTES_PER_GB, 1)
-            out['ram_total_gb'] = round(vm.total / _BYTES_PER_GB, 1)
+            total, used = vm.total, vm.total - vm.available
+            container = _cgroup_memory()
+            if container and 0 < container[0] < total:
+                total, used = container
+            out['ram_used_gb'] = round(used / _BYTES_PER_GB, 1)
+            out['ram_total_gb'] = round(total / _BYTES_PER_GB, 1)
         except Exception:   # pragma: no cover - defensive
             logger.debug('virtual_memory unavailable', exc_info=True)
     gpu = _gpu_sample()

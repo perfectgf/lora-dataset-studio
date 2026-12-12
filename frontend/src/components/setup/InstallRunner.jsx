@@ -198,8 +198,8 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
       {byHand && (
         <div role="status" className="space-y-2 rounded-md border border-amber-400/50 bg-amber-500/10 p-3 text-xs text-amber-200">
           <p className="font-semibold">Install it yourself</p>
-          <p>This node pack adds Python packages. LDS installs those only on a ComfyUI Windows portable,
-            where it manages ComfyUI’s Python, so nothing was installed here.</p>
+          <p>This node pack adds Python packages. LDS installs those only where it manages ComfyUI’s
+            Python, a ComfyUI Windows portable or an LDS Cloud machine, so nothing was installed here.</p>
           <ol className="list-decimal space-y-1 pl-5">
             {manualSteps.map((line, index) => (
               <li key={index} className="select-text break-all font-mono text-[11px]">{line}</li>

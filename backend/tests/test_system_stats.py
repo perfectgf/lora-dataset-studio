@@ -223,3 +223,30 @@ def test_the_route_serves_the_service_payload(app, client):
     assert body['gpu_percent'] == 55
     assert body['vram_used_gb'] == 8.0
     assert body['vram_total_gb'] == 24.0
+
+
+def test_a_container_reports_its_memory_limit_not_the_hosts(tmp_path, monkeypatch):
+    """A rented vast.ai container read the host's 503.7 GB (other tenants'
+    use included) while its cgroup allowed 183.6 GB: the limit and the
+    container's own use, inactive file cache left out, are what it has."""
+    import types
+    gb = 1024 ** 3
+    (tmp_path / 'memory.max').write_text(f'{int(183.6 * gb)}\n', encoding='ascii')
+    (tmp_path / 'memory.current').write_text(f'{50 * gb}\n', encoding='ascii')
+    (tmp_path / 'memory.stat').write_text(f'anon 1\ninactive_file {int(8.8 * gb)}\n', encoding='ascii')
+    monkeypatch.setattr(system_stats, '_CGROUP_ROOT', str(tmp_path))
+    monkeypatch.setattr(system_stats, 'sys', types.SimpleNamespace(platform='linux'))
+    host = types.SimpleNamespace(total=int(503.7 * gb), available=int(358.2 * gb))
+    ps = types.SimpleNamespace(virtual_memory=lambda: host, cpu_times=lambda: None,
+                               cpu_percent=lambda interval=None: 5.0)
+    with patch.object(system_stats, '_psutil', return_value=ps), \
+         patch.object(subprocess, 'run', side_effect=OSError('no nvidia-smi')):
+        data = system_stats.machine_stats(force=True)
+    assert data['ram_total_gb'] == 183.6
+    assert data['ram_used_gb'] == 41.2
+    # No limit ('max') keeps the machine's own reading.
+    (tmp_path / 'memory.max').write_text('max\n', encoding='ascii')
+    with patch.object(system_stats, '_psutil', return_value=ps), \
+         patch.object(subprocess, 'run', side_effect=OSError('no nvidia-smi')):
+        data = system_stats.machine_stats(force=True)
+    assert data['ram_total_gb'] == 503.7

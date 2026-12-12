@@ -1319,9 +1319,25 @@ def status_many(actions) -> dict:
     return {a: status(a) for a in actions if known_action(a)}
 
 
+def _restart_comfyui_for_nodes(action):
+    """On an LDS Cloud machine, a node pack that just installed asks for the
+    ComfyUI restart that loads it (services.comfyui_restart): the user has no
+    way to restart that ComfyUI by hand. Never fails the install."""
+    try:
+        from .services import comfyui_restart
+        note = comfyui_restart.after_node_install(action)
+    except Exception:  # noqa: BLE001 — the install succeeded either way
+        logger.debug('ComfyUI restart request failed after %s', action, exc_info=True)
+        return
+    if note:
+        _append(action, note)
+
+
 def _execute(action):
     try:
         rc = _worker_for(action)(action)
+        if rc == 0:
+            _restart_comfyui_for_nodes(action)
         _finish_run(action, rc, 'success' if rc == 0 else 'error')
         if rc == 0 and capabilities.cloud_machine():
             # On a machine LDS Cloud rented: remember it for the cloud profile on the computer.

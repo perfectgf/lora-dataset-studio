@@ -315,7 +315,7 @@ def test_different_shared_version_and_modified_files_refuse(sandbox):
 @pytest.mark.parametrize('field,value', [('prefix', 'C:/unrelated'), ('executable', 'C:/unrelated/python.exe')])
 def test_wrong_python_environment_refused(sandbox, field, value):
     sandbox.probe_override[field] = value
-    with pytest.raises(nodes.NodeInstallError, match='own portable interpreter'):
+    with pytest.raises(nodes.NodeInstallError, match='own interpreter'):
         nodes.plan(sandbox.recipe, owner='example.one')
     assert sandbox.gets == [] and pip_installs(sandbox) == []
 
@@ -355,6 +355,36 @@ def test_requirements_outside_the_managed_portable_return_exact_steps_and_instal
     assert refused.value.manual_steps == steps
     assert sandbox.calls == [] and sandbox.gets == []
     assert not (sandbox.base / 'custom_nodes').exists()
+
+
+def test_an_lds_cloud_machine_installs_requirements_into_comfyuis_venv(sandbox, monkeypatch):
+    """A rented LDS Cloud machine (vast.ai's ComfyUI image) runs ComfyUI from a
+    virtual environment whose Python LDS manages: a pack with Python packages
+    installs there instead of printing steps nobody can run (SeedVR2,
+    2026-12-12), and a pack of files keeps its files-only install."""
+    (sandbox.base.parent / 'run_nvidia_gpu.bat').unlink()
+    sandbox.config['comfyui.api_url'] = 'http://127.0.0.1:18188'
+    venv = sandbox.base.parent / 'venv' / 'main'
+    python = venv / 'bin' / 'python'
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b'fake interpreter; never executed')
+    (venv / 'pyvenv.cfg').write_text('home = /usr/bin', encoding='utf-8')
+    sandbox.python = python
+    sandbox.probe_override.update({'executable': str(python), 'prefix': str(venv), 'install_paths': {
+        'purelib': str(venv / 'lib' / 'site-packages'), 'platlib': str(venv / 'lib' / 'site-packages'),
+        'scripts': str(venv / 'bin'), 'data': str(venv), 'stdlib': str(sandbox.base.parent / 'base-python')}})
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    monkeypatch.setenv('LDS_COMFYUI_PYTHON', str(python))
+    files_only = replace(sandbox.recipe, id='files.only', folder='files-only')
+    assert prepare(sandbox, recipe=files_only)['state'] == 'prepared'
+    assert sandbox.calls == []
+    recipe = replace(sandbox.recipe, requirements=('example-helper==1.2.3',))
+    assert nodes.plan(recipe, owner='example.one')['state'] == 'install'
+    assert prepare(sandbox, recipe=recipe)['state'] == 'prepared'
+    [install] = pip_installs(sandbox)
+    assert {'--no-deps', '--no-index', '--require-hashes'} <= set(install)
+    receipt = json.loads((sandbox.base / 'custom_nodes' / recipe.folder / nodes.RECEIPT).read_text(encoding='utf-8'))
+    assert receipt['target']['python'] == str(python)
 
 
 def test_manual_steps_never_offer_a_gpu_package(sandbox):

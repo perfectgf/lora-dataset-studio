@@ -76,7 +76,48 @@ def _safe(path):
     return path
 
 
+def _cloud_python():
+    """ComfyUI's own Python on a machine LDS Cloud rented, or None elsewhere.
+
+    vast.ai's ComfyUI image runs ComfyUI from its main virtual environment,
+    /venv/main, the environment LDS Cloud's provisioning names too;
+    LDS_COMFYUI_PYTHON overrides it. LDS manages that Python as it manages a
+    portable's: the machine exists for LDS, and its user has no terminal there.
+    """
+    from .. import capabilities
+    if not capabilities.cloud_machine():
+        return None
+    for raw in (os.environ.get('LDS_COMFYUI_PYTHON'), '/venv/main/bin/python'):
+        if raw and os.path.isabs(raw) and os.path.isfile(raw):
+            return Path(raw)
+    return None
+
+
+def _cloud_target():
+    """(base, python, nodes) on an LDS Cloud machine, or None anywhere else."""
+    python = _cloud_python()
+    if python is None:
+        return None
+    from .. import capabilities
+    resolved = capabilities.resolve_comfyui_base(control.cfg.get('comfyui.base_dir') or '')
+    if not resolved['valid']:
+        return None
+    base = _safe(resolved['resolved'])
+    # A virtual environment's python is a link to its interpreter by design: the
+    # folder holding it is checked, the link itself is what a venv is.
+    _safe(python.parent)
+    nodes = _safe(base / 'custom_nodes')
+    if nodes.exists() and not nodes.is_dir():
+        raise NodeInstallError('The ComfyUI custom_nodes path is not a directory.')
+    return base, python, nodes
+
+
 def _target():
+    if _cloud_python() is not None:
+        cloud = _cloud_target()
+        if cloud is None:
+            raise NodeInstallError('Select your ComfyUI folder in Setup first.')
+        return cloud
     layout = control._validated_portable_layout()
     if layout is None:
         raise NodeInstallError('Select a supported ComfyUI Windows portable installation first.')
@@ -89,14 +130,17 @@ def _target():
     return base, python, nodes
 
 
-MANUAL_REASON = ('This node pack adds Python packages. LDS installs those automatically only on a '
-                 'ComfyUI Windows portable, where it manages ComfyUI’s Python (Setup points at its '
-                 'ComfyUI folder and the ComfyUI address is http://127.0.0.1:8188). Nothing was '
-                 'installed. To install it yourself:')
+MANUAL_REASON = ('This node pack adds Python packages. LDS installs those automatically only where it '
+                 'manages ComfyUI’s Python: a ComfyUI Windows portable (Setup points at its ComfyUI '
+                 'folder and the ComfyUI address is http://127.0.0.1:8188) or an LDS Cloud machine. '
+                 'Nothing was installed. To install it yourself:')
 
 
 def _python_layout():
-    """The portable layout whose Python LDS manages, or None for any other layout."""
+    """The layout whose Python LDS manages — the portable, or 'cloud' on an LDS
+    Cloud machine — or None for any other layout."""
+    if _cloud_python() is not None:
+        return 'cloud'
     layout = control._validated_portable_layout()
     if layout is None or not control._safe_local_api_url(control.cfg.get('comfyui.api_url')):
         return None
@@ -105,10 +149,14 @@ def _python_layout():
 
 def _mode(recipe):
     """'python' on the managed portable; elsewhere 'files' for a recipe that is
-    only files, 'manual' for one that needs Python packages."""
-    if _python_layout() is not None:
+    only files, 'manual' for one that needs Python packages. On an LDS Cloud
+    machine, only a recipe that needs Python packages takes the 'python' mode: a
+    pack of files keeps the files install it always had there."""
+    layout = _python_layout()
+    needs_python = bool(recipe.requirements or recipe.wheels)
+    if layout is not None and (layout != 'cloud' or needs_python):
         return 'python'
-    return 'manual' if recipe.requirements or recipe.wheels else 'files'
+    return 'manual' if needs_python else 'files'
 
 
 def _files_target():
@@ -216,23 +264,38 @@ def _run(python, args):
     return result.stdout
 
 
+def _environment_root(python):
+    """Where ComfyUI's Python installs packages: the portable's own folder, or
+    the root of the virtual environment (its pyvenv.cfg) holding that python,
+    as on an LDS Cloud machine."""
+    parent = Path(python).parent
+    return parent.parent if (parent.parent / 'pyvenv.cfg').is_file() else parent
+
+
+_INSTALL_PATHS = ('purelib', 'platlib', 'scripts', 'data')
+
+
 def _inventory(python):
     try:
         probe = json.loads(_run(python, ['-c', _PROBE]))
+        root = _environment_root(python)
+        venv = root != python.parent
         if (Path(probe['executable']).resolve() != python.resolve()
-                or Path(probe['prefix']).resolve() != python.parent.resolve()
+                or Path(probe['prefix']).resolve() != root.resolve()
                 or not isinstance(probe['version'], list) or len(probe['version']) != 3
                 or not isinstance(probe['abi'], str)):
             raise ValueError
         packages = {}
         paths = probe['install_paths']
-        if not isinstance(paths, dict) or not {'purelib', 'platlib', 'scripts', 'data'} <= paths.keys():
+        if not isinstance(paths, dict) or not set(_INSTALL_PATHS) <= paths.keys():
             raise ValueError
         for name, value in paths.items():
             if not isinstance(name, str) or not isinstance(value, str) or not Path(value).is_absolute():
                 raise ValueError
+            if venv and name not in _INSTALL_PATHS:
+                continue    # a venv's standard library and headers are its base interpreter's
             destination = _safe(Path(value))
-            if not destination.is_relative_to(python.parent):
+            if not destination.is_relative_to(root):
                 raise ValueError
         for name, version in probe['packages']:
             key = canonicalize_name(name)
@@ -247,7 +310,7 @@ def _inventory(python):
     except (ValueError, TypeError, KeyError, OSError) as exc:
         if isinstance(exc, NodeInstallError):
             raise
-        raise NodeInstallError('The selected Python did not verify as ComfyUI’s own portable interpreter.') from exc
+        raise NodeInstallError('The selected Python did not verify as ComfyUI’s own interpreter.') from exc
 
 
 def _files(directory):
@@ -719,8 +782,14 @@ def prepare(recipe: NodeRecipe, *, owner: str, plan_id: str, log=None, wheel_roo
                 raise NodeInstallError('The custom-node plan or target changed. Review a fresh installation plan.')
             raise NodeInstallManual(MANUAL_REASON, public['manual_steps'])
         if mode == 'python':
-            base, _, _ = _target()
-            lock_path = _safe(base.parent / LOCK_NAME)
+            base, _, nodes = _target()
+            if _python_layout() == 'cloud':
+                # An LDS Cloud machine's ComfyUI sits in the user's workspace:
+                # its custom_nodes holds the lock, as for a files-only pack.
+                nodes.mkdir(exist_ok=True)
+                lock_path = _safe(nodes / LOCK_NAME)
+            else:
+                lock_path = _safe(base.parent / LOCK_NAME)
         else:
             # Not the parent of ComfyUI, which may belong to someone else (a
             # Documents folder, a container's root). custom_nodes is ignored by
