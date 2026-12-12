@@ -219,9 +219,9 @@ def _ended_without_exception(rc):
                         'GPU driver faults and memory running out end a run this way. '
                         + _CRASH_STEPS)
     if signal == _SIGTERM:
-        return _verdict('training_process_killed', 'Something outside LDS stopped the training', (
-            'ai-toolkit received signal 15 (a shutdown, a logout or another program ending '
-            'it) and wrote no error. Train again; saved checkpoints are kept.'))
+        return _verdict('training_process_killed', 'The training process was told to stop', (
+            'ai-toolkit received signal 15 (a stop request, a shutdown, a logout) and wrote '
+            'no error. Train again; saved checkpoints are kept.'))
     if signal == _SIGKILL:
         return _verdict('training_process_killed', 'The system killed the training process', (
             'ai-toolkit was killed (signal 9) without reporting an error. On Linux this is '
