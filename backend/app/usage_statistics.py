@@ -46,13 +46,18 @@ ERRORS = frozenset({
 # unreadable or unsupported format, or over the image size budget. An HTTP error
 # never carries one of these (see usage_statistics_hooks.py).
 IMPORT_REFUSAL_REASONS = frozenset({'import_file_unreadable', 'import_file_too_large'})
+# Why a Studio cell ended without an image, from the fixed labels LDS itself puts on
+# its queue job (see usage_lifecycle._studio_facts): ComfyUI refused the workflow,
+# could not be reached, or restarted and lost the render.
+STUDIO_FAILURE_REASONS = frozenset({'studio_comfyui_restarted', 'studio_workflow_refused',
+                                    'studio_comfyui_unreachable'})
 ERROR_REASONS = frozenset({
     'none', 'unknown', 'training_already_running', 'caption_backend_unavailable',
     'gpu_busy', 'dataset_busy', 'bank_busy', 'ollama_fence_blocked',
     'bank_name_required', 'bank_folder_unavailable', 'bank_dataset_folder_conflict',
     'bank_image_limit', 'training_process_failed', 'training_resume_failed',
     'studio_generation_failed', 'studio_result_save_failed', 'cloud_training_failed',
-}) | IMPORT_REFUSAL_REASONS
+}) | IMPORT_REFUSAL_REASONS | STUDIO_FAILURE_REASONS
 CONTEXT_VALUES = {
     'execution': frozenset({'local', 'cloud', 'unknown'}),
     'model_family': frozenset({'zimage', 'krea', 'flux2klein', 'sdxl', 'flux',
