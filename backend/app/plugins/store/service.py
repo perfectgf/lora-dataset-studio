@@ -84,26 +84,6 @@ def _browse_payload(catalog, checked, offline):
             'products': [{'id': pid, 'releases': [r.payload() for r in releases]} for pid, releases in catalog.items()]}
 
 
-class _PlanSessions:
-    """The catalogs one plan reads, each in its own TUF session and trust scope.
-    The plan can open one more while it resolves (the catalog of a plugin that a
-    selected one requires); every session closes with the plan."""
-
-    def __init__(self, stack):
-        self._stack, self._open = stack, {}
-
-    def open(self, config):
-        if config.identity not in self._open:
-            self._open[config.identity] = self._stack.enter_context(StoreSession(config))
-        return self._open[config.identity]
-
-    def __contains__(self, config):
-        return config.identity in self._open
-
-    def __iter__(self):
-        return iter([self._open[key] for key in sorted(self._open)])
-
-
 @contextmanager
 def _plan_sessions(plugin_id):
     requested = [plugin_id] if isinstance(plugin_id, str) else plugin_id
@@ -116,77 +96,19 @@ def _plan_sessions(plugin_id):
     # Keep each source's trust scope and target namespace separate, even when
     # two catalogs use the same relative archive path.
     with ExitStack() as stack:
-        sessions = _PlanSessions(stack)
-        for key in sorted(configs):
-            sessions.open(configs[key])
+        sessions = [stack.enter_context(StoreSession(configs[key])) for key in sorted(configs)]
         yield sessions
-
-
-REQUIREMENT_UNAVAILABLE = ('{names} needs the plugin {requirement}, which none of the plugin catalogs of this '
-                           'installation offers right now. Installed plugins are unchanged.')
-
-
-def _add_required(sessions, catalog, installed, roots, add):
-    """Bring the plugins that the selected ones require, directly or through
-    another requirement, from the catalog this installation gets each of them
-    from, when the plan's catalogs do not list them: a Patreon plugin built on
-    a plugin of the public catalog is planned together with it. Only the
-    required products join, never below their installed version, and their
-    version ranges still choose the release (``resolve``). A catalog that
-    cannot be read now leaves an installed requirement as it is.
-
-    Returns, by requirement that no catalog offers and that is not installed,
-    the names of the plugins that need it."""
-    needed_by, reached, frontier = {}, set(roots), set(roots)
-    while frontier:
-        wanted = set()
-        for pid in sorted(frontier):
-            releases = catalog.get(pid)
-            manifests = ([r.manifest for r in releases] if releases
-                         else [installed[pid]] if pid in installed else [])
-            for manifest in manifests:
-                for requirement in manifest.requires:
-                    wanted.add(requirement)
-                    needed_by.setdefault(requirement, set()).add(manifest.name or pid)
-        by_source = {}
-        for requirement in sorted(wanted - catalog.keys()):
-            try:
-                config = config_for_plugins(requirement) or load_config()
-            except StoreError:
-                continue
-            # A catalog the plan read in full already adds nothing here.
-            by_source.setdefault(config.identity, (config, set()))[1].add(requirement)
-        for key in sorted(by_source):
-            config, ids = by_source[key]
-            try:
-                add(sessions.open(config), only=ids)
-            except StoreError:
-                continue
-        frontier = wanted - reached
-        reached |= wanted
-    return {requirement: sorted(names) for requirement, names in sorted(needed_by.items())
-            if requirement not in catalog and requirement not in installed}
 
 
 def _plan(sessions, registry, plugin_id, version, *, update_only=False):
     catalog, owners = {}, {}
-    installed = installed_manifests(registry)
-
-    def add(session, only=None):
+    for session in sessions:
         source = parse_catalog(session.catalog(), session.config)
-        if only is not None:
-            # A product brought in from another catalog only moves forward.
-            floor = {pid: Version(installed[pid].version) for pid in only if pid in installed}
-            source = {pid: [r for r in releases if pid not in floor or Version(r.manifest.version) >= floor[pid]]
-                      for pid, releases in source.items() if pid in only}
-            source = {pid: releases for pid, releases in source.items() if releases}
         if catalog.keys() & source.keys():
             raise StoreError('The selected catalogs contain overlapping plugin identities.')
         catalog.update(source)
         owners.update({pid: session for pid in source})
-
-    for session in list(sessions):
-        add(session)
+    installed = installed_manifests(registry)
     active = {pid for pid, record in registry.records.items() if record.state == 'loaded'} if registry else set()
     requested = {plugin_id} if isinstance(plugin_id, str) else set(plugin_id)
     flags = cfg.get('plugins.enabled') or {}
@@ -198,15 +120,8 @@ def _plan(sessions, registry, plugin_id, version, *, update_only=False):
         catalog = {pid: [r for r in releases if pid not in installed or
                         Version(r.manifest.version) >= Version(installed[pid].version)]
                    for pid, releases in catalog.items()}
-    unavailable = _add_required(sessions, catalog, installed, requested, add)
-    try:
-        solution = resolve(catalog, plugin_id, installed, version=version, active=active,
-                           enable_requested=not update_only)
-    except StoreError:
-        if not unavailable or not requested <= catalog.keys():
-            raise
-        requirement, names = next(iter(unavailable.items()))
-        raise StoreError(REQUIREMENT_UNAVAILABLE.format(names=', '.join(names), requirement=requirement)) from None
+    solution = resolve(catalog, plugin_id, installed, version=version, active=active,
+                       enable_requested=not update_only)
     by_id = {r.manifest.id: r for r in solution}
     def closure(roots):
         needed = set(roots)
@@ -286,16 +201,12 @@ def _preview_plan(registry, plugin_id, version=None, *, update_only=False):
         installed = installed_manifests(registry)
         flags = cfg.get('plugins.enabled') or {}
         requested = {plugin_id} if isinstance(plugin_id, str) else set(plugin_id)
-        # The plugins of this plan, or installed, that need a package: the review names them.
-        requirers = {**installed, **{r.manifest.id: r.manifest for r in changes}}
         return {'plan_id': identity, 'requested': plugin_id, 'version': version, 'update_only': update_only,
                 'packages': [{**r.payload(), 'action': 'install' if r.target else 'enable',
                               'will_enable': r.manifest.id in needed,
                               'previous_version': installed[r.manifest.id].version if r.manifest.id in installed else None,
                               'reason': 'requested' if r.manifest.id in requested else
                                         'dependency' if r.manifest.id in needed else 'compatibility_update',
-                              'required_by': sorted({m.name or pid for pid, m in requirers.items()
-                                                     if pid != r.manifest.id and r.manifest.id in m.requires}),
                               'remains_disabled': r.manifest.id not in needed and flags.get(r.manifest.id) is False,
                               } for r in changes], 'restart_required': True,
                 'paid_packages': paid, 'commerce_status': commerce_status,

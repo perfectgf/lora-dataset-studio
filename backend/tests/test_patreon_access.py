@@ -458,7 +458,7 @@ def test_plan_asks_patreon_only_for_products_of_the_patreon_catalog(monkeypatch,
 
     def release(pid):
         return SimpleNamespace(target=pid + '.ldsplugin', price={'kind': 'paid', 'product': 'p'},
-                               manifest=SimpleNamespace(id=pid, version='1.0.0', requires=()),
+                               manifest=SimpleNamespace(id=pid, version='1.0.0'),
                                payload=lambda pid=pid: {'manifest': {'id': pid, 'version': '1.0.0'}})
 
     @contextmanager
@@ -572,7 +572,7 @@ def test_update_all_leaves_locked_patreon_plugins_out_of_the_batch(monkeypatch, 
     def release(pid):
         price = {'kind': 'paid', 'product': 'patreon_lds', 'provider': 'patreon'} if pid == 'manga' else {'kind': 'free'}
         return SimpleNamespace(target=pid + '.ldsplugin', price=price,
-                               manifest=SimpleNamespace(id=pid, version='2.0.0', name=names[pid], requires=()),
+                               manifest=SimpleNamespace(id=pid, version='2.0.0', name=names[pid]),
                                payload=lambda pid=pid: {'manifest': {'id': pid, 'name': names[pid], 'version': '2.0.0'}})
 
     @contextmanager

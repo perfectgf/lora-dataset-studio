@@ -137,10 +137,9 @@ export function InstallPlan({ plan, busy, onConfirm, onCancel, onAcquire, restar
   return <section ref={panelRef} role="region" aria-label="Review plugin installation" tabIndex={-1} className="space-y-4 rounded-xl border border-primary/40 bg-surface p-5" data-store-plan>
     <h2 className="text-lg font-semibold">{purchase ? 'Review your plugins' : plan.update_only ? 'Ready to update all' : 'Ready to install'}</h2>
     <ul className="divide-y divide-border">
-      {plan.packages.map(({ manifest, action, will_enable: willEnable, previous_version: previousVersion, reason, required_by: requiredBy, remains_disabled: remainsDisabled }) => <li key={manifest.id} className="py-3">
+      {plan.packages.map(({ manifest, action, will_enable: willEnable, previous_version: previousVersion, reason, remains_disabled: remainsDisabled }) => <li key={manifest.id} className="py-3">
         <p className="font-medium">{manifest.name} <span className="text-sm text-content-muted">{manifest.version}</span></p>
         <p className="mt-1 text-sm text-content-muted">{action === 'enable' ? 'Enable the installed plugin' : previousVersion && previousVersion !== manifest.version ? `Replace installed version ${previousVersion}` : 'Download this complete plugin'}{willEnable ? ' and activate it after restarting.' : '.'}</p>
-        {reason === 'dependency' && <p className="mt-1 text-sm text-content-muted" data-store-required-by>Required by {requiredBy?.length ? requiredBy.join(', ') : 'the selected plugins'}.</p>}
         {reason === 'compatibility_update' && <p className="mt-1 text-sm text-content-muted">This update is needed for the selected plugins to work together. Its activation setting is kept.</p>}
         {remainsDisabled && <p className="mt-1 text-sm text-content-muted">This plugin will stay disabled.</p>}
         {manifest.permissions?.length > 0 && <p className="mt-1 text-xs text-content-muted">Access: {manifest.permissions.join(', ')}</p>}
