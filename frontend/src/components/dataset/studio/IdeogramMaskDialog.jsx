@@ -10,6 +10,12 @@ import { postForm } from '../../../api/fetchClient';
 import { useFocusTrap } from '../../../hooks/useFocusTrap';
 import InpaintBrushEditor, { maskPngFromCanvas } from '../../shared/InpaintBrushEditor';
 
+/** The painted mask's data: URL as a PNG blob, decoded here without a request. */
+function pngBlob(dataUrl) {
+  const bytes = Uint8Array.from(atob(dataUrl.split(',')[1] || ''), (c) => c.charCodeAt(0));
+  return new Blob([bytes], { type: 'image/png' });
+}
+
 export default function IdeogramMaskDialog({ src, onClose, onSaved }) {
   const dialogRef = useRef(null);
   const canvasRef = useRef(null);
@@ -26,7 +32,7 @@ export default function IdeogramMaskDialog({ src, onClose, onSaved }) {
     if (!mask) { setError('Paint the areas that must keep the edit first.'); return; }
     setBusy(true); setError('');
     try {
-      const blob = await (await fetch(mask)).blob();
+      const blob = pngBlob(mask);
       const form = new FormData();
       form.append('image', new File([blob], 'snapback-mask.png', { type: 'image/png' }));
       const saved = await postForm('/api/studio/pictures', form);
