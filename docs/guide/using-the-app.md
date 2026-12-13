@@ -272,8 +272,7 @@ never an automatic continuation.
 
 ## Generate and edit with Ideogram 4.6
 
-In the LDS Studio, with no LoRA selected, choose the
-**Ideogram 4.6** model family. It runs Ideogram's open 4.6 Dev weights locally
+In the LDS Studio, choose the **Ideogram 4.6** model family. It runs Ideogram's open 4.6 Dev weights locally
 in ComfyUI. It is built for type-heavy images whose words must be spelled
 correctly, and for edits that change one thing in a picture and leave the rest.
 
@@ -333,8 +332,42 @@ A pixel counts as changed when its blurred mean color moves by at least the
 **change threshold** (15 of 255); **blur** smooths that comparison, **feather**
 blends the changed areas into the original over that many pixels, and
 **shade match** adjusts the edit's colors to the original around the change.
-**Paint mask** opens the repair brush on the image to edit: painted areas
-always keep the edit. Switch Snapback off to keep the whole new render.
+Switch Snapback off to keep the whole new render. To change one area only,
+paint a mask: see [Inpaint with Ideogram 4.6](#inpaint-with-ideogram-4-6).
+
+## Inpaint with Ideogram 4.6
+
+In **Edit image**, **Paint mask** opens the repair brush on the image to edit.
+Paint the area to change and describe what goes there. **Inpaint** is on as
+soon as a mask is painted: only the painted area is regenerated, and every
+pixel outside it comes back exactly as it was in the image you imported. The
+model still sees the whole picture, so the new area matches its light,
+perspective and colors, and a short fade inside the mask hides the seam.
+
+**Force** starts at 1: the area is drawn anew from its surroundings. Lower it
+to keep the area's layout and change its details instead: around 0.5 keeps
+the shapes and recolors or restyles them, below 0.3 only touches up. Snapback
+is not needed while Inpaint is on, since nothing outside the mask moves.
+
+Choose **Snapback mask** instead to edit the whole picture as before, with
+the painted areas always keeping the edit. **Clear** removes the mask.
+
+## Use LoRAs with Ideogram 4.6
+
+Ideogram 4.6 loads LoRAs made for Ideogram 4 (Civitai lists them under the
+**Ideogram 4.0** base model; Ideogram 4.6 keeps its layer names). Put them in
+ComfyUI's `models/loras/ideogram46` folder: the **LoRAs** section under the
+Ideogram workspace lists them, in Text to image and Edit image alike. Tick a
+LoRA to apply it to every image at its strength, or tick ⚖ to render each
+image with and without it.
+
+A LoRA you test as a checkpoint works as in the other families: several
+checkpoints, strength ladders and blends. Its trigger words go in front of
+your prompt, and when the magic prompt rewrites the prompt, LDS puts back in
+the caption every trigger the rewrite dropped, so the LoRA still reads its
+words. A file that reads as another family is labeled, never refused:
+ComfyUI decides what loads. The magic prompt adapter itself stays on the text
+encoder and is never stacked with your LoRAs.
 
 ## Concept datasets (an object or action, not a person)
 
