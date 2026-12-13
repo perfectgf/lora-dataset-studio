@@ -30,7 +30,7 @@ function remember(name) {
 function Step({ number, title, step, done, children }) {
   const current = number === step
   return <section aria-current={current ? 'step' : undefined}
-    className={'rounded-xl border p-5 ' + (current ? 'border-primary/50 bg-surface' : 'border-border bg-surface/40')}>
+    className={'rounded-xl border p-5 ' + (current ? 'border-primary/50 bg-surface' : 'border-border')}>
     <h2 className="flex items-center gap-3 text-base font-semibold text-content">
       <span aria-hidden className={'inline-flex h-7 w-7 items-center justify-center rounded-full border text-sm '
         + (done ? 'border-primary bg-primary text-primary-foreground' : current ? 'border-primary text-primary' : 'border-border text-content-muted')}>
@@ -260,7 +260,7 @@ function CloudProfile({ profile, onChanged }) {
     event.preventDefault()
     if (link.trim()) change('models', { link: link.trim() }, () => setLink(''))
   }
-  return <section className="rounded-xl border border-border bg-surface/40 p-5">
+  return <section className="rounded-xl border border-border bg-surface p-5">
     <h2 className="text-base font-semibold text-content">Your cloud profile</h2>
     <div className="mt-3 space-y-3 text-sm text-content">
       <p className="text-content-muted">What LDS puts back on your next machine by itself, once it is ready. LDS adds what you
