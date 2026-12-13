@@ -40,9 +40,13 @@ export function InstallRuntimeNotice({ result, onChoose }) {
 // The one by-hand path: a node pack that adds Python packages, on a ComfyUI
 // whose Python LDS does not manage, ends with nothing installed and the exact
 // steps (`manual_steps`), shown instead of a failure.
+// `autoStart` starts the install as soon as the runner appears, unless one is
+// already running (it is then followed, like any re-attach): the caption pass
+// that needs the vision model downloads it without asking for a second click.
 export default function InstallRunner({ action, buttonLabel, busyLabel = 'Installing…', onDone,
   body = null, disabled = false, cancellable = action === 'ollama_model',
-  cancelLabel = 'Cancel download', cancelledNote = '', successMessage = '' }) {
+  cancelLabel = 'Cancel download', cancelledNote = '', successMessage = '', autoStart = false,
+  onCancelled }) {
   const toast = useToast()
   const [state, setState] = useState('idle')  // idle|queued|running|success|error|cancelled
   const [cancelling, setCancelling] = useState(false)
@@ -87,6 +91,7 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
         if (s.runtime_notice?.managed_installed) onDone?.()
       } else if (s.state === 'cancelled') {
         toast.info(action === 'ollama_model' ? 'Download cancelled.' : 'Install cancelled.')
+        onCancelled?.()
       }
     } catch {
       if (!mountedRef.current) return
@@ -108,10 +113,15 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
     setRuntimeNotice(null); setPythonPicker(null)
     apiFetch(`/api/setup/install/${action}/status`).then((s) => {
       if (!mountedRef.current) return
+      if (s.state === 'running' || s.state === 'queued') {
+        apply(s)
+        timer.current = setTimeout(poll, POLL_MS)
+        return
+      }
+      if (autoStart) { start(); return }
       if (s.state === 'idle') return
       apply(s)
-      if (s.state === 'running' || s.state === 'queued') timer.current = setTimeout(poll, POLL_MS)
-    }).catch(() => { /* not attached; leave the button idle */ })
+    }).catch(() => { if (mountedRef.current && autoStart) start() })
     return () => { mountedRef.current = false; clearTimeout(timer.current) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action])
@@ -122,6 +132,21 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
     setCancelling(false); fails.current = 0
     try {
       const s = await postJson(`/api/setup/install/${action}`, body || {})
+      if (s && s.ok === false && !s.state) {
+        // Refused before it started. Already running elsewhere (another tab): follow
+        // it. Otherwise (a precondition such as a full disk) say its own sentence
+        // instead of a runner that silently falls back to idle.
+        const now = await apiFetch(`/api/setup/install/${action}/status`).catch(() => null)
+        if (!mountedRef.current) return
+        if (now && (now.state === 'running' || now.state === 'queued')) {
+          apply(now)
+          timer.current = setTimeout(poll, POLL_MS)
+          return
+        }
+        setState('error')
+        toast.error(s.error || 'Could not start install.')
+        return
+      }
       if (mountedRef.current && s && s.state) apply(s)  // immediate queued/running feedback
       poll()
     } catch (e) {

@@ -95,3 +95,47 @@ test('an empty interpreter payload is ignored rather than shown blank', () => {
   assert.equal(view.interpreter, null);
   assert.equal(view.causes, GENERIC_CAUSES);
 });
+
+// --- the cause read off the log (training_crash.py) ----------------------------
+
+const OOM_CAUSE = {
+  reason: 'training_gpu_out_of_memory',
+  title: 'The graphics card ran out of memory (VRAM)',
+  message: 'Training needed more GPU memory than was free.',
+};
+
+test('a classified cause replaces the first-run guesses that sent an OOM to reinstall', () => {
+  const view = failureView({
+    rc: 1,
+    excerpt: { kind: 'traceback', text: 'torch.OutOfMemoryError: CUDA out of memory', headline: 'x' },
+    cause: OOM_CAUSE,
+  });
+  assert.equal(view.cause.title, OOM_CAUSE.title);
+  assert.equal(view.causes, '');
+  assert.equal(view.checkToolkit, false);
+});
+
+test('a fuller verdict explains the failure alone, without a second box', () => {
+  const view = failureView({
+    rc: 1, excerpt: TORCH_EXCERPT, interpreter: INTERPRETER,
+    cause: { reason: 'training_dependency_missing', title: 'Missing package', message: 'Repair.' },
+  });
+  assert.equal(view.cause, null);
+  assert.ok(view.interpreter);
+});
+
+test('a killed run with an empty log gets its cause, not the "check the interpreter" note', () => {
+  const view = failureView({
+    rc: -9, excerpt: { kind: 'none', text: '', headline: '' },
+    cause: { reason: 'training_process_killed', title: 'The system killed the training process',
+      message: 'On Linux this is almost always the out-of-memory killer.' },
+  });
+  assert.equal(view.note, '');
+  assert.equal(view.checkToolkit, false);
+  // A broken package still points at the interpreter setting.
+  const dep = failureView({
+    rc: 1, excerpt: { kind: 'traceback', text: 'ImportError: DLL load failed', headline: 'x' },
+    cause: { reason: 'training_dependency_missing', title: 'Missing package', message: 'Repair.' },
+  });
+  assert.equal(dep.checkToolkit, true);
+});

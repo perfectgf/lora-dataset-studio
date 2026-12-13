@@ -15,6 +15,8 @@ import {
   RETRY_CONFIRMABLE_REFUSALS,
   confirmableRetryFlag,
   postWithConfirmations,
+  preflightConsentFlags,
+  refusalText,
 } from './trainingRefusals.js';
 
 /* window.confirm is the user's answer; scripted per test. Async on purpose: a
@@ -265,4 +267,28 @@ test('retry answers confirmable refusals through the shared loop, not a bare pos
   // and the dead `d.ok === false` branch is gone: this client throws, never
   // returns an ok:false envelope
   assert.ok(!/d\.ok === false/.test(body));
+});
+
+test('a refusal is shown without its wire marker', () => {
+  assert.equal(refusalText('NOT_READY: only 8 kept image(s) — the minimum is 12.'),
+    'only 8 kept image(s) — the minimum is 12.');
+  assert.equal(refusalText('MISMATCH_CAPTION: this SDXL dataset has PROSE captions'),
+    'this SDXL dataset has PROSE captions');
+  assert.equal(refusalText('not enough disk space'), 'not enough disk space');
+  assert.equal(refusalText(undefined), '');
+});
+
+test('Start anyway answers only the launch questions the report listed as warnings', () => {
+  const report = { checks: [
+    { id: 'captioned', status: 'warn' },
+    { id: 'caption_form', status: 'warn' },
+    { id: 'caption_quality', status: 'ok' },
+    { id: 'images', status: 'warn' },
+    { id: 'constructor', status: 'warn' },
+  ] };
+  assert.deepEqual(preflightConsentFlags(report),
+    { allow_uncaptioned: true, allow_caption_mismatch: true });
+  // Never the readiness floor (its own Continue-anyway box) nor weights checks.
+  assert.deepEqual(preflightConsentFlags({ checks: [{ id: 'images', status: 'fail' }] }), {});
+  assert.deepEqual(preflightConsentFlags(null), {});
 });

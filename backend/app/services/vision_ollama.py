@@ -216,8 +216,8 @@ def describe_image_ollama(image_bytes: bytes, prompt: str, *,
                           timeout: tuple[float, float] | float = (10, 120)) -> str:
     """Describe an image via Ollama vision. Returns the caption text, or "" on
     failure for ordinary best-effort calls. With ``auto_start_local=True``, a
-    stopped local server is started once and a persistent failure raises a
-    user-facing RuntimeError.
+    stopped local server is started once and a persistent failure raises
+    operation_errors.LocalLlmUnavailable (a RuntimeError) naming what is missing.
 
     `timeout` is a (connect, read) tuple by default: fail fast (10s) when Ollama
     is unreachable so a caller never hangs, but allow a long read (120s) for a
@@ -318,25 +318,42 @@ def describe_image_ollama(image_bytes: bytes, prompt: str, *,
         # unreachable/restart handling untouched.
         reject = _ollama_reject_message(e)
         if auto_start_local:
+            from ..operation_errors import LocalLlmUnavailable
+            from . import ollama_control
             # A rejection means the server DID answer, so starting a stopped server
             # can't fix it — surface Ollama's own reason now instead of retrying
             # into the same wall and reporting a generic "no caption after restart".
             if reject:
                 logger.warning('vision_ollama: %s', reject)
-                raise RuntimeError(reject) from e
-            from . import ollama_control
+                status = getattr(getattr(e, 'response', None), 'status_code', None)
+                if status == 404:
+                    # What Ollama answers for a model it does not have. Its own
+                    # words ("try pulling it first") never said where to pull it.
+                    raise LocalLlmUnavailable(
+                        ollama_control.model_not_pulled_sentence(model_name),
+                        'model_missing', ollama_control.pull_fix(model_name)) from e
+                raise LocalLlmUnavailable(reject, 'failed') from e
             ready = ollama_control.ensure_captioning_ready(model=model_name)
             if not ready.get('ok'):
-                raise RuntimeError(ready.get('error') or 'Ollama is unavailable') from e
+                raise LocalLlmUnavailable(ready.get('error') or 'Ollama is unavailable',
+                                          ready.get('cause') or 'stopped',
+                                          ready.get('fix')) from e
             retried = describe_image_ollama(
                 image_bytes, prompt, ollama_url=ollama_url, model=model,
                 num_predict=num_predict, num_ctx=num_ctx,
                 repeat_penalty=repeat_penalty, prefer_json=prefer_json, fmt=fmt,
                 keep_alive=keep_alive, auto_start_local=False, think=think, timeout=timeout)
             if not retried:
-                raise RuntimeError(
+                if isinstance(e, requests.Timeout):
+                    raise LocalLlmUnavailable(
+                        f'Ollama is running and has {model_name}, but it did not answer in '
+                        'time — the first image loads the model, which can take minutes on '
+                        'a busy or small graphics card. Try again; if it keeps happening, '
+                        'pick a smaller vision model in Settings ▸ Local tools.',
+                        'timeout') from e
+                raise LocalLlmUnavailable(
                     'Ollama did not return a caption after restart — check the configured '
-                    'vision model and the application log.') from e
+                    'vision model and the application log.', 'failed') from e
             return retried
         # Best-effort call: contract is to return "" — but still log the concrete
         # reason (previously only the opaque status code reached the log).

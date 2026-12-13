@@ -136,11 +136,11 @@ In Docker, host binary detection is not the deployment selector. Open **Setup �
 | **Existing host Ollama** | API at `http://host.docker.internal:11434` | Start Ollama on the host, bind it so Docker can reach it, and restrict port 11434 to Docker/private networks |
 | **Docker Ollama** | Companion API at `http://ollama:11434` | If the companion is absent, rerun the same LDS Docker launcher |
 
-On a native install, LDS still distinguishes **not installed**, **installed but stopped**, and **running**. The **▶ Start Ollama** button applies only to a detected native binary.
+On a native install, LDS still distinguishes **not installed**, **installed but stopped**, and **running**. The **▶ Start Ollama** button applies only to a detected native binary. When Ollama is not installed, **Install Ollama from LDS** (Setup → Ollama, or Settings → Local tools) downloads the verified Ollama runtime into LDS's own folder, on Windows, Linux and macOS (x64 and ARM64); elsewhere, install it from [ollama.com/download](https://ollama.com/download). A **Caption** click starts a stopped local Ollama or LM Studio by itself, and the line under the button says beforehand what it will do.
 
 **You do not have to install Ollama to finish Setup.** If JoyCaption is installed, captioning already works without it and the step is only a recommendation. With neither installed, the step offers **Continue without Ollama**, which lists what turns off (auto-classify framing, auto head-crop, Test Studio Describe & Enhance, the bank's "Describe filter", the vision route of watermark detection, short captions) before you commit, and then stops asking. Starting Ollama later cancels the skip on its own — nothing to undo.
 
-No launcher or **Install everything** action pulls the large vision model. Once the selected service is reachable, use the explicit **Pull** button in LDS Setup; it shows progress and supports cancellation/resume. Keep the **Instruct** tag. The Thinking variant reasons instead of returning the compact captions these workflows expect.
+No launcher or **Install everything** action pulls the large vision model. It is downloaded on demand, once the selected service is reachable: with the **Pull** button in LDS Setup, or by the first **Caption** click, which announces the download and its size (about 6.1 GB for the default model), shows its progress with **Stop download**, then captions by itself. Both support cancellation/resume, and a model that cannot fit on the disk where Ollama keeps its models is refused before the download starts. Keep the **Instruct** tag. The Thinking variant reasons instead of returning the compact captions these workflows expect.
 
 ## LM Studio is running but LDS says nothing is loaded
 

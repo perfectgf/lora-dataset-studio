@@ -14,6 +14,7 @@ import { useJobs } from '../context/JobsContext';
 import { serializeWatermarkRegions } from '../utils/watermarkRegions';
 import { summarizeScrapeImport } from '../utils/smallImageRescue';
 import { trainingRunSelection } from '../utils/checkpointBrowser';
+import { refusalText } from '../utils/trainingRefusals';
 import {
   normalizeTrainingMode,
   trainingModeSettingsPayload,
@@ -24,6 +25,7 @@ import { engineLabel } from '../components/dataset/engineSelection.js';
 import { retryRequestForReferenceEdit } from '../components/dataset/referenceEdit.js';
 import { classifyResultMessage } from '../components/dataset/classifyFramingGate.js';
 import { captionResultSuffix, captionSkippedSuffix } from '../utils/captionEngines.js';
+import { refusalFromResponse } from '../utils/localLlmRefusal.js';
 import { importBatchProgress, oversizedFilesMessage, planImportBatches } from '../components/dataset/importBatches.js';
 import { restoreFailureMessage } from '../utils/fullBackup.js';
 
@@ -222,6 +224,16 @@ export function useDataset() {
   // is in-session only (deliberately NOT persisted — see the follow-up note in
   // utils/captionEngines.js).
   const [lastCaptionRun, setLastCaptionRun] = useState(null);
+  // The last caption pass refused because the local vision engine could not
+  // answer ({datasetId, code, cause, message}), or null: the note under the
+  // Caption button keeps the fix in view after the toast is gone. Each answer
+  // replaces it, so the next pass that runs clears it.
+  const [captionRefusal, setCaptionRefusal] = useState(null);
+  const noteCaptionRefusal = useCallback((datasetId, d) => {
+    const refusal = refusalFromResponse(d);
+    setCaptionRefusal(refusal ? { ...refusal, datasetId } : null);
+    return d;
+  }, []);
   // Per-image cache-bust versions (M1): only the cropped image reloads,
   // plus a separate version counter for the reference photo.
   const [nonces, setNonces] = useState({});
@@ -695,7 +707,8 @@ export function useDataset() {
   const caption = useCallback((mode) => wrap(async () => {
     const run = beginCaptioningRun(currentId);
     try {
-      const d = await postJson(`/api/dataset/${run.datasetId}/caption`, mode ? { mode } : {});
+      const d = noteCaptionRefusal(run.datasetId,
+        await postJson(`/api/dataset/${run.datasetId}/caption`, mode ? { mode } : {}));
       if (!d.ok) {
         toast.error([d.error, d.detail].filter(Boolean).join(' — ') || 'Unexpected error');
         return;
@@ -708,7 +721,7 @@ export function useDataset() {
       finishCaptioningRun(run);
     }
   }, currentId), [wrap, currentId, refresh, toast,
-                   beginCaptioningRun, finishCaptioningRun]);
+                   beginCaptioningRun, finishCaptioningRun, noteCaptionRefusal]);
 
   // FORCED re-caption overwrites ALL kept-image captions after a prompt change.
   // Separate from caption: onClick supplies an event, so a positional force
@@ -716,7 +729,8 @@ export function useDataset() {
   const recaption = useCallback((mode) => wrap(async () => {
     const run = beginCaptioningRun(currentId);
     try {
-      const d = await postJson(`/api/dataset/${run.datasetId}/caption`, { force: true, ...(mode ? { mode } : {}) });
+      const d = noteCaptionRefusal(run.datasetId,
+        await postJson(`/api/dataset/${run.datasetId}/caption`, { force: true, ...(mode ? { mode } : {}) }));
       if (!d.ok) {
         toast.error([d.error, d.detail].filter(Boolean).join(' — ') || 'Unexpected error');
         return;
@@ -729,7 +743,7 @@ export function useDataset() {
       finishCaptioningRun(run);
     }
   }, currentId), [wrap, currentId, refresh, toast,
-                   beginCaptioningRun, finishCaptioningRun]);
+                   beginCaptioningRun, finishCaptioningRun, noteCaptionRefusal]);
 
   // Graceful Stop for a running captioning batch: the server flips a flag the worker
   // checks between images, so the current image finishes and the rest is left as-is.
@@ -1456,13 +1470,16 @@ export function useDataset() {
     if (d.ok) toast.success(`Training started (${d.steps || '?'} steps) — ComfyUI paused, follow the checkpoints here`);
     // TrainingPanel handles confirmable refusals (caption/type mismatch or missing
     // captions) through confirmation dialogs rather than error toasts.
-    else if (!String(d.error || '').includes('MISMATCH_CAPTION')
+    // `opts.quiet`: the caller shows the refusal itself, next to the button that
+    // was clicked (a toast in a corner for 6 s was easy to miss, and was missed).
+    else if (!opts.quiet
+             && !String(d.error || '').includes('MISMATCH_CAPTION')
              && !String(d.error || '').includes('UNCAPTIONED')
              && !String(d.error || '').includes('CAPTION_QUALITY')) {
       // A refusal that carries its own fix (the interpreter and torch gates
       // end with a pip line to paste) needs longer than the 6 s default: it
       // has to be read AND copied. Short refusals keep the default.
-      const msg = d.error || 'Unexpected error';
+      const msg = refusalText(d.error) || 'Unexpected error';
       toast.error(msg, msg.length > 200 ? 20000 : undefined);
     }
     return d;
@@ -1822,7 +1839,7 @@ export function useDataset() {
 
   return { datasets, currentId, data, busy: busyLive, localBusy: busy,
            generationBusy, improveBusy, curationBusy, captioning: captioningLive,
-           lastCaptionRun,
+           lastCaptionRun, captionRefusal,
            analyzing: analyzingLive, watermarking: watermarkingLive,
            textScanning: textScanningLive, activity,
            nonces, mirroringIds, refNonce, scoringFaceIds, recaptioningIds, create, open,

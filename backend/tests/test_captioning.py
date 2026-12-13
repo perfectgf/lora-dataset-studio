@@ -324,7 +324,8 @@ def test_caption_images_auto_reports_both_backend_failures(app, monkeypatch):
     monkeypatch.setattr(vision_ollama.requests, 'post',
                         lambda *a, **k: _ErrResp(400, {'error': 'model does not support images'}))
     with app.app_context():
-        save_config({'captioning': {'backend': 'auto'}})
+        # Deps missing in the ai-toolkit venv: an install where JoyCaption was set up.
+        save_config({'captioning': {'backend': 'auto'}, 'aitoolkit': {'dir': 'ai-toolkit'}})
         ds, _ = _dataset_with_kept_image(svc, LOCAL_USER)
         with pytest.raises(RuntimeError) as ei:
             svc.caption_images(LOCAL_USER, ds.id)

@@ -24,6 +24,10 @@ import KleinCleanOptions from '../shared/KleinCleanOptions';
 import KleinCompareDialog from '../shared/KleinCompareDialog';
 import SmallImageRescueReview from './SmallImageRescueReview';
 import CaptionToolsBar from './CaptionToolsBar';
+import LocalLlmRefusalNote from '../common/LocalLlmRefusalNote.jsx';
+import CaptionEngineHint from '../common/CaptionEngineHint.jsx';
+import CaptionModelDownload from '../common/CaptionModelDownload.jsx';
+import { captionEngineReadiness } from '../../utils/captionReadiness.js';
 import CaptionOptionsPopover from './CaptionOptionsPopover';
 import { datasetLabSurface } from './captionLabSurface';
 import { datasetThumbUrl } from '../../utils/datasetThumbUrl.js';
@@ -274,6 +278,11 @@ export default function DatasetWorkspace({ ds, onBack }) {
   const navigate = useNavigate();
   const toast = useToast();
   const { caps, loading: capsLoading, refresh: refreshCaps } = useCapabilities();
+  // The caption pass waiting for its vision model ({kind, mode}) while Setup's pull
+  // downloads it (CaptionModelDownload), or null; and the last pass asked for, so a
+  // refusal that names the model to pull runs that same pass once it is there.
+  const [captionDownload, setCaptionDownload] = useState(null);
+  const lastCaptionAsk = useRef(null);
   // 📷 With the other hooks, above the loading return — rules-of-hooks.
   const d = ds.data;
   // 🎭 Analyze faces: state + tooltip derived from the SERVER's verdict
@@ -313,6 +322,20 @@ export default function DatasetWorkspace({ ds, onBack }) {
   }, [gridBulkBusy]);
   useEffect(() => { setGridBulkBusy(false); }, [d?.id]);
   const [captionMode, setCaptionMode] = useState(null);   // null selects the automatic default for train_type.
+  useEffect(() => {
+    const refused = ds.captionRefusal;
+    if (!refused || refused.fix !== 'pull_model' || refused.datasetId !== ds.data?.id) return;
+    // A pass started elsewhere (the guided next step) has no ask yet: it was a
+    // caption, in the mode that step sent — the picker's, else the automatic one.
+    if (!lastCaptionAsk.current) {
+      const mode = captionMode || (ds.data?.train_type === 'sdxl' ? 'booru' : 'prose');
+      lastCaptionAsk.current = { kind: 'caption', mode, pulled: false };
+    }
+    const ask = lastCaptionAsk.current;
+    if (ask.pulled) return;   // once per click: a second refusal stays a note
+    ask.pulled = true;
+    setCaptionDownload({ kind: ask.kind, mode: ask.mode });
+  }, [ds.captionRefusal, ds.data?.id, ds.data?.train_type, captionMode]);
   const [showLeaks, setShowLeaks] = useState(false);       // Expanded list of captions with leaks.
   const [captionToolsOpen, setCaptionToolsOpen] = useState(false);
   /* 🧪 Caption Lab, opened from the Captions section: which image to bench
@@ -709,6 +732,37 @@ export default function DatasetWorkspace({ ds, onBack }) {
   // overridden by the picker. Anima is HYBRID: both forms are native. Prose is only a starting
   // point; choosing booru is valid and triggers no launch safeguard.
   const effCaptionMode = captionMode || (d.train_type === 'sdxl' ? 'booru' : 'prose');
+  // What the Caption click will do with the vision engine, said before the click.
+  const captionReadiness = captionEngineReadiness(caps);
+  const runCaption = (kind, mode) => (kind === 'recaption' ? ds.recaption(mode) : ds.caption(mode));
+  // One click: a missing vision model is downloaded first (Setup's pull, with its
+  // progress and Stop), then the pass runs by itself. Read against THIS dataset's
+  // caption options, so a dataset that names its own model or forces JoyCaption
+  // never pulls the global model for nothing.
+  const askCaption = async (kind, mode = effCaptionMode) => {
+    const ask = { kind, mode, pulled: false };
+    lastCaptionAsk.current = ask;
+    if (captionReadiness?.state === 'download') {
+      const own = await apiFetch(`/api/dataset/${d.id}/caption/options`).catch(() => null);
+      const opts = own?.options || {};
+      const readiness = opts.ollama_model ? null
+        : captionEngineReadiness(caps, { backend: opts.backend || '' });
+      if (readiness?.state === 'download') {
+        ask.pulled = true;
+        setCaptionDownload({ kind, mode });
+        return;
+      }
+    }
+    runCaption(kind, mode);
+  };
+  const captionAfterDownload = () => {
+    const waiting = captionDownload;
+    setCaptionDownload(null);
+    refreshCaps(true);
+    if (waiting) runCaption(waiting.kind, waiting.mode);
+  };
+  const shownCaptionRefusal = !ds.captioning && ds.captionRefusal?.datasetId === d.id
+    ? ds.captionRefusal : null;
   // ── Grid tag-filter (session-only) ──────────────────────────────────────────
   // A tag is toggled in its list and mutually excluded from the other (a tag can't
   // be both hidden and isolated). Match mode follows the caption style so booru
@@ -1994,7 +2048,7 @@ export default function DatasetWorkspace({ ds, onBack }) {
                   </select>
                 )}
                 <button type="button" data-workspace-focus
-                  onClick={() => ds.caption(effCaptionMode)} disabled={ds.busy}
+                  onClick={() => askCaption('caption')} disabled={ds.busy || !!captionDownload}
                   className="px-3 py-1.5 rounded-lg bg-gradient-primary text-gray-950 text-sm font-semibold disabled:opacity-40">
                   <Sparkles aria-hidden="true" className="mr-1.5 inline h-4 w-4 align-[-2px]" />
                   {ds.captioning ? `${keptCaptioned}/${kept} captioned…` : 'Caption the kept ones'}
@@ -2002,7 +2056,7 @@ export default function DatasetWorkspace({ ds, onBack }) {
                 <HelpBadge topic="action-caption-generate" />
                 <button type="button" disabled={ds.busy || !recaptionable}
                   onClick={() => {
-                    if (window.confirm(recaptionConfirmation(d.kind || 'character', recaptionable, keptAsserted))) ds.recaption(effCaptionMode);
+                    if (window.confirm(recaptionConfirmation(d.kind || 'character', recaptionable, keptAsserted))) askCaption('recaption');
                   }}
                   title={keptCaptioned && !recaptionable
                     ? 'Every existing caption is hand-written — a forced pass never rewrites those. Edit or clear them on their tiles instead.'
@@ -2066,6 +2120,18 @@ export default function DatasetWorkspace({ ds, onBack }) {
                   ) : null
                 )}
               </div>
+              {/* The local vision engine refused the last pass: its sentence and the
+                  one link that fixes it, until the next pass answers. */}
+              {captionDownload ? (
+                <CaptionModelDownload model={captionReadiness?.model || caps?.ollama?.vision_model || ''}
+                  bytes={captionReadiness?.bytes || caps?.ollama?.vision_model_bytes || 0}
+                  onDone={captionAfterDownload} onClose={() => setCaptionDownload(null)} />
+              ) : shownCaptionRefusal ? (
+                <LocalLlmRefusalNote refusal={shownCaptionRefusal} caps={caps}
+                  onInstalled={() => refreshCaps(true)} />
+              ) : !ds.captioning && (
+                <CaptionEngineHint readiness={captionReadiness} onInstalled={() => refreshCaps(true)} />
+              )}
 
               {/* Caption-leak explainer + triage. Opened from the badge in EITHER state:
                   it says what a leak is (kind-specific: identity vs the concept itself),

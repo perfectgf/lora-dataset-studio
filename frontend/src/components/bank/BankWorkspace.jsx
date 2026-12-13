@@ -6,6 +6,10 @@ import { useReviewLightbox } from './useReviewLightbox'
 import { useCaptionOptions } from './useCaptionOptions'
 import { useCurationLanes } from './useCurationLanes'
 import { useToast } from '../common/Toast'
+import LocalLlmRefusalNote from '../common/LocalLlmRefusalNote.jsx'
+import CaptionEngineHint from '../common/CaptionEngineHint.jsx'
+import CaptionModelDownload from '../common/CaptionModelDownload.jsx'
+import { captionEngineReadiness } from '../../utils/captionReadiness.js'
 import Pager from '../common/Pager'
 import { useCapabilities } from '../../context/CapabilitiesContext'
 import { useConnectionStatus } from '../../hooks/useConnectionStatus'
@@ -165,6 +169,10 @@ async function fetchAllIds(bankId, params) {
 export default function BankWorkspace({ bankId, onBack, onGone }) {
   const toast = useToast()
   const { caps, loading: capsLoading, refresh: refreshCaps } = useCapabilities()
+  // The caption run waiting for its vision model ({run}) while Setup's pull
+  // downloads it (CaptionModelDownload), or null — the Dataset's flow, same panel.
+  const [captionDownload, setCaptionDownload] = useState(null)
+  const lastCaptionAsk = useRef(null)
   // Updated on every render once the payload has been normalised. The unmount
   // cleanup must release the engine selected NOW, not the one from first mount.
   const semanticEngineRef = useRef('clip')
@@ -474,7 +482,11 @@ export default function BankWorkspace({ bankId, onBack, onGone }) {
           && act.started_at !== announcedActivityAt.current) {
         announcedActivityAt.current = act.started_at ?? null
         refreshImages()
-        if (act.error) toast.error(`Job failed — ${act.error}`)
+        // A caption pass refused by the local vision engine says it in the
+        // Dataset's words (the note below keeps its fix in view); any other
+        // failure keeps the job's error. Launch all reports its own steps.
+        if (act.kind === 'caption' && act.refusal?.message) toast.error(act.refusal.message)
+        else if (act.error) toast.error(`Job failed — ${act.error}`)
         else if (act.cancelled && act.detail)
           toast.info(act.detail)   // Stopped — N cached (M remaining)…
         else if (act.detail) toast.success(act.detail)
@@ -869,7 +881,41 @@ export default function BankWorkspace({ bankId, onBack, onGone }) {
     if (gated === true) return { ok: true }
     return runPass('faces', {})
   }
-  const startCaption = (run) => runPass('caption', run, captionRunOptions())
+  // One click: a missing vision model is downloaded first (Setup's pull, with its
+  // progress and Stop), then the run starts by itself — as on the Dataset. A run
+  // that names its own model (the per-run picker lists pulled models) never pulls.
+  const captionReadinessFor = () => {
+    const opts = captionRunOptions()
+    const readiness = captionEngineReadiness(caps, { backend: opts.backend || '' })
+    return opts.ollama_model && readiness?.state === 'download'
+      ? { state: 'ready', tone: 'ok', text: 'Ollama is ready' } : readiness
+  }
+  const startCaption = (run) => {
+    const ask = { run, pulled: false }
+    lastCaptionAsk.current = ask
+    if (captionReadinessFor()?.state === 'download') {
+      ask.pulled = true
+      setCaptionDownload({ run })
+      return { ok: true }
+    }
+    return runPass('caption', run, captionRunOptions())
+  }
+  const captionAfterDownload = () => {
+    const waiting = captionDownload
+    setCaptionDownload(null)
+    refreshCaps(true)
+    if (waiting) runPass('caption', waiting.run, captionRunOptions())
+  }
+  // A run refused for a model Setup can pull (the capabilities were older than the
+  // engine): pull it and run the same scope again, once per click.
+  const landedRefusal = payload?.activity?.finished && payload.activity.kind === 'caption'
+    ? payload.activity.refusal : null
+  useEffect(() => {
+    const ask = lastCaptionAsk.current
+    if (!landedRefusal || landedRefusal.fix !== 'pull_model' || !ask || ask.pulled) return
+    ask.pulled = true
+    setCaptionDownload({ run: ask.run })
+  }, [landedRefusal])
   const changeReadOnly = async (readOnly) => {
     if (savingReadOnly || live) return
     if (!readOnly && !window.confirm('Turn off read-only protection?\n\nThis bank will allow source file deletion and new imports again.')) return
@@ -1386,6 +1432,9 @@ export default function BankWorkspace({ bankId, onBack, onGone }) {
         These override your Settings for this run only — the global values are never
         written from here.
       </p>
+      {/* What Launch will do with the local vision engine, said before the click —
+          the line the Dataset shows under its Caption button. */}
+      <CaptionEngineHint readiness={captionReadinessFor()} onInstalled={() => refreshCaps(true)} />
       {/* 🧪 The bench, in the window that launches the pass — the Bank's half of the
           entry point the Dataset's Captions section carries. Same bench, same shared
           definition of a candidate (one backend function, pinned by
@@ -1695,6 +1744,15 @@ export default function BankWorkspace({ bankId, onBack, onGone }) {
         onRelocate={() => setRelocating(true)}
         onForget={() => setForgettingMissing(true)} />
 
+      {/* The last pass was refused by the local vision engine: same note and link
+          as the Dataset's, until the next pass replaces this job. */}
+      {captionDownload ? (
+        <CaptionModelDownload model={caps?.ollama?.vision_model || ''}
+          bytes={caps?.ollama?.vision_model_bytes || 0}
+          onDone={captionAfterDownload} onClose={() => setCaptionDownload(null)} />
+      ) : (
+        <LocalLlmRefusalNote refusal={landedRefusal} caps={caps} onInstalled={() => refreshCaps(true)} />
+      )}
       <ProgressBar activity={payload?.activity} onCancel={cancelJob} offline={!connection.online} />
 
       <UndoBar offer={undoBar} busy={undoBusy} onUndo={undoLast}

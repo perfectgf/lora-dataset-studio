@@ -11086,6 +11086,23 @@ def _caption_writers_note(wrote, unrecorded=0):
     return f' ({", ".join(parts)})' if parts else ''
 
 
+def _with_engine_refusal(run):
+    """A caption job whose local vision engine refused leaves that refusal on the job.
+
+    The Dataset's 409 carries `code` and `cause`; a Bank pass fails in its worker,
+    so the job snapshot (bank_jobs.get) carries the same, with the bare sentence,
+    for the same note and link under the pass."""
+    def wrapped(job):
+        from ..operation_errors import LocalLlmUnavailable
+        try:
+            return run(job)
+        except LocalLlmUnavailable as e:
+            job['refusal'] = {'code': 'local_llm_unavailable', 'cause': e.cause,
+                              'fix': e.fix, 'message': str(e)}
+            raise
+    return wrapped
+
+
 def _caption_job(bank_id, ids, force, vocabulary=None, length=None, *,
                  backend=None, ollama_model=None, statuses=None,
                  keep_asserted=False):
@@ -11233,6 +11250,7 @@ def _caption_job(bank_id, ids, force, vocabulary=None, length=None, *,
             skipped += f', {skipped_asserted} kept (written by you)'
         if any(left.get(key, 0) for key in ('failed', 'fenced', 'unanswered')):
             job['_usage_result'] = 'partial' if captioned else 'failed'
+            job['_usage_reason'] = 'caption_images_skipped'
         skipped += _skipped_note(vanished=vanished, stale=stale,
                                  fenced=left.get('fenced', 0),
                                  fence_reason=left.get('fence_reason', ''),
@@ -11254,7 +11272,7 @@ def _caption_job(bank_id, ids, force, vocabulary=None, length=None, *,
                                    BankImage.caption == ''),
             statuses, ids)
         bank_jobs.progress(job, detail=detail)
-    return run
+    return _with_engine_refusal(run)
 
 
 # --- "Launch all" pipeline --------------------------------------------------

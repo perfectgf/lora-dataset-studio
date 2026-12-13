@@ -48,6 +48,33 @@ export const CONFIRMABLE_REFUSALS = [
 export const READINESS_REFUSAL = ['NOT_READY: ', 'allow_not_ready'];
 export const RETRY_CONFIRMABLE_REFUSALS = [...CONFIRMABLE_REFUSALS, READINESS_REFUSAL];
 
+/* A refusal as a person reads it: the wire markers above are for the code, never
+   for the screen ("NOT_READY: only 8 kept…" used to be toasted verbatim). */
+export function refusalText(error) {
+  let s = String(error ?? '').trim();
+  for (const [marker] of RETRY_CONFIRMABLE_REFUSALS) s = s.split(marker).join('');
+  return s.trim();
+}
+
+/* "Start anyway" in the Before-training report IS the answer to the launch
+   questions it listed. Without carrying it, the launch asked the same thing
+   again in a second dialog — and every first answer was counted as a refused
+   launch. Only the rows the report actually showed as warnings are answered. */
+const CONSENT_BY_CHECK = {
+  captioned: 'allow_uncaptioned',
+  caption_form: 'allow_caption_mismatch',
+  caption_quality: 'allow_caption_quality',
+};
+export function preflightConsentFlags(report) {
+  const flags = {};
+  for (const check of (Array.isArray(report?.checks) ? report.checks : [])) {
+    if (check?.status === 'warn' && Object.hasOwn(CONSENT_BY_CHECK, check.id)) {
+      flags[CONSENT_BY_CHECK[check.id]] = true;
+    }
+  }
+  return flags;
+}
+
 /* The pure half: which refusal is this, if any? Separated from the dialog so a
    caller can know a refusal is confirmable WITHOUT asking — see the "already
    confirmed" rule in postWithConfirmations, which must not re-open a dialog it
