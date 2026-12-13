@@ -72,13 +72,14 @@ class LifecycleObserver:
                     receipt['context'] = context
                 return
             result = None
-            if status == 'cancelled' or (kind == 'cloud' and status == 'stopped'):
+            # A cloud stop carries a cause only when the user did not ask for it.
+            if status == 'cancelled' or (kind == 'cloud' and status == 'stopped' and not cause):
                 result = 'cancelled'
             elif kind == 'image' and status == 'done':
                 result = 'completed'
             elif kind == 'cloud' and status == 'done':
                 result = 'completed'
-            elif status in {'failed', 'error', 'error_pod_kept'}:
+            elif status in {'failed', 'error', 'error_pod_kept'} or (kind == 'cloud' and status == 'stopped'):
                 result = 'failed'
             if result is None:
                 return
@@ -126,6 +127,10 @@ def _capture(session, _flush_context):
                 context = operation_context(execution='cloud', model_family=params.get('train_type'))
                 # Only a member of the closed set survives (see accept).
                 cause = params.get(_CLOUD_CAUSE) if isinstance(params.get(_CLOUD_CAUSE), str) else None
+                if status == 'stopped':
+                    # Only the user's Stop stamps stop_requested_at. Any other stop
+                    # (runtime cap, freeze or upload-stall watchdog) is a failure.
+                    cause = None if obj.stop_requested_at is not None else (cause or 'cloud_training_failed')
             elif isinstance(obj, ImageGenerationQueue):
                 metadata = _object_json(obj.job_metadata)
                 if metadata.get('is_lora_test') is not True:
