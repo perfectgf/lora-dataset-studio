@@ -210,6 +210,48 @@ def test_removing_a_plugin_takes_its_own_setup_actions():
     assert set(p['setup']) == {'face_scoring'}
 
 
+def test_a_plugins_downloads_follow_their_plugin_and_leave_with_it(tmp_path, monkeypatch):
+    """Finding 25 (2026-12-13): SeedVR2's two model downloads were journaled with no owner, so the
+    profile kept them as core Setup items after SeedVR2 was uninstalled with its downloads; the next
+    machine failed on "unknown action" and the offers still counted 3.9 GB for them. A store plugin's
+    download now names its plugin: it is put back after that plugin and leaves with it, from the
+    machine's snapshot and from the profile. A plugin that comes with LDS stays with the core."""
+    from types import SimpleNamespace
+    from app import setup_installer
+    monkeypatch.setenv('LDS_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+
+    def record(pid, bundled=False):
+        return SimpleNamespace(id=pid, bundled=bundled, legacy=None,
+                               manifest=SimpleNamespace(name=pid.title(), version='1.0.6'))
+
+    registry = SimpleNamespace(records={'seedvr2': record('seedvr2'), 'camera_angles': record('camera_angles', True)})
+    downloads = {'seedvr2_model': {'plugin': 'seedvr2'}, 'camera_model': {'plugin': 'camera_angles'}, 'krea_vae': {}}
+    monkeypatch.setattr(setup_installer, '_plugin_registry', lambda: registry)
+    monkeypatch.setattr(setup_installer, 'plugin_action_spec', lambda action: None)
+    monkeypatch.setattr(setup_installer, 'model_download_spec', downloads.get)
+    for action in downloads:
+        journal.record_setup(action)
+    on_machine = journal.snapshot(registry)
+    assert {i['action']: i['plugin'] for i in on_machine['setup']} == {
+        'seedvr2_model': 'seedvr2', 'camera_model': None, 'krea_vae': None}
+    p = profile._empty()
+    profile.merge(p, 'ldscloud-a', on_machine)
+    steps = [s['id'] for s in profile.plan(p, members_allowed=False)[0]]
+    assert steps == ['setup:camera_model', 'setup:krea_vae', 'plugin:seedvr2', 'apply', 'setup:seedvr2_model']
+    del registry.records['seedvr2']                              # uninstalled with its downloads
+    on_machine = journal.snapshot(registry)
+    assert [i['action'] for i in on_machine['setup']] == ['camera_model', 'krea_vae']
+    assert profile.merge(p, 'ldscloud-a', on_machine)
+    assert set(p['setup']) == {'camera_model', 'krea_vae'} and p['plugins'] == {}
+    fresh = profile._empty()                                     # never read while SeedVR2 was there
+    profile.merge(fresh, 'ldscloud-b', on_machine)
+    assert set(fresh['setup']) == {'camera_model', 'krea_vae'}
+    p['setup']['orphan_model'] = {'action': 'orphan_model', 'plugin': 'seedvr2', 'bytes': 5 * 10 ** 9}
+    assert 'orphan_model' not in [i['key'] for i in profile.items(p)]      # never installed, never priced
+    assert profile.totals(p)['bytes'] == 2 * profile.UNKNOWN_BYTES
+
+
 def test_the_estimate_counts_the_profile_downloads():
     p = profile._empty()
     assert profile.totals(p)['gigabytes'] == vast.PLAN_GB == profile.PLAN_GB

@@ -3,7 +3,8 @@
 It needs no setup. While a machine runs, the sync worker reads what was installed there (Setup
 actions, plugins, and models added by a Civitai link, as their source, hash and size) and adds
 what is NEW since its previous reading of that machine: an item the person removed here does not
-come back unless it is installed again. A plugin uninstalled on the machine leaves the profile.
+come back unless it is installed again. A plugin uninstalled on the machine leaves the profile with
+its own Setup items, the model downloads it declares included.
 The person can also add a model by its Civitai link before renting. The latest full backup of the
 machine is saved beside it (``backups/``) and restored first on the next machine.
 """
@@ -94,8 +95,7 @@ def merge(profile, label, snapshot):
                 profile[kind][key] = dict(item, added_at=time.time())
                 changed = True
     for key in set(before.get('plugins') or []) - set(current['plugins']):
-        if profile['plugins'].pop(key, None) is not None:
-            changed = True
+        changed = _drop_plugin(profile, key) or changed
     seen = {kind: sorted(current[kind]) for kind in KINDS}
     if profile['seen'].get(label) != seen:
         profile['seen'][label] = seen
@@ -112,13 +112,21 @@ def add_model(profile, item):
     return entry
 
 
+def _drop_plugin(profile, key):
+    """A plugin leaves the profile and takes its own Setup actions with it. Returns whether it changed."""
+    changed = profile['plugins'].pop(key, None) is not None
+    for action in [a for a, item in profile['setup'].items() if (item or {}).get('plugin') == key]:
+        del profile['setup'][action]
+        changed = True
+    return changed
+
+
 def remove(profile, kind, key):
     if kind not in KINDS or key not in profile[kind]:
         return False
+    if kind == 'plugins':
+        return _drop_plugin(profile, key)
     del profile[kind][key]
-    if kind == 'plugins':       # a removed plugin takes its own Setup actions with it
-        for action in [a for a, item in profile['setup'].items() if (item or {}).get('plugin') == key]:
-            del profile['setup'][action]
     return True
 
 
@@ -138,6 +146,8 @@ def items(profile):
                     'bytes': backup.get('bytes'), 'seconds': round(_seconds(backup.get('bytes'), UPLOAD_RATE)),
                     'removable': False})
     for action, item in sorted(profile['setup'].items(), key=lambda kv: (bool((kv[1] or {}).get('plugin')), kv[0])):
+        if (item or {}).get('plugin') and item['plugin'] not in profile['plugins']:
+            continue            # its plugin is not in the profile: never installed (plan), so never counted
         out.append({'kind': 'setup', 'key': action, 'label': (item or {}).get('label') or '', 'action': action,
                     'plugin': (item or {}).get('plugin'), 'bytes': (item or {}).get('bytes'),
                     'seconds': round(_seconds((item or {}).get('bytes') or UNKNOWN_BYTES, DOWNLOAD_RATE)),

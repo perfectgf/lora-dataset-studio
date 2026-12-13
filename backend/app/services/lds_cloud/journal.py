@@ -47,15 +47,32 @@ def _save(data):
     os.replace(tmp, path)
 
 
+def _store_plugins(registry):
+    """The ids of the store plugins installed here, the ones a cloud profile installs. Bundled
+    plugins and legacy adapters come with LDS itself."""
+    if registry is None:
+        return set()
+    return {record.id for record in registry.records.values()
+            if not (record.bundled or record.legacy is not None or record.manifest is None)}
+
+
 def _setup_details(action):
     """(owning plugin or None, its label or None, size on disk of a model download or None).
-    The core's labels live in the frontend's table; a plugin's travel with its action."""
+    A store plugin owns its actions, the model downloads its manifest declares included: the next
+    machine puts them back after that plugin, and they leave with it. An action of the core or of a
+    plugin that comes with LDS has no owner. The core's labels live in the frontend's table; a
+    plugin's travel with its action."""
     from ... import setup_installer
     try:
         spec = setup_installer.plugin_action_spec(action) or {}
+        if not spec:
+            download = setup_installer.model_download_spec(action) or {}
+            spec = download if download.get('plugin') else {}
+        plugin, label = spec.get('plugin'), spec.get('label')
+        if plugin not in _store_plugins(setup_installer._plugin_registry()):
+            plugin = None
     except Exception:
-        spec = {}
-    plugin, label = spec.get('plugin'), spec.get('label')
+        plugin, label = None, None
     size = None
     try:
         if setup_installer.model_download_spec(action) is not None:
@@ -87,12 +104,16 @@ def record_model(entry):
 
 
 def snapshot(registry=None):
-    """{'setup', 'plugins', 'models'}: what this machine has, as the computer's profile needs it."""
+    """{'setup', 'plugins', 'models'}: what this machine has, as the computer's profile needs it.
+    A store plugin's Setup items go when that plugin is uninstalled: without it, no machine could
+    put them back."""
     with _lock:
         data = _load()
+    installed = None if registry is None else _store_plugins(registry)
     setup = [{'action': action, 'plugin': (item or {}).get('plugin'), 'label': (item or {}).get('label'),
               'bytes': (item or {}).get('bytes')}
-             for action, item in sorted(data['setup'].items())]
+             for action, item in sorted(data['setup'].items())
+             if installed is None or not (item or {}).get('plugin') or item['plugin'] in installed]
     plugins = []
     if registry is not None:
         from ...plugins.membership import requires_membership
