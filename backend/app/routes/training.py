@@ -27,6 +27,8 @@ from ..models import FaceDatasetImage
 from ..services import lora_training as lt
 from ..services import zimage_convert as zc
 from ..utils.comfyui import get_zimage_models, get_checkpoint_models, get_krea_models
+from ..operation_errors import TrainingRefusal, TrainingUnavailable
+from ..usage_statistics import record_operation_error
 from ._common import _map_error
 
 bp = Blueprint('training', __name__, url_prefix='/api')
@@ -77,6 +79,9 @@ def _require_aitoolkit():
     # Presence is the same gate as the full snapshot, but must not wait for
     # unrelated optional ML imports before Training can open after a restart.
     if not capabilities.probe_aitoolkit()['ok']:
+        # Usage statistics only: WHICH check refused (a fixed category, no text).
+        record_operation_error(TrainingUnavailable('ai-toolkit is not configured',
+                                                   'training_toolkit_missing'))
         return jsonify({'error': 'ai-toolkit is not configured',
                         'hint': 'Set its folder in Settings'}), 409
     return None
@@ -143,6 +148,7 @@ def dataset_train(dataset_id):
     except Exception as e:
         return _map_error(e)
     if mode == 'full_transformer':
+        record_operation_error(TrainingRefusal('cloud-only', 'training_recipe_invalid'))
         return jsonify({
             'error': ('full_transformer training is cloud-only; choose Cloud training '
                       'or switch to LoRA'),
@@ -262,6 +268,7 @@ def dataset_train_enqueue(dataset_id):
     except Exception as e:
         return _map_error(e)
     if mode == 'full_transformer':
+        record_operation_error(TrainingRefusal('cloud-only', 'training_recipe_invalid'))
         return jsonify({'error': 'full_transformer training is cloud-only and cannot be queued locally',
                         'training_mode': mode}), 400
     # base_model/variant select the queued job's base; absent uses persisted values.

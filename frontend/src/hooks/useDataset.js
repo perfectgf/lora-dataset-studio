@@ -11,6 +11,7 @@ import { useJobs } from '../context/JobsContext';
 import { serializeWatermarkRegions } from '../utils/watermarkRegions';
 import { summarizeScrapeImport } from '../utils/smallImageRescue';
 import { trainingRunSelection } from '../utils/checkpointBrowser';
+import { refusalText } from '../utils/trainingRefusals';
 import {
   normalizeTrainingMode,
   trainingModeSettingsPayload,
@@ -1451,13 +1452,16 @@ export function useDataset() {
     if (d.ok) toast.success(`Training started (${d.steps || '?'} steps) — ComfyUI paused, follow the checkpoints here`);
     // TrainingPanel handles confirmable refusals (caption/type mismatch or missing
     // captions) through confirmation dialogs rather than error toasts.
-    else if (!String(d.error || '').includes('MISMATCH_CAPTION')
+    // `opts.quiet`: the caller shows the refusal itself, next to the button that
+    // was clicked (a toast in a corner for 6 s was easy to miss, and was missed).
+    else if (!opts.quiet
+             && !String(d.error || '').includes('MISMATCH_CAPTION')
              && !String(d.error || '').includes('UNCAPTIONED')
              && !String(d.error || '').includes('CAPTION_QUALITY')) {
       // A refusal that carries its own fix (the interpreter and torch gates
       // end with a pip line to paste) needs longer than the 6 s default: it
       // has to be read AND copied. Short refusals keep the default.
-      const msg = d.error || 'Unexpected error';
+      const msg = refusalText(d.error) || 'Unexpected error';
       toast.error(msg, msg.length > 200 ? 20000 : undefined);
     }
     return d;

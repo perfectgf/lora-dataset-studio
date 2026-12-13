@@ -8,7 +8,7 @@ raises RuntimeError, which routes map to 409. The original project's unused
 ai-toolkit web UI and multi-user ownership filtering are omitted here."""
 from __future__ import annotations
 from ..extensions import db
-from ..operation_errors import TrainingAlreadyRunning
+from ..operation_errors import TrainingAlreadyRunning, TrainingRefusal, TrainingUnavailable
 from ..usage_statistics import begin_operation
 from . import training_usage
 
@@ -409,7 +409,8 @@ def normalize_training_mode(value) -> str:
     """Return one canonical training mode, or reject the request explicitly."""
     mode = 'lora' if value is None else value
     if mode not in TRAINING_MODES:
-        raise ValueError("training_mode must be 'lora' or 'full_transformer'")
+        raise TrainingRefusal("training_mode must be 'lora' or 'full_transformer'",
+                              'training_recipe_invalid')
     return mode
 
 
@@ -427,8 +428,9 @@ def _assert_local_training_mode(ds, requested=None) -> str:
     """Reject dense training before any local export/spawn side effect."""
     mode = training_mode(ds, requested)
     if mode == 'full_transformer':
-        raise ValueError(
-            'full_transformer training is cloud-only; choose Cloud training or switch to LoRA')
+        raise TrainingRefusal(
+            'full_transformer training is cloud-only; choose Cloud training or switch to LoRA',
+            'training_recipe_invalid')
     # An explicit LoRA selection switches a dataset back from a previously
     # persisted cloud dense mode before build_job_config reads the row.
     if (requested is not None and hasattr(ds, 'training_mode')
@@ -689,7 +691,7 @@ def _resolve_deployed_path(fam: str, filename: str) -> str | None:
 def _sdxl_checkpoints_dir():
     d = cfg.comfyui_dir('models')
     if not d:
-        raise RuntimeError('ComfyUI is not configured')
+        raise TrainingUnavailable('ComfyUI is not configured', 'training_base_unavailable')
     return d / 'checkpoints'
 
 
@@ -733,7 +735,7 @@ def assert_interpreter_ready() -> None:
                                   alternative=report['alternative'],
                                   aitoolkit_dir=cfg.aitoolkit_path('dir'))
     if verdict:
-        raise RuntimeError(verdict['message'])
+        raise TrainingUnavailable(verdict['message'], 'training_toolkit_python')
     try:
         cuda = torch_cuda_verdict(capabilities.aitoolkit_torch_info(),
                                   venv_python=cfg.aitoolkit_path('venv_python'),
@@ -741,7 +743,8 @@ def assert_interpreter_ready() -> None:
     except Exception:
         return                                   # a broken probe never blocks a run
     if cuda and not cuda['available']:
-        raise RuntimeError(cuda['message'] + fix_line(cuda['command']))
+        raise TrainingUnavailable(cuda['message'] + fix_line(cuda['command']),
+                                  'training_toolkit_python')
 
 
 def _aitoolkit_supports_krea() -> bool:
@@ -841,10 +844,10 @@ def _aitoolkit_supports_qwenimage21() -> bool:
 
 def _assert_qwenimage21_ready(family) -> None:
     if family == 'qwenimage21' and not _aitoolkit_supports_qwenimage21():
-        raise ValueError(
+        raise TrainingRefusal(
             'Qwen-Image 2.1 needs a recent AI Toolkit (qwen_image_2 arch missing). '
             'Update it (git pull) and install its current requirements in its own '
-            'Python environment before training.')
+            'Python environment before training.', 'training_toolkit_outdated')
 
 
 # The AI Toolkit image a cloud trainer boots for a core family whose architecture
@@ -948,15 +951,16 @@ def _sdxl_base_path(base_model: str) -> str:
     name = str(base_model or '')
     parts = name.replace('\\', '/').split('/')
     if os.path.isabs(name) or '..' in parts:
-        raise ValueError('invalid SDXL base path')
+        raise TrainingRefusal('invalid SDXL base path', 'training_base_unavailable')
     _sdxl_checkpoints_dir()   # raises the explicit 'ComfyUI is not configured'
     from . import comfy_model_paths
     hit = comfy_model_paths.resolve_model_file('checkpoints', name)
     if hit:
         return hit
-    raise ValueError(
+    raise TrainingRefusal(
         f'SDXL base checkpoint not found: {name} - looked in every ComfyUI '
-        'checkpoints folder, including the ones declared in extra_model_paths.yaml')
+        'checkpoints folder, including the ones declared in extra_model_paths.yaml',
+        'training_base_unavailable')
 
 
 # --- Custom weights (V1 « Custom weights… », local-only) ----------------------
@@ -1330,13 +1334,19 @@ def preflight_custom_paths(family, weights=None, vae_path=None, te_path=None,
     fam_label = _FAMILY_LABEL.get(family, family)
     if _is_custom_weights(weights):
         if not os.path.isfile(weights):
-            raise ValueError(f'custom weights file not found: {weights}')
+            raise TrainingRefusal(f'custom weights file not found: {weights}',
+                                  'training_custom_weights')
         # Second seam for the same refusal the SELECTOR already makes: a base
         # persisted before that guard shipped, or restored from a preset/share,
         # must not reach a rented GPU either. Hard, never confirmable — an
         # inference-only export cannot be trained on at any confidence level.
-        assert_trainable_base_file(weights)
-        keys = _safetensors_tensor_keys(weights)   # raises on unreadable header
+        try:
+            assert_trainable_base_file(weights)
+            keys = _safetensors_tensor_keys(weights)   # raises on unreadable header
+        except TrainingRefusal:
+            raise
+        except ValueError as exc:
+            raise TrainingRefusal(str(exc), 'training_custom_weights') from exc
         detected = _detect_safetensors_arch(keys)
         expected = _FAMILY_EXPECTED_ARCH.get(family)
         if expected is None or detected != expected:
@@ -1347,16 +1357,19 @@ def preflight_custom_paths(family, weights=None, vae_path=None, te_path=None,
                 else:
                     why = (f'cannot verify this file matches {fam_label} — it carries '
                            f'no recognizable {fam_label} signature')
-                raise ValueError(f'{_UNVERIFIED_MARKER}{why}.')
+                raise TrainingRefusal(f'{_UNVERIFIED_MARKER}{why}.', 'training_weights_unverified')
     # VAE override (SDXL): a local file/dir must exist; a .safetensors must parse.
     if vae_path:
         if not os.path.exists(vae_path):
-            raise ValueError(f'VAE file not found: {vae_path}')
+            raise TrainingRefusal(f'VAE file not found: {vae_path}', 'training_custom_weights')
         if os.path.isfile(vae_path) and str(vae_path).endswith('.safetensors'):
-            _safetensors_tensor_keys(vae_path)     # raises on unreadable header
+            try:
+                _safetensors_tensor_keys(vae_path)     # raises on unreadable header
+            except ValueError as exc:
+                raise TrainingRefusal(str(exc), 'training_custom_weights') from exc
     # TE override (SDXL): a LOCAL path must exist; a bare HF repo id is accepted.
     if te_path and _looks_like_local_path(te_path) and not os.path.exists(te_path):
-        raise ValueError(f'text-encoder path not found: {te_path}')
+        raise TrainingRefusal(f'text-encoder path not found: {te_path}', 'training_custom_weights')
 
 
 # Distinguish an omitted base argument (use the persisted dataset base) from
@@ -1473,8 +1486,9 @@ def zimage_training_recipe(variant=None, base_model=None) -> dict:
     """
     var = str(variant or 'turbo').strip().lower()
     if var not in ('turbo', 'base', 'deturbo'):
-        raise ValueError(
-            f"invalid Z-Image variant '{variant}' — expected turbo, base or deturbo")
+        raise TrainingRefusal(
+            f"invalid Z-Image variant '{variant}' — expected turbo, base or deturbo",
+            'training_recipe_invalid')
     custom = (str(base_model).strip() if base_model else '')
 
     if custom:
@@ -1525,10 +1539,11 @@ def assert_zimage_custom_recipe_confirmed(family, base_model, variant,
     if ((family or '').lower() == 'zimage' and str(base_model or '').strip()
             and str(variant or 'turbo').strip().lower() in ('base', 'deturbo')
             and not allow_unverified_weights):
-        raise ValueError(
+        raise TrainingRefusal(
             f'{_UNVERIFIED_MARKER}a custom Z-Image checkpoint declared as '
             f'{str(variant).strip().lower()} cannot be verified as distilled '
-            'or non-distilled. Confirm this recipe explicitly before export.')
+            'or non-distilled. Confirm this recipe explicitly before export.',
+            'training_weights_unverified')
 
 
 # Families whose custom base is a free ABSOLUTE local file: a RELATIVE name there
@@ -5110,11 +5125,12 @@ def _assert_export_fits(out, srcs) -> None:
         return                              # cannot measure -> do not invent a refusal
     if free >= need:
         return
-    raise ValueError(
+    raise TrainingRefusal(
         f'not enough free disk space to export this dataset: about '
         f'{need / 1e9:.1f} GB needed, {free / 1e9:.1f} GB free where the export '
         f'goes ({out}). Free some space — finished cloud runs keep their staging '
-        f'copy until you clean it up (🧹 in the cloud run list) — then relaunch.')
+        f'copy until you clean it up (🧹 in the cloud run list) — then relaunch.',
+        'low_disk_space')
 
 
 def export_dataset_to_aitoolkit(user_id, dataset_id, masked: bool = True, dest_dir=None,
@@ -5189,7 +5205,7 @@ def export_dataset_to_aitoolkit(user_id, dataset_id, masked: bool = True, dest_d
             .filter_by(dataset_id=dataset_id, status='keep')
             .filter(FaceDatasetImage.filename.isnot(None)).all())
     if not kept:
-        raise ValueError('no kept images to export')
+        raise TrainingRefusal('no kept images to export', 'training_no_images')
     _assert_export_fits(out, [p for p in
                              (os.path.join(fds._dataset_dir(img.dataset_id), img.filename)
                               for img in kept) if os.path.isfile(p)])
@@ -5231,7 +5247,10 @@ def export_dataset_to_aitoolkit(user_id, dataset_id, masked: bool = True, dest_d
             dual_entries[dst.replace('\\', '/')] = {'caption': body, 'caption_short': sbody}
         n += 1
     if n == 0:
-        raise ValueError('no valid image file found on disk')
+        raise TrainingRefusal(
+            'none of the kept images could be read from the dataset folder - they were '
+            'moved or deleted outside the app. Re-import them, or keep other images.',
+            'training_images_missing')
     if dual and dual_entries:
         with open(_dual_caption_json_path(out), 'w', encoding='utf-8') as fh:
             json.dump(dual_entries, fh, ensure_ascii=False, indent=2)
@@ -7496,16 +7515,91 @@ _KREA_MIN_VRAM_GB = 24
 _VRAM24_FAMILIES = ('krea', 'flux')   # 12B families recommending about 24 GB at 1024
 
 
-def _pf_automagic3(ds, lane, _machine_warn, _check):
-    """Automagic3 selected but this ai-toolkit checkout lacks it (machine scope)."""
+def _pf_automagic3(ds, lane, _machine_warn, _check, blockers):
+    """Automagic3 selected but this ai-toolkit checkout lacks it (machine scope).
+
+    A blocker: the launch refuses the same run, so a warning only opened the
+    "Start anyway" modal for a refusal that was certain."""
     if (_optimizer_eff(ds) == 'automagic3'
             and (lane or 'local') != 'cloud'
             and not _aitoolkit_supports_automagic3()):
         message = ("Automagic3 is selected, but this ai-toolkit checkout does not "
                    "provide it. Update ai-toolkit (git pull) or choose another optimizer.")
+        blockers.append(message)
         _machine_warn(message)
         _check('automagic3', 'Automagic3 available', 'fail', message,
                'gf-training', bypassable=False, scope='machine')
+
+
+# Family -> (ai-toolkit arch name, support probe) for the launch guards that refuse
+# a family this ai-toolkit checkout cannot train (_lt_refuse_or_resolve).
+_PF_ARCH_GUARDS = {
+    'krea': ('krea2', lambda: _aitoolkit_supports_krea()),
+    'flux2klein': ('flux2_klein', lambda: _aitoolkit_supports_flux2klein()),
+    'anima': ('anima', lambda: _aitoolkit_supports_anima()),
+}
+
+
+def _pf_launch_refusals(ds, dataset_id, ttype, label, lane, slider, blockers,
+                        warnings, _machine_warn, _check):
+    """The launch refusals this preflight did not name before Train was pressed.
+
+    Same conditions, same sentences as the launch guards (assert_trainable,
+    assert_free_disk, _lt_refuse_or_resolve), so the readiness check says them
+    first. A probe that cannot answer says nothing: the launch stays the gate."""
+    local = (lane or 'local') != 'cloud'
+    if not slider:
+        try:
+            mismatch = caption_form_mismatch(dataset_id, ttype, ds)
+        except Exception:
+            mismatch = None
+        if mismatch:
+            # A question, not a wall: "Start anyway" in the warning modal is the
+            # answer the launch would otherwise ask again (allow_caption_mismatch).
+            warnings.append(f'Caption style: {mismatch}')
+            _check('caption_form', 'Caption style matches the model', 'warn', mismatch,
+                   'gf-captions')
+    # Machine reads only where this box would run the job, and only once ai-toolkit
+    # is set up: without it the launch refuses first, and the panel already says so.
+    if not local or not is_installed():
+        return
+    try:
+        free = free_disk_gb(_output_dir())
+    except Exception:
+        free = None
+    if free is not None and free < MIN_FREE_GB_TRAIN:
+        message = (f'not enough disk space for a training run: {free:.1f} GB free on the '
+                   f'drive that holds {_output_dir()}, ~{MIN_FREE_GB_TRAIN} GB needed - '
+                   'free up space on that drive and retry')
+        blockers.append(message)
+        _machine_warn(message)
+        _check('disk_space', 'Free disk space', 'fail',
+               f'{free:.1f} GB free where runs are written, ~{MIN_FREE_GB_TRAIN} GB needed',
+               bypassable=False, scope='machine')
+    guard = _PF_ARCH_GUARDS.get(ttype)
+    try:
+        missing_arch = guard is not None and not guard[1]()
+    except Exception:
+        missing_arch = False
+    if missing_arch:
+        article = 'an' if label[:1].lower() in 'aeiou' else 'a'
+        message = (f"ai-toolkit doesn't support {label} yet ({guard[0]} arch missing) - "
+                   f"update it (git pull) before training {article} {label} LoRA.")
+        blockers.append(message)
+        _machine_warn(message)
+        _check('aitoolkit_arch', f'{label} trainer', 'fail', message,
+               scope='machine', bypassable=False)
+    try:
+        missing_slider = slider and not _aitoolkit_supports_concept_slider()
+    except Exception:
+        missing_slider = False
+    if missing_slider:
+        message = ("ai-toolkit doesn't ship the concept_slider trainer - "
+                   "update it (git pull) before training a Slider LoRA.")
+        blockers.append(message)
+        _machine_warn(message)
+        _check('slider_trainer', 'Slider trainer', 'fail', message,
+               scope='machine', bypassable=False)
 
 
 def _pf_dense_mode(ds, ttype, mode, lane, slider, blockers, _check):
@@ -8113,7 +8207,7 @@ def training_preflight(user_id, dataset_id, train_type=None, variant=None,
     rows = FaceDatasetImage.query.filter_by(dataset_id=dataset_id).all()
     kept = [r for r in rows if r.status == 'keep' and r.filename]
     n = len(kept)
-    _pf_automagic3(ds, lane, _machine_warn, _check)
+    _pf_automagic3(ds, lane, _machine_warn, _check, blockers)
     if ttype == 'qwenimage21' and (lane or 'local') == 'local':
         try:
             _assert_qwenimage21_ready(ttype)
@@ -8140,6 +8234,9 @@ def training_preflight(user_id, dataset_id, train_type=None, variant=None,
     _pf_composition(ds, kept, n, concept, slider, warnings, _check)
 
     _pf_captioned(kept, n, slider, style, warnings, _check)
+
+    _pf_launch_refusals(stored_ds, dataset_id, ttype, label, lane, slider, blockers,
+                        warnings, _machine_warn, _check)
 
     _pf_dual_captions(ds, ttype, label, slider, warnings, _check)
 
@@ -8227,9 +8324,10 @@ def assert_free_disk(path, min_gb, what) -> None:
     """Raise ValueError when the drive holding `path` has under `min_gb` GB free."""
     free = free_disk_gb(path)
     if free is not None and free < min_gb:
-        raise ValueError(
-            f'not enough disk space for {what}: {free:.1f} GB free on the target drive, '
-            f'~{min_gb} GB needed - free up space and retry')
+        raise TrainingRefusal(
+            f'not enough disk space for {what}: {free:.1f} GB free on the drive that '
+            f'holds {path}, ~{min_gb} GB needed - free up space on that drive and retry',
+            'low_disk_space')
 
 
 def _log_tail(path: str, n: int = 30) -> str:
@@ -8488,8 +8586,8 @@ def archive_previous_run(ds) -> str | None:
         os.rename(run_dir, dest)
     except OSError as e:
         # Explain locked-folder failures, e.g. from antivirus or an open file explorer.
-        raise ValueError(f'could not archive the previous run ({e}) - close anything '
-                         f'using "{run_dir}" and retry')
+        raise TrainingRefusal(f'could not archive the previous run ({e}) - close anything '
+                              f'using "{run_dir}" and retry', 'training_run_folder_locked')
     logger.info('fresh training: previous run archived -> %s', dest)
     return dest
 
@@ -8503,9 +8601,10 @@ def _refuse_unresolved_exact_resume_transactions() -> None:
     another child may touch any mutable run lane.
     """
     if _reconcile_exact_resume_journals():
-        raise ValueError(
+        raise TrainingRefusal(
             'a full-state resume transaction is still active or requires '
-            'operator recovery before another local training can start')
+            'operator recovery before another local training can start',
+            'training_resume_unavailable')
 
 
 def _lt_refuse_or_resolve(user_id, dataset_id, train_type, variant,
@@ -8528,7 +8627,7 @@ def _lt_refuse_or_resolve(user_id, dataset_id, train_type, variant,
         with _queue_lock:
             _refuse_unresolved_exact_resume_transactions()
     if not is_installed():
-        raise RuntimeError('ai-toolkit is not configured')
+        raise TrainingUnavailable('ai-toolkit is not configured', 'training_toolkit_missing')
     # The interpreter EXISTS; can it actually run ai-toolkit? Asked here, before a
     # whole dataset is exported, so a torch-less Python is named now instead of
     # surfacing minutes later as an opaque crash (GitHub #19, strouder).
@@ -8581,13 +8680,17 @@ def _lt_refuse_or_resolve(user_id, dataset_id, train_type, variant,
     if base_model and _train_type(ds) == 'zimage':
         from .zimage_convert import is_converted
         if not is_converted(base_model):
-            raise ValueError('custom base not converted - prepare it first (button "Convert base")')
+            raise TrainingRefusal('custom base not converted - prepare it first (button "Convert base")',
+                                  'training_base_unavailable')
     # Allowlist ordinary SDXL basenames to prevent traversal. Absolute paths are
     # explicit Custom weights selections, validated by the preflight below rather
     # than this basename allowlist.
     if (base_model and _train_type(ds) == 'sdxl' and not _is_custom_weights(base_model)
             and base_model not in _sdxl_base_choices()):
-        raise ValueError('unknown SDXL checkpoint')
+        raise TrainingRefusal(
+            'the selected SDXL checkpoint is not in any ComfyUI checkpoints folder any '
+            'more - choose another base checkpoint, or put the file back',
+            'training_base_unavailable')
     # Validate custom weights by family before spawning. Custom VAE/TE are
     # SDXL-only; reject them explicitly elsewhere. _PERSISTED retains stored
     # values for continue/queue, while any explicit value, even empty, replaces
@@ -8596,7 +8699,8 @@ def _lt_refuse_or_resolve(user_id, dataset_id, train_type, variant,
     _prov_te = te_path is not _PERSISTED and (te_path or '').strip()
     if launch_fam not in VAE_TE_OVERRIDE_FAMILIES:
         if _prov_vae or _prov_te:
-            raise ValueError('VAE / text-encoder overrides are SDXL-only')
+            raise TrainingRefusal('VAE / text-encoder overrides are SDXL-only',
+                                  'training_recipe_invalid')
         eff_vae = eff_te = None
     else:
         eff_vae = (ds.train_vae_path if vae_path is _PERSISTED
@@ -8614,41 +8718,42 @@ def _lt_refuse_or_resolve(user_id, dataset_id, train_type, variant,
         allow_unverified_weights=allow_unverified_weights)
     # Require the krea2 extension before launch to prevent silent legacy-SD fallback.
     if _train_type(ds) == 'krea' and not _aitoolkit_supports_krea():
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support Krea 2 yet (krea2 arch missing) - "
-            "update it (git pull) before training a Krea LoRA.")
+            "update it (git pull) before training a Krea LoRA.", 'training_toolkit_outdated')
     # Apply the same extension-presence guard to Klein to prevent incompatible legacy-SD loading.
     if _train_type(ds) == 'flux2klein' and not _aitoolkit_supports_flux2klein():
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support FLUX.2 Klein yet (flux2_klein arch missing) - "
-            "update it (git pull) before training a FLUX.2 Klein LoRA.")
+            "update it (git pull) before training a FLUX.2 Klein LoRA.", 'training_toolkit_outdated')
     # Apply the same guard to Anima, introduced in ai-toolkit PR #860.
     if _train_type(ds) == 'anima' and not _aitoolkit_supports_anima():
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support Anima yet (anima arch missing) - "
-            "update it (git pull) before training an Anima LoRA.")
+            "update it (git pull) before training an Anima LoRA.", 'training_toolkit_outdated')
     _assert_qwenimage21_ready(launch_fam)
     if (_optimizer_eff(launch_view) == 'automagic3'
             and not _aitoolkit_supports_automagic3()):
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support Automagic3 yet - update it (git pull) "
-            "or choose another optimizer before training.")
+            "or choose another optimizer before training.", 'training_toolkit_outdated')
     # Slider mode (Beta) : the modern `concept_slider` trainer is an ai-toolkit
     # EXTENSION — an older install would crash at job boot on the unknown process
     # type. Refuse early with the fix, like the krea2/flux2klein arch guards.
     if slider_mode_enabled(ds) and not _aitoolkit_supports_concept_slider():
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't ship the concept_slider trainer - "
-            "update it (git pull) before training a Slider LoRA.")
+            "update it (git pull) before training a Slider LoRA.", 'training_toolkit_outdated')
     # Reject another dataset with the same trigger/base/recipe run folder before
     # persisting or launching. Name the conflict so the user can change a trigger.
     clash = find_run_collision(user_id, dataset_id, base_model=base_model,
                                variant=variant)
     if clash:
-        raise ValueError(
+        raise TrainingRefusal(
             f"training collision: dataset '{clash.name}' (#{clash.id}) already uses "
             f"the same trigger '{ds.trigger_word}' on the same base - they would write "
-            f"to the same folder. Change the trigger_word of one of the two before training.")
+            f"to the same folder. Change the trigger_word of one of the two before training.",
+            'training_run_collision')
     return ds, base_model, variant, launch_fam, recipe, launch_view, eff_vae, eff_te
 
 
@@ -8672,7 +8777,7 @@ def _lt_prepare_job(user_id, dataset_id, ds, launch_fam, variant, base_model,
         and _bridge_probe.get('aitoolkit_revision'))
     if _state_bridge_required and not _bridge_candidate:
         reasons = '; '.join(_bridge_probe.get('reasons') or ())
-        raise ValueError(
+        raise _ResumeRefusal(
             'full-state resume is unavailable for this ai-toolkit installation'
             + (f': {reasons}' if reasons else
                ' because its revision/lifecycle cannot be verified'))
@@ -8704,7 +8809,7 @@ def _lt_prepare_job(user_id, dataset_id, ds, launch_fam, variant, base_model,
             )
         except Exception as exc:
             if _state_bridge_required:
-                raise ValueError(
+                raise _ResumeRefusal(
                     f'full-state resume model pinning could not be established: {exc}'
                 ) from exc
             logger.warning(
@@ -8726,7 +8831,7 @@ def _lt_prepare_job(user_id, dataset_id, ds, launch_fam, variant, base_model,
             )
         except Exception as exc:
             if _state_bridge_required:
-                raise ValueError(
+                raise _ResumeRefusal(
                     f'full-state resume model pinning could not be established: {exc}'
                 ) from exc
             logger.warning(
@@ -9008,7 +9113,8 @@ def _lt_spawn_transaction(ds, user_id, dataset_id, steps, masked, launch_fam,
                 logger.exception(
                     'could not clear partial pre-spawn training identity')
             if isinstance(e, (FileNotFoundError, OSError)):
-                raise ValueError(f"could not start training: {e}") from e
+                raise TrainingRefusal(f"could not start training: {e}",
+                                      'training_start_failed') from e
             raise
         # Popen success is the irreversible launch boundary.  From this point on,
         # no persistence failure may escape to continue_training(), whose
@@ -9140,14 +9246,21 @@ def launch_training(user_id, dataset_id, steps: int | None = None, check_caption
             'run_token': run_token}
 
 
+class _ResumeRefusal(TrainingRefusal):
+    """A continuation refused for its checkpoint or resume contract: one cause."""
+
+    def __init__(self, message):
+        super().__init__(message, 'training_resume_unavailable')
+
+
 def _validate_resume_contract(resume_mode, state_bundle_id):
     mode = str(resume_mode or '').strip().lower()
     if mode not in ('weights_only', 'full_state'):
-        raise ValueError("resume_mode must be 'weights_only' or 'full_state'")
+        raise _ResumeRefusal("resume_mode must be 'weights_only' or 'full_state'")
     if mode == 'full_state' and not state_bundle_id:
-        raise ValueError('full-state resume requires state_bundle_id')
+        raise _ResumeRefusal('full-state resume requires state_bundle_id')
     if mode == 'weights_only' and state_bundle_id is not None:
-        raise ValueError(
+        raise _ResumeRefusal(
             'state_bundle_id is only valid with resume_mode=full_state')
     return mode
 
@@ -9160,7 +9273,7 @@ def _exact_resume_identity(ds, user_id, dataset_id, base, family, variant,
     probe = aitoolkit_state_bridge.probe(_aitoolkit_dir())
     if not probe.get('supported') or not probe.get('aitoolkit_revision'):
         reasons = '; '.join(probe.get('reasons') or ())
-        raise ValueError(
+        raise _ResumeRefusal(
             'full-state resume is unavailable for this ai-toolkit installation'
             + (f': {reasons}' if reasons else
                ' because its revision/lifecycle cannot be verified'))
@@ -9186,7 +9299,7 @@ def _exact_resume_identity(ds, user_id, dataset_id, base, family, variant,
             python_path=_venv_python(),
         )
     except Exception as exc:
-        raise ValueError(
+        raise _ResumeRefusal(
             f'full-state resume compatibility could not be established: {exc}'
         ) from exc
     return identity, training_state_identity.compatibility_spec(identity), pins
@@ -9571,18 +9684,19 @@ def _seed_continuation_from(user_id, dataset_id, base, family, variant,
     trigger = _safe_trigger(ds)
     training_folder = _run_root(ds, base, family, variant)
     if not training_folder.is_dir():
-        raise ValueError('run folder missing - cannot seed the earlier checkpoint')
+        raise _ResumeRefusal('run folder missing - cannot seed the earlier checkpoint')
     dest = f'{training_folder}_superseded_{datetime.now().strftime("%Y%m%d-%H%M%S")}'
     try:
         os.rename(training_folder, dest)
     except OSError as e:
-        raise ValueError(f'could not set the later checkpoints aside ({e}) - close '
-                         f'anything using "{training_folder}" and retry')
+        raise TrainingRefusal(f'could not set the later checkpoints aside ({e}) - close '
+                              f'anything using "{training_folder}" and retry',
+                              'training_run_folder_locked')
     save_root = training_folder / f'lora_{trigger}'
     src = os.path.join(dest, f'lora_{trigger}', chosen_filename)
     if not os.path.isfile(src):
         os.rename(dest, training_folder)                    # roll back — never half-moved
-        raise ValueError('chosen checkpoint vanished before seeding')
+        raise _ResumeRefusal('chosen checkpoint vanished before seeding')
     save_root.mkdir(parents=True, exist_ok=True)
     seeded = save_root / chosen_filename
     shutil.copy2(src, seeded)
@@ -9610,7 +9724,7 @@ def _expected_resume_record(chosen, expected_record_id, dataset_id, family, base
             or record.dataset_id != dataset_id or record.source != 'local'
             or record.family != family or (record.base_model or '') != (base or '')
             or (record.variant or '') != (variant or '')):
-        raise ValueError('The selected checkpoint no longer belongs to this run. Refresh its checkpoints before continuing.')
+        raise _ResumeRefusal('The selected checkpoint no longer belongs to this run. Refresh its checkpoints before continuing.')
 
 
 def continue_training(user_id, dataset_id, extra_steps: int = 1000,
@@ -9633,7 +9747,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
     # dataset reads, archives or settings writes.
     resume_mode = _validate_resume_contract(resume_mode, state_bundle_id)
     if expected_record_id is not None and (type(expected_record_id) is not int or expected_record_id <= 0):
-        raise ValueError('expected_record_id must be a positive integer')
+        raise _ResumeRefusal('expected_record_id must be a positive integer')
     # Queue advancement calls this while the previous run's flag is still set
     # (so ComfyUI never grabs the GPU between jobs).  Only a *live* PID blocks;
     # a dead predecessor is precisely the normal queued-continue transition.
@@ -9673,11 +9787,12 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
     cloud_checkpoint = resolve_cloud_checkpoint(
         user_id, dataset_id, fam, base, var, expected_record_id, from_step)
     if cloud_checkpoint is not None and resume_mode != 'weights_only':
-        raise ValueError('Harvested cloud checkpoints support weights-only local continuation.')
+        raise _ResumeRefusal('Harvested cloud checkpoints support weights-only local continuation.')
     cks = ([cloud_checkpoint] if cloud_checkpoint is not None else
            list_checkpoints(user_id, dataset_id, base_model=base, family=fam, variant=var))
     if not cks:
-        raise ValueError("no checkpoint to resume for this base - run a training first")
+        raise TrainingRefusal("no checkpoint to resume for this base - run a training first",
+                              'training_resume_unavailable')
     latest = max(c['step'] for c in cks)
     # Which checkpoint to resume FROM. Default = the latest.
     # A specific step lets the user restart from an earlier, better epoch.
@@ -9689,11 +9804,11 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
         try:
             resume_step = int(from_step)
         except (TypeError, ValueError):
-            raise ValueError('from_step must be an integer step')
+            raise _ResumeRefusal('from_step must be an integer step')
         matches = [c for c in cks if c['step'] == resume_step]
         if not matches:
             avail = sorted({c['step'] for c in cks})
-            raise ValueError(
+            raise _ResumeRefusal(
                 f'no checkpoint at step {resume_step} for this run (available: {avail})')
         # Ties (a numbered save and the bare final at the same step): prefer the
         # numbered file — it carries a clean step and is never the run's live final.
@@ -9726,7 +9841,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
     _legacy_lokr_error = legacy_lokr_resume_error(
         _parent_geometry, getattr(ds, 'train_settings', None))
     if _legacy_lokr_error:
-        raise ValueError(_legacy_lokr_error)
+        raise _ResumeRefusal(_legacy_lokr_error)
     _live_geometry = launch_settings_snapshot(ds, fam)
     _conflict = describe_geometry_conflict(
         _parent_geometry,
@@ -9737,7 +9852,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
         conv=_live_geometry.get('conv'),
         conv_alpha=_live_geometry.get('conv_alpha'))
     if _conflict:
-        raise ValueError(_conflict)
+        raise _ResumeRefusal(_conflict)
     try:
         extra = max(100, int(extra_steps))
     except (TypeError, ValueError):
@@ -9756,7 +9871,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
             or 'timestep_type' in override_patch
             or 'save_every' in override_patch
             or 'sample_every' in override_patch):
-        raise ValueError(
+        raise _ResumeRefusal(
             'full-state resume cannot change learning rate, timestep type, '
             'save cadence or sample cadence; '
             'keep the original trajectory or choose weights-only resume')
@@ -9770,7 +9885,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
         from . import training_state_bundle
         advertised = (chosen.get('resume_state') or {}).get('bundle_id')
         if advertised != state_bundle_id:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'the selected state bundle does not belong to this checkpoint')
         identity, expected, exact_model_pins = _exact_resume_identity(
             ds, user_id, dataset_id, base, fam, var, target_steps, masked)
@@ -9781,15 +9896,15 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
             exact_inspection = training_state_bundle.verify_bundle(
                 save_root, state_bundle_id, expected=expected)
         except training_state_bundle.IncompatibleBundleError as exc:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'full-state bundle is incompatible with the current training '
                 f'context ({exc.reason}); choose weights-only resume') from exc
         except training_state_bundle.InvalidBundleError as exc:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'full-state bundle is missing or corrupt '
                 f'({exc.reason}); choose weights-only resume') from exc
         if exact_inspection.completed_step != resume_step:
-            raise ValueError(
+            raise _ResumeRefusal(
                 'the selected state bundle does not belong to this checkpoint')
     # Resolve the LR factor (½/⅒) against THIS run's current effective settings into
     # an absolute learning_rate, refusing loudly on a Prodigy run BEFORE any side
@@ -9875,7 +9990,7 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
                         launch_allow_unverified, training_mode,
                         _PERSISTED, _PERSISTED, None)
                     if (resolved[1] or '', resolved[2], resolved[3]) != (base or '', var, fam):
-                        raise ValueError('the cloud checkpoint no longer matches the resolved local training recipe')
+                        raise _ResumeRefusal('the cloud checkpoint no longer matches the resolved local training recipe')
                     from .cloud_local_continuation import seed_cloud_checkpoint
                     archived = seed_cloud_checkpoint(
                         user_id, dataset_id, fam, base, var, chosen)
@@ -10029,23 +10144,23 @@ def assert_trainable(dataset_id, train_type=None, allow_caption_mismatch=False,
         # Physical impossibility: an empty substrate leaves nothing to denoise —
         # never waivable by the readiness ack.
         if kept == 0:
-            raise ValueError(
+            raise TrainingRefusal(
                 'slider training needs a few images as a denoising substrate — '
-                'none are kept')
+                'none are kept', 'training_no_images')
         # Below the substrate floor is a QUALITY guard-rail: the explicit ack
         # (allow_not_ready) lets a thin experiment through.
         if kept < floor and not allow_not_ready:
-            raise ValueError(
+            raise TrainingRefusal(
                 f'NOT_READY: only {kept} kept image(s) — slider training still '
                 f'needs at least {floor} as a denoising substrate. '
-                'Continue anyway to train with too few.')
+                'Continue anyway to train with too few.', 'training_too_few_images')
         # The prompt pair is a physical requirement (no direction to learn) —
         # never waivable, even with the readiness ack.
         sc = _slider_settings(ds_)
         if not (sc.get('positive') or '').strip() or not (sc.get('negative') or '').strip():
-            raise ValueError(
+            raise TrainingRefusal(
                 'slider mode needs both a positive and a negative prompt — '
-                'they define the two ends of the slider')
+                'they define the two ends of the slider', 'training_slider_prompts')
         return
     # Effective family drives the per-family image floor (the readiness blocker).
     # Resolve it up here so the floor guard runs before the caption guards below —
@@ -10057,73 +10172,90 @@ def assert_trainable(dataset_id, train_type=None, allow_caption_mismatch=False,
     label = _FAMILY_LABEL.get(ttype, ttype)
     # Physical impossibility: an empty dataset can't train (never waivable).
     if kept == 0:
-        raise ValueError('no kept images — keep at least a few before training')
+        raise TrainingRefusal('no kept images — keep at least a few before training',
+                              'training_no_images')
     # Below the per-family floor is a QUALITY guard-rail (the readiness blocker):
     # waivable by the explicit « Continue anyway » ack, refused otherwise.
     if kept < floor and not allow_not_ready:
-        raise ValueError(
+        raise TrainingRefusal(
             f'NOT_READY: only {kept} kept image(s) — the minimum for a {label} LoRA '
-            f'is {floor}. Continue anyway to train with too few (expect overfitting).')
+            f'is {floor}. Continue anyway to train with too few (expect overfitting).',
+            'training_too_few_images')
     style = fds.is_style(ds_)
     missing = kept_uncaptioned_count(dataset_id)
     if missing and not allow_uncaptioned:
         policy = ('Style captions must describe the visible content of every image'
                   if style else 'Captions are strongly recommended')
-        raise ValueError(
+        raise TrainingRefusal(
             f"UNCAPTIONED: {missing} kept image(s) have no caption (including whitespace). "
-            f"{policy} — confirm explicitly to train anyway.")
+            f"{policy} — confirm explicitly to train anyway.", 'training_uncaptioned')
     if style and not allow_caption_quality:
         quality = style_caption_quality(dataset_id)
         if quality['issues']:
-            raise ValueError('CAPTION_QUALITY: ' + ' '.join(quality['issues']) +
-                             ' Re-caption the dataset, or confirm explicitly to train anyway.')
+            raise TrainingRefusal('CAPTION_QUALITY: ' + ' '.join(quality['issues']) +
+                                  ' Re-caption the dataset, or confirm explicitly to train anyway.',
+                                  'training_caption_quality')
     if allow_caption_mismatch:
         return
+    mismatch = caption_form_mismatch(dataset_id, ttype, ds_)
+    if mismatch:
+        raise TrainingRefusal(f'MISMATCH_CAPTION: {mismatch}', 'training_caption_form')
+
+
+def caption_form_mismatch(dataset_id, ttype, ds_=None) -> str | None:
+    """Why the kept captions do not have the form `ttype` is prompted with, or None.
+
+    One sentence for both places that ask: the launch guard (assert_trainable,
+    confirmable MISMATCH_CAPTION) and the preflight, so the readiness check
+    names it BEFORE Train is pressed instead of only after."""
     # Use the already-resolved family to check caption form: SDXL expects booru
     # tags and Z-Image prose. A None expected form denotes a hybrid family and
     # accepts both without reporting a mismatch.
     expected = _EXPECTED_CAPTION_FORM.get(ttype, 'prose')
     if expected is None:
-        return
+        return None
+    label = _FAMILY_LABEL.get(ttype, ttype)
     from .face_variations import caption_style
     caps = (FaceDatasetImage.query
             .filter_by(dataset_id=dataset_id, status='keep')
             .filter(FaceDatasetImage.caption.isnot(None)).all())
     sample = [c.caption for c in caps if c.caption and c.caption.strip()][:12]
-    if sample:
-        booru_n = sum(1 for s in sample if caption_style(s) == 'booru')
-        actual = 'booru' if booru_n * 2 >= len(sample) else 'prose'   # vote majoritaire
-        if actual != expected:
-            if expected == 'booru':
-                # A CONCEPT dataset cannot follow the usual advice. Its captions
-                # come from _caption_concept, which has no booru variant and does
-                # not even take a `mode`, and the prose/booru selector is hidden
-                # on conceptual datasets — so "re-caption in 'Booru tags' mode"
-                # names a mode the user cannot reach from anywhere. Sending
-                # someone hunting for it is worse than the refusal itself.
-                # (Style datasets are fine: caption_prompt_for_style IS
-                # mode-aware, and an SDXL style dataset already defaults to
-                # booru, so it never lands here.)
-                if fds.is_concept(ds_):
-                    raise ValueError(
-                        "MISMATCH_CAPTION: this SDXL dataset has PROSE captions, but a booru "
-                        "model (bigLove type) is prompted with tags. Concept captions are only "
-                        "produced as prose today — there is no 'Booru tags' mode to switch to "
-                        "on a concept dataset. Either train this concept on a prose family "
-                        "(Z-Image, Krea 2, FLUX.1, FLUX.2 Klein, Anima), or force the training "
-                        "and expect the quality loss a booru-native base takes from prose.")
-                raise ValueError(
-                    "MISMATCH_CAPTION: this SDXL dataset has PROSE captions, but a booru "
-                    "model (bigLove type) is prompted with tags. Re-caption in 'Booru tags' mode "
-                    "before training, or force the training.")
-            # `label`, not a hard-coded "Z-Image": this branch fires for EVERY
-            # prose family (Krea 2, FLUX.1, FLUX.2 Klein…), and telling a Klein
-            # user they have a Z-Image dataset is the same disease as the anima
-            # bug above — a claim frozen into a string where the truth is
-            # per-family. `label` was already resolved for the image floor.
-            raise ValueError(
-                f"MISMATCH_CAPTION: this {label} dataset has booru TAG captions, but {label} "
-                "expects prose. Re-caption in 'Prose' mode, or force the training.")
+    if not sample:
+        return None
+    booru_n = sum(1 for s in sample if caption_style(s) == 'booru')
+    actual = 'booru' if booru_n * 2 >= len(sample) else 'prose'   # vote majoritaire
+    if actual == expected:
+        return None
+    if expected == 'booru':
+        # A CONCEPT dataset cannot follow the usual advice. Its captions
+        # come from _caption_concept, which has no booru variant and does
+        # not even take a `mode`, and the prose/booru selector is hidden
+        # on conceptual datasets — so "re-caption in 'Booru tags' mode"
+        # names a mode the user cannot reach from anywhere. Sending
+        # someone hunting for it is worse than the refusal itself.
+        # (Style datasets are fine: caption_prompt_for_style IS
+        # mode-aware, and an SDXL style dataset already defaults to
+        # booru, so it never lands here.)
+        if ds_ is None:
+            ds_ = db.session.get(FaceDataset, dataset_id)
+        if fds.is_concept(ds_):
+            return ("this SDXL dataset has PROSE captions, but a booru "
+                    "model (bigLove type) is prompted with tags. Concept captions are only "
+                    "produced as prose today — there is no 'Booru tags' mode to switch to "
+                    "on a concept dataset. Either train this concept on a prose family "
+                    "(Z-Image, Krea 2, FLUX.1, FLUX.2 Klein, Anima), or force the training "
+                    "and expect the quality loss a booru-native base takes from prose.")
+        return ("this SDXL dataset has PROSE captions, but a booru "
+                "model (bigLove type) is prompted with tags. Re-caption in 'Booru tags' mode "
+                "(Captions section, the selector beside 'Caption the kept ones') before training, or force the training.")
+    # `label`, not a hard-coded "Z-Image": this branch fires for EVERY
+    # prose family (Krea 2, FLUX.1, FLUX.2 Klein…), and telling a Klein
+    # user they have a Z-Image dataset is the same disease as the anima
+    # bug above — a claim frozen into a string where the truth is
+    # per-family.
+    return (f"this {label} dataset has booru TAG captions, but {label} "
+            "expects prose. Re-caption in 'Prose' mode (Captions section, the "
+            "selector beside 'Caption the kept ones'), or force the training.")
 
 
 def _assert_no_vision_pass_on_gpu():
@@ -10887,17 +11019,22 @@ def enqueue_training(user_id, dataset_id, extra_steps=None,
     if extra_steps is None and base and ttype == 'zimage':
         from .zimage_convert import is_converted
         if not is_converted(base):
-            raise ValueError('custom base not converted - prepare it first (button "Convert base")')
+            raise TrainingRefusal('custom base not converted - prepare it first (button "Convert base")',
+                                  'training_base_unavailable')
     # Allowlist SDXL basenames; explicit absolute Custom weights paths use preflight validation.
     if base and ttype == 'sdxl' and not _is_custom_weights(base) and base not in _sdxl_base_choices():
-        raise ValueError('unknown SDXL checkpoint')
+        raise TrainingRefusal(
+            'the selected SDXL checkpoint is not in any ComfyUI checkpoints folder any '
+            'more - choose another base checkpoint, or put the file back',
+            'training_base_unavailable')
     # Apply the same SDXL-only custom VAE/TE validation, persistence and preflight
     # as launch so queued jobs cannot later fail on unsupported or missing paths.
     _q_prov_vae = vae_path is not _PERSISTED and (vae_path or '').strip()
     _q_prov_te = te_path is not _PERSISTED and (te_path or '').strip()
     if ttype not in VAE_TE_OVERRIDE_FAMILIES:
         if _q_prov_vae or _q_prov_te:
-            raise ValueError('VAE / text-encoder overrides are SDXL-only')
+            raise TrainingRefusal('VAE / text-encoder overrides are SDXL-only',
+                                  'training_recipe_invalid')
         eff_vae = eff_te = None
     else:
         eff_vae = (ds.train_vae_path if vae_path is _PERSISTED
@@ -10914,30 +11051,31 @@ def enqueue_training(user_id, dataset_id, extra_steps=None,
     fds.db.session.commit()
     # Require krea2 support before enqueue, as at launch, to prevent legacy-SD fallback.
     if ttype == 'krea' and not _aitoolkit_supports_krea():
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support Krea 2 yet (krea2 arch missing) - "
-            "update it (git pull) before queuing a Krea LoRA.")
+            "update it (git pull) before queuing a Krea LoRA.", 'training_toolkit_outdated')
     # Apply the same Klein extension guard as at launch.
     if ttype == 'flux2klein' and not _aitoolkit_supports_flux2klein():
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support FLUX.2 Klein yet (flux2_klein arch missing) - "
-            "update it (git pull) before queuing a FLUX.2 Klein LoRA.")
+            "update it (git pull) before queuing a FLUX.2 Klein LoRA.", 'training_toolkit_outdated')
     # Apply the same Anima extension guard as at launch.
     if ttype == 'anima' and not _aitoolkit_supports_anima():
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support Anima yet (anima arch missing) - "
-            "update it (git pull) before queuing an Anima LoRA.")
+            "update it (git pull) before queuing an Anima LoRA.", 'training_toolkit_outdated')
     _assert_qwenimage21_ready(ttype)
     if (_optimizer_eff(queue_view) == 'automagic3'
             and not _aitoolkit_supports_automagic3()):
-        raise ValueError(
+        raise TrainingRefusal(
             "ai-toolkit doesn't support Automagic3 yet - update it (git pull) "
-            "or choose another optimizer before queuing.")
+            "or choose another optimizer before queuing.", 'training_toolkit_outdated')
     # Reject queued jobs that would share another dataset's trigger/base/recipe run directory.
     clash = find_run_collision(user_id, dataset_id, base_model=base, variant=var)
     if clash:
-        raise ValueError(f"training collision with '{clash.name}' (#{clash.id}): "
-                         f"same trigger + same base. Change the trigger_word before queuing.")
+        raise TrainingRefusal(f"training collision with '{clash.name}' (#{clash.id}): "
+                              f"same trigger + same base. Change the trigger_word before queuing.",
+                              'training_run_collision')
     # Snapshot the selected base/variant/type for delayed launch. not_before is
     # an ISO timestamp in server-local time; jobs remain queued until due, then
     # wait their turn if training is active. Store an absolute step target;
