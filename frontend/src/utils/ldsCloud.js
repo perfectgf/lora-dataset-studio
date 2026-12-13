@@ -1,10 +1,9 @@
 // Pure helpers of LDS Cloud (pages/LdsCloudPage.jsx): plain JS so node --test imports them.
 
 export const BASE = '/api/lds-cloud'   // the core routes; /key saves the vast.ai key as VAST_API_KEY
-// LDS Cloud's referral mention, the maintainer's pending decision. The app's one mention is the
-// disclosure under "Create my vast.ai account", shown only when this is on (then also list the page
-// in vastReferral.test.js SIGNUP_SURFACES). The docs' one mention is the referral sentence on its
-// own line in docs/guide/vast.md: keep it with the mention, delete it without.
+// The disclosure under "Create my vast.ai account" stays off. Turning it on also lists this page in
+// vastReferral.test.js SIGNUP_SURFACES. The docs' one mention is the referral sentence on its own
+// line in docs/guide/vast.md.
 export const SIGNUP_DISCLOSURE = false
 export const LOW_CREDIT = 2            // dollars: below this, renting would stop almost at once
 export const FAST_POLL_MS = 10_000     // while the machine starts and installs LDS

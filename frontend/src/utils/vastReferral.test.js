@@ -64,7 +64,7 @@ const LINK = 'components/common/VastLink.jsx'
 /* The two "create an account" moments of the product. */
 const SIGNUP_SURFACES = ['../../bundled/cloud_training/frontend/settings/CloudTrainingGroup.jsx',
   '../../bundled/cloud_training/frontend/setup/CloudSignupNote.jsx']
-// Pending maintainer decision: LDS Cloud's page joins SIGNUP_SURFACES when its SIGNUP_DISCLOSURE is on.
+// LDS Cloud's page joins SIGNUP_SURFACES only if its SIGNUP_DISCLOSURE is turned on.
 const CLOUD_PAGE = 'pages/LdsCloudPage.jsx'
 /* Every file that may import the referral module (build a URL), and every file
    that may render <VastLink>. Extend on purpose, never by accident. */

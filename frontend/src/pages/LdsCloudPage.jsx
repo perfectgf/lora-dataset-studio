@@ -45,7 +45,7 @@ function Step({ number, title, step, done, children }) {
 function Intro({ onNext }) {
   return <>
     <ul className="list-disc space-y-1.5 pl-5 text-content-muted">
-      <li>The whole studio on an RTX 4090 or 5090: datasets, captions, the LDS Studio and LoRA training, in your browser.</li>
+      <li>The whole studio on an RTX 4090 or 5090: datasets, captions, test renders and LoRA training, in your browser.</li>
       <li>About $0.45 to $0.55 per hour while the machine runs, plus its first downloads. You pay vast.ai directly, from prepaid credit (from $5, by card or crypto).</li>
       <li>Your work lives on the machine, and LDS saves it on this computer. <strong>Stop</strong> keeps everything and costs only the disk (about $1 a day). <strong>Destroy</strong> erases the machine: your next one gets your work, models and plugins back.</li>
     </ul>
