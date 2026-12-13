@@ -370,3 +370,41 @@ def test_the_computer_answers_each_waiting_file_with_its_own_token(monkeypatch):
     machine.posted.clear()
     worker.resolve_gated(machine)
     assert machine.posted[1] == ('/api/cloud-machine/hf-resolve', {'id': 'h1', 'error': hf_link.NO_TOKEN})
+
+
+def test_the_computer_answers_only_for_the_gated_files_lds_installs(monkeypatch):
+    """Whoever controls the rented machine can queue any URL. With its token, the computer would
+    then hand out a link to, or the content of, any file that token can read, private repositories
+    included. It answers only for what LDS asks: a gated training base's listing, the files AI
+    Toolkit reads from it (any revision) and, exactly, a gated core Setup download or companion."""
+    from app import setup_installer
+    hub = 'https://huggingface.co/'
+    gated = {'url': hub + 'org/gated-model/resolve/main/model.safetensors', 'gated': True,
+             'companions': ({'url': hub + 'org/gated-model/resolve/main/config.json', 'dest': ('x',)},)}
+    monkeypatch.setattr(setup_installer, '_MODEL_DOWNLOADS', {'gated_model': gated,
+                                                              'open_model': {'url': hub + 'org/open/resolve/main/a.safetensors'}})
+    allowed = [hub + 'api/models/krea/Krea-2-Turbo/revision/main',
+               hub + f'krea/Krea-2-Turbo/resolve/{COMMIT}/turbo.safetensors',
+               hub + f'black-forest-labs/FLUX.1-dev/resolve/{COMMIT}/transformer/model-00001-of-00003.safetensors',
+               gated['url'], gated['companions'][0]['url']]
+    refused = [hub + 'api/models/someone/private-repo/revision/main',
+               hub + 'someone/private-repo/resolve/main/weights.safetensors',
+               hub + 'krea/Krea-2-Turbo/resolve/main/notes.md',
+               hub + 'black-forest-labs/FLUX.1-dev/resolve/main/transformer_other/x.safetensors',
+               hub + 'org/gated-model/resolve/v2/model.safetensors',
+               hub + 'org/open/resolve/main/a.safetensors']
+    asked = []
+    monkeypatch.setattr(cfg, 'secret', lambda name: {'HF_TOKEN': 'hf-secret'}.get(name))
+    monkeypatch.setattr(hf_link, 'listing', lambda url, token: asked.append(url) or {'commit': COMMIT, 'files': []})
+    monkeypatch.setattr(hf_link, 'resolve', lambda url, token, inline=False: asked.append(url) or {'url': CDN})
+
+    class Queue(Machine):
+        def get_json(self, path, timeout=None):
+            return 200, {'ok': True, 'jobs': [{'id': f'j{i}', 'url': url, 'inline': True}
+                                              for i, url in enumerate(allowed + refused)]}
+
+    machine = Queue()
+    assert worker.resolve_gated(machine) == len(allowed + refused)
+    assert asked == allowed
+    errors = {body['id'] for _path, body in machine.posted if body.get('error') == worker.GATED_REFUSED}
+    assert errors == {f'j{i}' for i in range(len(allowed), len(allowed + refused))}

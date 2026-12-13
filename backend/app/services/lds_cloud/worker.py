@@ -221,9 +221,44 @@ def _hf_token():
     return (cfg.secret('HF_TOKEN') or cfg.secret('HF_CLOUD_TOKEN') or '').strip()
 
 
+GATED_REFUSED = 'LDS on your computer passes links only for the gated files LDS itself installs.'
+
+
+def _setup_gated_urls():
+    """The exact URLs the core's Setup asks this computer for (setup_installer._cloud_gated_url):
+    each gated download and each companion of one."""
+    from ... import setup_installer
+    urls = set()
+    for spec in setup_installer._MODEL_DOWNLOADS.values():
+        for item in (spec, *({**spec, **comp} for comp in spec.get('companions') or ())):
+            if item.get('gated') and isinstance(item.get('url'), str):
+                urls.add(item['url'])
+    return urls
+
+
+def _gated_allowed(url):
+    """Whether this computer answers `url` with its Hugging Face token. Whoever controls the
+    machine can queue any URL, and would otherwise get a link to, or the content of, any file the
+    token can read, private repositories included. Only what LDS itself asks for passes: the
+    listing of a gated training base, a file AI Toolkit reads from one (at any revision), and,
+    exactly, a gated download of the core's Setup or one of its companions."""
+    from . import hf as cloud_hf
+    if hf_link.is_listing(url):
+        return '/'.join(urllib.parse.urlsplit(str(url).strip()).path.split('/')[3:5]) in cloud_hf.TRAINING_BASES
+    try:
+        ref = hf_link.parse(url)
+    except hf_link.HfError:
+        return False
+    wanted = cloud_hf.TRAINING_BASES.get(ref['repo']) or ()
+    if any(ref['filename'] == w or (w.endswith('/') and ref['filename'].startswith(w)) for w in wanted):
+        return True
+    return url in _setup_gated_urls()
+
+
 def resolve_gated(link):
     """Answer each gated Hugging Face file waiting on the machine: the temporary link, read here
-    with the token that never leaves this computer. Returns how many were answered."""
+    with the token that never leaves this computer, only for the files LDS itself installs
+    (_gated_allowed). Returns how many were answered."""
     status_code, data = link.get_json('/api/cloud-machine/hf-queue')
     if status_code != 200 or not isinstance(data, dict):
         return 0
@@ -234,6 +269,9 @@ def resolve_gated(link):
     for job in jobs:
         url = job.get('url')
         try:
+            if not _gated_allowed(url):
+                log.warning('LDS Cloud: refused a Hugging Face file the machine asked for: LDS does not install it')
+                raise hf_link.HfError(GATED_REFUSED, 403)
             if hf_link.is_listing(url):        # the commit and files of a gated base, then each file
                 body = {'id': job['id'], **hf_link.listing(url, token)}
             else:
