@@ -84,6 +84,22 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-zz-caption-engine-ready', date: '2026-12-13',
+    title: 'Caption tells you what will run, and prepares what is missing',
+    blurb: 'A line under Caption names the vision engine that will run and says whether it is ready. When the Ollama vision model is missing, the first click downloads it with its progress and a Stop download button, then captions. Setup installs Ollama in one click, LDS starts LM Studio or Ollama when they are stopped, and a caption pass that cannot run says exactly what is missing.',
+    to: '/setup',
+  },
+  {
+    id: '2026-12-13-training-refusal-reason', date: '2026-12-13',
+    title: 'A training that cannot start says why, right under the button',
+    blurb: 'When Train the LoRA is refused, the reason now stays under the button instead of a passing message: pictures without captions, a base model that is not there, a disk that is too full, a trainer to update. The questions of the launch check are asked once, and Start anyway answers them.',
+  },
+  {
+    id: '2026-12-13-training-crash-cause', date: '2026-12-13',
+    title: 'A local training that crashes names its cause',
+    blurb: 'When a local run dies, LDS reads its log and names what happened, such as the GPU or the system running out of memory, a full disk, a refused or broken model download, or a missing package, with the phase the run had reached. The crash stays on screen until your next launch instead of disappearing after an hour.',
+  },
+  {
     id: '2026-12-07-plugin-access', date: '2026-12-07',
     title: 'Manage plugins with your LDS session',
     blurb: 'Install and update plugins without a separate administrator token, including over your local network or through Docker. Plugin changes use the same access controls as the rest of LDS.',
