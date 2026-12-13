@@ -161,3 +161,99 @@ def test_studio_offers_ideogram_and_its_options(client):
     response = client.get('/api/studio/ideogram/options')
     assert response.status_code == 200
     assert response.json['defaults']['steps'] == 12
+
+
+def test_loras_load_on_the_diffusion_model_and_the_magic_prompt_adapter_stays_alone():
+    loras = [{'filename': 'ideogram46/style.safetensors', 'strength': 0.8},
+             {'filename': 'ideogram46/detail.safetensors', 'strength': 1.0}]
+    options = ideo.normalize_options({'mode': 't2i'})
+    graph = build_ideogram46_workflow(assets=ASSETS, prompt='fox', seed=1, width=1024, height=1024,
+                                      options=options, loras=loras,
+                                      allowed_loras={item['filename'] for item in loras})
+    assert_links_resolve(graph)
+    assert {node['class_type'] for node in graph.values()} <= set(REQUIRED_NODES['ideogram46'])
+    assert graph['lora_0']['inputs'] == {'model': ['unet', 0], 'lora_name': 'ideogram46/style.safetensors',
+                                         'strength_model': 0.8}
+    assert graph['lora_1']['inputs']['model'] == ['lora_0', 0]
+    assert graph['guider']['inputs']['model'] == ['lora_1', 0]
+    # The magic prompt adapter only rewrites: text encoder branch, base model input.
+    assert graph['magic_prompt_lora']['inputs']['model'] == ['unet', 0]
+    assert graph['encode']['inputs']['clip'] == ['clip', 0]
+    with pytest.raises(ValueError):
+        build_ideogram46_workflow(assets=ASSETS, prompt='fox', seed=1, width=1024, height=1024,
+                                  options=options, loras=loras, allowed_loras=set())
+
+
+def test_the_caption_keeps_every_trigger_the_magic_prompt_dropped():
+    import re
+    from app.utils.trained_image_workflows import ensure_ideogram_triggers
+    options = ideo.normalize_options({'mode': 't2i'})
+    graph = build_ideogram46_workflow(assets=ASSETS, prompt='ohwx, mira, a fox', seed=1, width=1024,
+                                      height=1024, options=options, triggers=['ohwx', 'mira'])
+    assert_links_resolve(graph)
+    assert graph['magic_prompt']['inputs']['prompt'] == 'ohwx, mira, a fox'
+    guards = by_class(graph, 'RegexReplace')
+    assert len(guards) == 2
+    assert graph[IDEOGRAM_CAPTION_NODE]['inputs']['source'] == ['magic_prompt_trigger_1', 0]
+    assert graph['magic_prompt_trigger_0']['inputs']['string'] == ['magic_prompt', 0]
+    assert graph['encode']['inputs']['text'] == [IDEOGRAM_CAPTION_NODE, 0]
+
+    def run(text):  # what the two nodes do, in graph order (RegexReplace: re.sub, IGNORECASE)
+        for key in ('magic_prompt_trigger_0', 'magic_prompt_trigger_1'):
+            node = graph[key]['inputs']
+            text = re.sub(node['regex_pattern'], node['replace'], text, count=node['count'], flags=re.IGNORECASE)
+        return text
+    caption = '{"high_level_description":"A fox in snow","compositional_deconstruction":{"elements":[]}}'
+    assert run(caption) == ('{"high_level_description":"ohwx, mira, A fox in snow",'
+                            '"compositional_deconstruction":{"elements":[]}}')
+    kept = '{"high_level_description":"Mira and her ohwx fox","compositional_deconstruction":{}}'
+    assert run(kept) == kept
+    edit = '{"instruction_caption":{"high_level_instruction":"Make the sky pink"}}'
+    assert run(edit) == '{"instruction_caption":{"high_level_instruction":"ohwx, mira, Make the sky pink"}}'
+    assert run('a plain caption') == 'ohwx, mira, a plain caption'
+    assert ensure_ideogram_triggers(caption, ['ohwx', 'mira']) == run(caption)
+    # A replayed caption gets the same guarantee; As typed keeps the injected prompt.
+    replay = build_ideogram46_workflow(assets=ASSETS, prompt='x', seed=1, width=1024, height=1024,
+                                       options=options, caption=caption, triggers=['ohwx'])
+    assert replay['encode']['inputs']['text'].startswith('{"high_level_description":"ohwx, A fox')
+    typed = build_ideogram46_workflow(assets=ASSETS, prompt='ohwx, a fox', seed=1, width=1024, height=1024,
+                                      options=ideo.normalize_options({'magic_prompt': False}), triggers=['ohwx'])
+    assert typed['encode']['inputs']['text'] == 'ohwx, a fox' and not by_class(typed, 'RegexReplace')
+
+
+def test_a_cell_tests_its_checkpoint_with_the_stacked_loras_and_their_triggers(monkeypatch):
+    from app.services import trained_image_models
+    monkeypatch.setattr(trained_image_models, 'resolve_family_assets', lambda family, base=None: dict(ASSETS))
+    monkeypatch.setattr(studio, '_resolve_lora_abs_path', lambda name: None)
+    graph = studio._build_cell_workflow(
+        '1', 'ideogram46/mira-000500.safetensors', 0.75, 'a portrait', 7, None,
+        {'ideogram46/mira-000500.safetensors'}, width=1024, height=1024, train_type='ideogram46',
+        extra_loras=[{'filename': 'ideogram46/style.safetensors', 'strength': 1.0}],
+        trigger_word='mira', ideogram_options={'mode': 't2i'})
+    assert graph['lora_0']['inputs'] == {'model': ['unet', 0], 'strength_model': 0.75,
+                                         'lora_name': 'ideogram46/mira-000500.safetensors'}
+    assert graph['lora_1']['inputs']['lora_name'] == 'ideogram46/style.safetensors'
+    assert graph['guider']['inputs']['model'] == ['lora_1', 0]
+    assert graph['magic_prompt']['inputs']['prompt'] == 'mira, a portrait'
+    pattern = graph['magic_prompt_trigger_0']['inputs']['regex_pattern']
+    assert 'mira' in pattern
+
+
+def test_an_ideogram_lora_reads_as_ideogram_never_as_z_image(monkeypatch, tmp_path):
+    from app.services import lora_training as lt
+    from app.utils.comfyui import family_of_lora
+    toolkit = {f'diffusion_model.layers.{i}.{part}.lora_{ab}.weight' for i in range(2) for ab in 'AB'
+               for part in ('attention.qkv', 'attention.o', 'feed_forward.w1', 'adaln_modulation')}
+    kohya = {'lora_unet_layers_0_attention_o.lora_down.weight', 'lora_unet_layers_0_adaln_modulation.alpha'}
+    zimage = {'diffusion_model.layers.0.attention.to_out.0.lora_A.weight',
+              'diffusion_model.layers.0.adaLN_modulation.0.lora_A.weight'}
+    assert lt._lora_arch_from_keys(toolkit) == 'ideogram46'
+    assert lt._lora_arch_from_keys(kohya) == 'ideogram46'
+    assert lt._lora_arch_from_keys(zimage) == 'zimage'
+    assert lt._family_from_base_model_version('ideogram4') == 'ideogram46'
+    assert lt.lora_arch_conflicts('zimage', 'ideogram46') and not lt.lora_arch_conflicts('ideogram46', 'ideogram46')
+    assert family_of_lora('ideogram46\\style.safetensors') == 'ideogram46'
+    from app.services import comfy_model_paths
+    monkeypatch.setattr(lt, '_loras_root', lambda: str(tmp_path))
+    monkeypatch.setattr(comfy_model_paths, 'search_roots', lambda kind: [])
+    assert lt._lora_family_dirs('ideogram46') == [str(tmp_path / 'ideogram46')]

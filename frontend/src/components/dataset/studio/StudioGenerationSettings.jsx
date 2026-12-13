@@ -163,6 +163,12 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
   // config.krea_loras. Exclude lora_* trained characters because they are a test AXIS, mirroring
   // backend permanent_lora_candidates.
   const permCandidates = useMemo(() => {
+    // Ideogram 4.6's LoRAs come from its own pool (loras/ideogram46) in either payload.
+    if (isIdeogram) {
+      return (permanentLoras || []).map((l) => ({
+        filename: l.filename, displayName: l.displayName || l.label || basename(l.filename), triggerWord: l.triggerWord,
+      }));
+    }
     if (!isKrea) return [];
     if (permanentLoras != null) {
       return permanentLoras.map((l) => ({
@@ -172,7 +178,7 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
     return (config?.krea_loras || [])
       .filter((l) => !basename(l.filename).toLowerCase().startsWith('lora_'))
       .map((l) => ({ filename: l.filename, displayName: l.displayName || basename(l.filename), triggerWord: l.triggerWord }));
-  }, [isKrea, permanentLoras, config]);
+  }, [isKrea, isIdeogram, permanentLoras, config]);
 
   // Emit normalized snake_case /run settings, OMITTING empty values to preserve backend defaults.
   // onChange should be stable, such as parent setState, to avoid loops; include it in dependencies
@@ -211,6 +217,13 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
       if (alwaysOn.length) s.permanent_loras = alwaysOn;
       if (batched.length) s.batch_loras = batched;
     }
+    if (isIdeogram) {
+      // Same always-on stack as Krea: every cell, or a with/without axis when batched.
+      const alwaysOn = permStack.filter((e) => !e.batch).map(({ filename, strength }) => ({ filename, strength }));
+      const batched = permStack.filter((e) => e.batch).map(({ filename, strength }) => ({ filename, strength }));
+      if (alwaysOn.length) s.permanent_loras = alwaysOn;
+      if (batched.length) s.batch_loras = batched;
+    }
     if (isIdeogram && ideogramState) {
       const { problem: _problem, ...ideogramOptions } = ideogramState;
       s.ideogram_options = ideogramOptions;
@@ -224,6 +237,20 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
   return (
     <div className="flex flex-col gap-2">
       {isIdeogram && <IdeogramControls storageKey={k('ideogram_workspace')} onChange={setIdeogramState} />}
+      {isIdeogram && (
+        <StudioSection title="LoRAs" storageKey={k('sec_ideogram_loras')} anchorId="st-ideogram-loras">
+          <div data-help="studio.ideogram_loras">
+            <ZImageLoraConfig
+              loras={permCandidates}
+              onChange={setPermStack}
+              storageKey={k('perm')}
+              label="Ideogram 4.6 LoRAs (every image · ⚖ batch = tested as an axis)"
+              emptyHint="Put Ideogram 4 LoRAs (.safetensors) in ComfyUI's models/loras/ideogram46 folder."
+              batchToggle
+            />
+          </div>
+        </StudioSection>
+      )}
       {/*
        * FORMAT for all families: run SIZE, plus comparison's RATIO. Full Studio keeps ratio as an
        * AxisPickers test axis, so no picker here.

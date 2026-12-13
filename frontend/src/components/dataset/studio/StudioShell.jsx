@@ -53,6 +53,8 @@ export default function StudioShell({ preselectDataset = null, preselectFamily =
   // installations without alternatives need this most.
   const [baseNote, setBaseNote] = useState(null);
   const [generationCapabilities, setGenerationCapabilities] = useState(null);
+  // A family's always-on LoRA pool when the server sends it (Ideogram 4.6).
+  const [permanentLoras, setPermanentLoras] = useState(null);
   const [loadedFamily, setLoadedFamily] = useState(null);
   const [baseError, setBaseError] = useState(null);
   const [defaultModel, setDefaultModel] = useState(null);
@@ -60,7 +62,7 @@ export default function StudioShell({ preselectDataset = null, preselectFamily =
   const [modelRevision, setModelRevision] = useState(0);
   useEffect(() => {
     setBaseModels([]); setAxes(null); setModelDefaults(null); setBaseNote(null);
-    setGenerationCapabilities(null); setLoadedFamily(null); setBaseError(null);
+    setGenerationCapabilities(null); setLoadedFamily(null); setBaseError(null); setPermanentLoras(null);
     setDefaultModel(null);
     setGenerationReadiness(null);
     if (!runType) return undefined;
@@ -79,6 +81,7 @@ export default function StudioShell({ preselectDataset = null, preselectFamily =
         setModelDefaults(d.model_defaults || null);
         setBaseNote(d.base_note || null);
         setGenerationCapabilities(d.generation_capabilities || null);
+        setPermanentLoras(Array.isArray(d.permanent_loras) ? d.permanent_loras : null);
         setDefaultModel(d.default_model ?? null);
         setGenerationReadiness(d.generation_readiness || null);
         setLoadedFamily(runType);
@@ -136,6 +139,7 @@ export default function StudioShell({ preselectDataset = null, preselectFamily =
           initialBase={baseOnly && runType === (preselectFamily || 'zimage') ? preselectBase : null}
           modelDefaults={modelDefaults} runType={runType} baseNote={baseNote}
           generationCapabilities={generationCapabilities}
+          permanentLoras={permanentLoras}
           generationReadiness={generationReadiness}
           defaultModel={defaultModel}
           onRefreshModels={() => setModelRevision((revision) => revision + 1)}

@@ -11,6 +11,7 @@ https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_qwen_i
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -152,7 +153,7 @@ REQUIRED_NODES = {
                    'PreviewAny', 'CLIPTextEncode', 'KSamplerSelect', 'RandomNoise', 'BasicGuider',
                    'Ideogram4Scheduler', 'EmptyFlux2LatentImage', 'SamplerCustomAdvanced',
                    'VAEDecode', 'SaveImage', 'LoadImage', 'LoadImageMask', 'ReferenceMultiLatent',
-                   'Ideogram46Snapback'),
+                   'Ideogram46Snapback', 'LoraLoaderModelOnly', 'RegexReplace'),
 }
 # What the preflight reports when ComfyUI has Ideogram4Scheduler without the `alpha`
 # input of the 4.6 profile (ComfyUI before 0.48.0): an update, like a missing built-in node.
@@ -412,9 +413,34 @@ def ideogram_grid_size(width, height, megapixels=None):
     return tuple(min(IDEOGRAM_MAX_SIDE // 32 * 32, max(32, int(v) // 32 * 32)) for v in (width, height))
 
 
+def ideogram_trigger_guard(trigger):
+    """(pattern, replacement) that put `trigger` in a caption that lacks it.
+
+    Read with re.sub(pattern, replacement, caption, count=1, flags=re.IGNORECASE),
+    as ComfyUI's RegexReplace node reads them. A caption already holding the trigger
+    as a whole word stays as it is. Otherwise the trigger opens the caption's
+    high-level description (or instruction, for an edit) inside the magic prompt's
+    JSON, or the whole text when there is no such field."""
+    word = r'(?<![0-9A-Za-z])' + re.escape(trigger) + r'(?![0-9A-Za-z])'
+    pattern = (r'^(?![\s\S]*?' + word + r')'
+               r'((?:[\s\S]*?"high_level_(?:description|instruction)"\s*:\s*")?)')
+    spelled = json.dumps(trigger, ensure_ascii=False)[1:-1].replace('\\', '\\\\')
+    return pattern, r'\g<1>' + spelled + ', '
+
+
+def ensure_ideogram_triggers(caption, triggers):
+    """`caption` with every trigger in it, as the graph's RegexReplace nodes make it."""
+    text = str(caption)
+    for trigger in reversed(list(triggers or ())):
+        pattern, replacement = ideogram_trigger_guard(trigger)
+        text = re.sub(pattern, replacement, text, count=1, flags=re.IGNORECASE)
+    return text
+
+
 def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
                               images=(), snapback_reference=None, mask=None,
-                              caption=None, filename_prefix='LDS'):
+                              caption=None, loras=(), allowed_loras=(), triggers=(),
+                              filename_prefix='LDS'):
     """One Ideogram 4.6 cell, text to image or image edit.
 
     `assets` holds the server-resolved file names (diffusion_model, text_encoder,
@@ -424,6 +450,11 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
     from, `mask` a staged white-on-black picture of the areas that always keep the
     edit. `caption` replays the caption a finished picture used: the magic prompt
     does not run again and that exact text is sampled.
+    `loras` ([{filename, strength}], each in `allowed_loras`) load on the diffusion
+    model in order, after the build (LoraLoaderModelOnly); the magic prompt adapter
+    stays alone on the text encoder branch. `triggers` are the LoRA trigger words
+    the prompt carries: one RegexReplace per trigger puts back in the caption every
+    trigger the magic prompt dropped, before it is shown, kept and encoded.
     (width, height) is the sampled size: the canvas, or the edit's grid size."""
     unet = _safe_name(assets.get('diffusion_model'), 'Ideogram 4.6 model')
     text_encoder = _safe_name(assets.get('text_encoder'), 'Ideogram 4.6 text encoder')
@@ -433,19 +464,34 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
         raise ValueError('Import the image to edit')
     width, height = int(width), int(height)
     seed = int(seed) % 2**64
+    if not isinstance(loras, (list, tuple)):
+        raise ValueError('LoRAs must be a list')
+    triggers = [str(t).strip() for t in (triggers or ()) if str(t or '').strip()]
     graph = {
         'unet': {'class_type': 'UNETLoader', 'inputs': {'unet_name': unet, 'weight_dtype': 'default'}},
         'clip': {'class_type': 'CLIPLoader', 'inputs': {
             'clip_name': text_encoder, 'type': 'ideogram4', 'device': 'default'}},
         'vae': {'class_type': 'VAELoader', 'inputs': {'vae_name': vae}},
     }
+    model = ['unet', 0]
+    for index, item in enumerate(loras):
+        if not isinstance(item, dict):
+            raise ValueError('Invalid LoRA selection')
+        name = _safe_name(item.get('filename'), 'LoRA')
+        if name not in (allowed_loras or ()):
+            raise ValueError('Unknown LoRA for Ideogram 4.6')
+        key = f'lora_{index}'
+        graph[key] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {
+            'model': model, 'lora_name': name,
+            'strength_model': _number(item.get('strength'), 1.0, -2.0, 6.0, 'LoRA strength')}}
+        model = [key, 0]
     pictures = []
     for index, name in enumerate(images if edit else ()):
         key = f'image_{index + 1}'
         graph[key] = {'class_type': 'LoadImage', 'inputs': {'image': str(name)}}
         pictures.append([key, 0])
     if caption is not None:
-        text = str(caption)
+        text = ensure_ideogram_triggers(caption, triggers)
     elif options['magic_prompt']:
         graph['magic_prompt_lora'] = {'class_type': 'LoraLoader', 'inputs': {
             'model': ['unet', 0], 'clip': ['clip', 0],
@@ -459,8 +505,17 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
         for index, link in enumerate(pictures, 1):
             rewrite[f'images.image{index}'] = link
         graph['magic_prompt'] = {'class_type': 'Ideogram46MagicPrompt', 'inputs': rewrite}
+        written = ['magic_prompt', 0]
+        # Last trigger first: each one opens the description, so they read in order.
+        for index, trigger in enumerate(reversed(triggers)):
+            pattern, replacement = ideogram_trigger_guard(trigger)
+            key = f'magic_prompt_trigger_{index}'
+            graph[key] = {'class_type': 'RegexReplace', 'inputs': {
+                'string': written, 'regex_pattern': pattern, 'replace': replacement,
+                'case_insensitive': True, 'multiline': False, 'dotall': False, 'count': 1}}
+            written = [key, 0]
         # The caption the model really reads, kept by the Studio when the job finishes.
-        graph[IDEOGRAM_CAPTION_NODE] = {'class_type': 'PreviewAny', 'inputs': {'source': ['magic_prompt', 0]}}
+        graph[IDEOGRAM_CAPTION_NODE] = {'class_type': 'PreviewAny', 'inputs': {'source': written}}
         text = [IDEOGRAM_CAPTION_NODE, 0]
     else:
         text = str(prompt or '')
@@ -476,7 +531,7 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
         graph['latent'] = {'class_type': 'EmptyFlux2LatentImage', 'inputs': {
             'width': width, 'height': height, 'batch_size': 1}}
         latent = ['latent', 0]
-    graph['guider'] = {'class_type': 'BasicGuider', 'inputs': {'model': ['unet', 0], 'conditioning': conditioning}}
+    graph['guider'] = {'class_type': 'BasicGuider', 'inputs': {'model': model, 'conditioning': conditioning}}
     graph['sampler'] = {'class_type': 'KSamplerSelect', 'inputs': {'sampler_name': options['sampler']}}
     graph['noise'] = {'class_type': 'RandomNoise', 'inputs': {'noise_seed': seed}}
     graph['sigmas'] = {'class_type': 'Ideogram4Scheduler', 'inputs': {

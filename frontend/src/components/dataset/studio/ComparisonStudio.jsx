@@ -46,6 +46,7 @@ const NO_LORAS = [];
 export default function ComparisonStudio({ selection, baseOnly = false, baseModels = [], axes = null,
   modelDefaults = null, runType = 'zimage', baseNote = null,
   generationCapabilities = null, generationReadiness = null, defaultModel = null, settingsError = null,
+  permanentLoras = null,
   onRefreshModels = null, initialBase = null }) {
   const toast = useToast();
 
@@ -435,7 +436,7 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
           capabilities={generationCapabilities}
           cfgs={effectiveCfgs}
           storagePrefix={`${baseOnly ? 'studioGenBase' : 'studioGenComp'}_${runType}`}
-          permanentLoras={baseOnly ? NO_LORAS : null}
+          permanentLoras={runType === 'ideogram46' ? (permanentLoras || NO_LORAS) : baseOnly ? NO_LORAS : null}
           aspectPicker
           onChange={setGenSettings}
           onValidityChange={setGenerationProblem}

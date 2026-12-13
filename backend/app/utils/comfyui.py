@@ -1643,6 +1643,8 @@ def family_of_lora(filename: str) -> str | None:
         return 'anima'
     if low.startswith('qwenimage21/'):
         return 'qwenimage21'
+    if low.startswith('ideogram46/'):
+        return 'ideogram46'
     if low.startswith(('z image/', 'zimage/', 'z-image/')):
         return 'zimage'
     return None
