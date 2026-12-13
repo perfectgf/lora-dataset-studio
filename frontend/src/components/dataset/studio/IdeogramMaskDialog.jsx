@@ -1,7 +1,7 @@
 /**
  * The Ideogram 4.6 edit mask: paint, on the image being edited, the area to change (the
  * area to inpaint, or the areas the Snapback always keeps edited). It is the ✦ Repair brush (InpaintBrushEditor), with the same
- * size, erase and clear controls; the painted canvas leaves as a hard white-on-black PNG
+ * selection tools (MaskToolPicker), size, erase and clear controls; the painted canvas leaves as a hard white-on-black PNG
  * at the picture's own size (maskPngFromCanvas), stored like the workspace's images.
  */
 import { useRef, useState } from 'react';
@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { postForm } from '../../../api/fetchClient';
 import { useFocusTrap } from '../../../hooks/useFocusTrap';
 import InpaintBrushEditor, { maskPngFromCanvas } from '../../shared/InpaintBrushEditor';
+import MaskToolPicker from '../../shared/MaskToolPicker';
 
 /** The painted mask's data: URL as a PNG blob, decoded here without a request. */
 function pngBlob(dataUrl) {
@@ -21,6 +22,7 @@ export default function IdeogramMaskDialog({ src, onClose, onSaved }) {
   const canvasRef = useRef(null);
   const [brushSize, setBrushSize] = useState(48);
   const [eraser, setEraser] = useState(false);
+  const [tool, setTool] = useState('brush');
   const [painted, setPainted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -57,6 +59,7 @@ export default function IdeogramMaskDialog({ src, onClose, onSaved }) {
           className="ml-auto h-8 w-8 rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-40">×</button>
       </div>
       <div className="mb-2 flex flex-wrap items-center gap-2 text-[0.6875rem] text-white/70">
+        <MaskToolPicker tool={tool} onChange={setTool} disabled={busy} />
         <label className="flex items-center gap-1.5">
           Size
           <input type="range" min="8" max="120" step="2" value={brushSize} disabled={busy} aria-label="Brush size"
@@ -80,7 +83,8 @@ export default function IdeogramMaskDialog({ src, onClose, onSaved }) {
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center [container-type:size]">
         <InpaintBrushEditor src={src} alt="Image to edit" disabled={busy} eraser={eraser} brushCss={brushSize}
-          canvasRef={canvasRef} onDirty={setPainted} />
+          canvasRef={canvasRef} onDirty={setPainted}
+          tool={tool} onToolChange={setTool} onEraserChange={setEraser} onBrushSizeChange={setBrushSize} />
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         {error && <p role="alert" className="m-0 mr-auto rounded-lg border border-red-400/40 bg-red-500/10 px-3 py-1.5 text-[0.75rem] text-red-200">{error}</p>}
