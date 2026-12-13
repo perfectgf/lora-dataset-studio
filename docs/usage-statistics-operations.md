@@ -110,7 +110,7 @@ asked for the stop. A stop the plugin decided itself (runtime cap, freeze or
 upload-stall watchdog) is failed; older builds counted every stop as cancelled.
 A failed cloud run carries the class the Cloud Training plugin stamps on the run in
 the same commit as its status, from its own wording and the trainer and transport
-errors it recorded, never their text: no vast.ai offer (`cloud_no_offer`), rental
+errors it recorded, never their text: no GPU offer (`cloud_no_offer`), rental
 refused (`cloud_rental_refused`), dataset changed after the request
 (`cloud_dataset_changed`), LDS restarted before the pod existed
 (`cloud_app_restarted`), pod never ready (`cloud_pod_boot_failed`), pod lost
