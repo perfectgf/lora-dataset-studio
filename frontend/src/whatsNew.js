@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-zzzzz-lds-cloud-lost-rental-reply', date: '2026-12-13',
+    title: 'LDS Cloud finds your machine when the rental reply is lost',
+    blurb: "If vast.ai's reply to a rental never reaches LDS, LDS Cloud finds the new machine by its label and carries on with it. vast.ai retired the machine list this search used, so LDS said the rental was not confirmed even when the machine was running on your vast.ai account. LDS now reads vast.ai's current list.",
+    to: '/lds-cloud',
+  },
+  {
     id: '2026-12-13-zzz-ideogram-4-6-studio', date: '2026-12-13',
     title: '🔤 Ideogram 4.6 in the LDS Studio, with LoRAs and inpainting',
     blurb: "Choose Ideogram 4.6 as the model family to make type-heavy images whose words come out spelled right, or to change one thing in a picture while the rest stays as it was. It runs locally in ComfyUI. Text to image and Edit image start on the official settings: the magic prompt rewrites your prompt into the caption Ideogram 4.6 reads (As typed samples your text exactly), 12 Euler steps at 2 MP, and every sampling setting stays at hand. Edit image takes several reference images and a snapback pass that restores the pixels you did not ask to change. Paint a mask and Inpaint regenerates that area only: every pixel outside it stays exactly as it was, and Force sets how much of the area changes. Ideogram 4 LoRAs from Civitai load from models/loras/ideogram46, always on or tested like any checkpoint, and their trigger words reach the caption even through the magic prompt. Each result keeps the caption it was sampled from, ready to copy. Prepare it once from the LDS Studio: the INT8 build for 24 GB cards downloads after you accept its license on Hugging Face, and a BF16 build for 80 GB cards is optional. It needs ComfyUI 0.48.0 or newer.",
