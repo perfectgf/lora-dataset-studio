@@ -84,6 +84,24 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-zzzzzz-ideogram-extend-reframe', date: '2026-12-13',
+    title: 'Extend or reframe a picture with Ideogram 4.6',
+    blurb: 'In the Ideogram 4.6 workspace, Edit image now extends a picture: add pixels on any side, or grow it to a format, and describe what fills the new space. Every pixel of the picture stays as it was, apart from a thin strip where the new space blends in. Reframe recomposes it to the shape chosen in Format: the whole picture is kept, shrunk to fit a narrower shape, and the rest of the frame is drawn.',
+    to: '/studio',
+  },
+  {
+    id: '2026-12-13-zzzzz-ideogram-remix', date: '2026-12-13',
+    title: 'Remix a picture into variants with Ideogram 4.6',
+    blurb: 'Remix draws variants of a whole picture from your prompt. Strength sets how far each variant moves, from new details on the same layout to a loose take on it; the default keeps the composition. Each seed gives another variant, at the size of the picture.',
+    to: '/studio',
+  },
+  {
+    id: '2026-12-13-zzzz-ideogram-text-references', date: '2026-12-13',
+    title: 'Reference images in Ideogram 4.6 text to image',
+    blurb: 'Text to image takes reference images of a character, objects or a style, up to 50. Name them in the prompt and Ideogram 4.6 draws a new picture from them, at the format you chose. Dropping images on Text to image now adds references; Edit image stays one click away.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-13-zzz-ideogram-4-6-studio', date: '2026-12-13',
     title: '🔤 Ideogram 4.6 in the LDS Studio, with LoRAs and inpainting',
     blurb: "Choose Ideogram 4.6 as the model family to make type-heavy images whose words come out spelled right, or to change one thing in a picture while the rest stays as it was. It runs locally in ComfyUI. Text to image and Edit image start on the official settings: the magic prompt rewrites your prompt into the caption Ideogram 4.6 reads (As typed samples your text exactly), 12 Euler steps at 2 MP, and every sampling setting stays at hand. Edit image takes several reference images and a snapback pass that restores the pixels you did not ask to change. Paint a mask and Inpaint regenerates that area only: every pixel outside it stays exactly as it was, and Force sets how much of the area changes. Ideogram 4 LoRAs from Civitai load from models/loras/ideogram46, always on or tested like any checkpoint, and their trigger words reach the caption even through the magic prompt. Each result keeps the caption it was sampled from, ready to copy. Prepare it once from the LDS Studio: the INT8 build for 24 GB cards downloads after you accept its license on Hugging Face, and a BF16 build for 80 GB cards is optional. It needs ComfyUI 0.48.0 or newer.",

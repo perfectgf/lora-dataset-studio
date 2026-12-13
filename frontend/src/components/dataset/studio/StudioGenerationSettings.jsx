@@ -18,6 +18,7 @@ import LockableSlider from '../../shared/LockableSlider';
 import ZImageLoraConfig from '../../shared/ZImageLoraConfig';
 import StudioSection from './StudioSection';
 import IdeogramControls from './IdeogramControls';
+import { ideogramDimensions } from '../../../utils/ideogramResolution.js';
 import { MemberOptions } from '../../patreon/MemberPreviews.jsx';
 import { showsNegativePrompt } from '../../../utils/studioFamilySettings';
 import {
@@ -87,6 +88,8 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
   const isIdeogram = family === 'ideogram46' && !!capabilities?.ideogram;
   const [ideogramState, setIdeogramState] = useState(null);
   const ideogramEdit = isIdeogram && ideogramState?.mode === 'edit';
+  // Reframe draws into this Format: its canvas, when one format is chosen here.
+  const ideogramReframe = ideogramEdit && ideogramState?.operation === 'reframe';
   const problem = (isIdeogram && ideogramState?.problem) || '';
   useEffect(() => { onValidityChange?.(problem); }, [problem, onValidityChange]);
 
@@ -248,7 +251,9 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
 
   return (
     <div className="flex flex-col gap-2">
-      {isIdeogram && <IdeogramControls storageKey={k('ideogram_workspace')} onChange={setIdeogramState} />}
+      {isIdeogram && <IdeogramControls storageKey={k('ideogram_workspace')} onChange={setIdeogramState}
+        format={aspectPicker && aspect ? { key: aspect, size: ideogramDimensions(
+          STUDIO_ASPECTS.find((a) => a.key === aspect)?.ratio || aspect, resolutionTier, resolutionMultiplier) } : null} />}
       {isIdeogram && (
         <StudioSection title="LoRAs" storageKey={k('sec_ideogram_loras')} anchorId="st-ideogram-loras">
           <div data-help="studio.ideogram_loras">
@@ -314,8 +319,10 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
           multiplier={resolutionMultiplier} onMultiplierChange={setResolutionMultiplier} />
         <span className="normal-case tracking-normal text-[0.625rem] text-content-muted/70 -mt-0.5">
           {family === 'ideogram46'
-            ? `Ideogram 4.6 size: 1, 2 (official), 3 or 4 MP on a 32-pixel grid; 4 MP still keeps type crisp. ${ideogramEdit
-              ? 'Edit image does not use this size: the result keeps the size of the image to edit, or the Resize size set in the workspace.'
+            ? `Ideogram 4.6 size: 1, 2 (official), 3 or 4 MP on a 32-pixel grid; 4 MP still keeps type crisp. ${ideogramReframe
+              ? 'Reframe draws the picture into this shape and size.'
+              : ideogramEdit
+              ? 'Edit image does not use this size: the result keeps the size of the image to edit (Extend adds its margins), or the Resize size set in the workspace.'
               : 'The ratio sets the proportions.'}`
             : aspectPicker
             ? 'Output size — the ratio above sets the proportions. Standard ≈ 1 MP.'

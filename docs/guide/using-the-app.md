@@ -301,6 +301,8 @@ correctly, and for edits that change one thing in a picture and leave the rest.
 The **Image workspace** offers **Text to image** and **Edit image**. For text,
 put the words to print in quotes, say where they sit, and give hex codes
 instead of color names; two to four large words over a short line work best.
+Text to image can also draw from reference images, and Edit image changes,
+extends, reframes or remixes its picture (see the sections below).
 
 **Magic prompt** is on by default, as in ComfyUI's official templates: the
 Qwen3-VL 8B text encoder, with Ideogram's magic prompt adapter, rewrites your
@@ -346,7 +348,7 @@ change per run works better than three.
 every image to the megapixels you set, keeping its proportions. Images go on
 the 32-pixel grid the model needs. The result follows the image being edited:
 its own size with Keep size, the size you set with Resize. Format does not
-apply to edits.
+apply to edits, except Reframe.
 
 **Snapback** compares the edit with the original and restores every pixel
 that did not really change, so skin, hair and background stay as they were.
@@ -374,6 +376,46 @@ needed while Inpaint is on, since nothing outside the mask moves.
 
 Choose **Snapback mask** instead to edit the whole picture as before, with
 the painted areas always keeping the edit. **Clear** removes the mask.
+
+## Extend and reframe with Ideogram 4.6
+
+In **Edit image**, choose **Extend** to grow the frame of the image to edit.
+**Margins** adds the pixels you set on the top, bottom, left and right; it
+starts as a zoom out, with a quarter of the picture added on every side.
+**To format** grows the picture to a shape in one direction only, and the
+anchor grid says where the picture sits. Describe what fills the new space.
+The model draws it with the picture as its reference, and every pixel of the
+picture comes back exactly as it was, except a thin strip along each new side
+where the new space blends in. The result has the new size, up to 8192 pixels
+a side.
+
+Choose **Reframe** to recompose the picture to another shape: pick the shape
+and its size in **Format**, as for Text to image; with a format axis, each
+format gets its own reframe. The whole picture is kept: a shape narrower than
+the picture shrinks it to fit, then the rest of the frame is drawn, and the
+anchor grid says where the picture sits. Nothing is cropped; crop the result
+afterwards for a tighter frame.
+
+## Remix with Ideogram 4.6
+
+In **Edit image**, choose **Remix** to draw variants of the whole image.
+Describe the picture you want, often the prompt of the image itself, with any
+change. **Strength** sets how far each variant moves: lower keeps the layout,
+colors and shapes and changes the details, 0.6 (the default) keeps the
+composition and redraws the rest, and near 1 the image is only a loose
+starting point. The image starts the sampling without being a reference, so
+the variants really differ; each seed gives another one. The result keeps the
+size of the image, and only the first image is used.
+
+## Reference images in Ideogram 4.6 text to image
+
+In **Text to image**, **Reference images** takes up to 50 pictures of a
+character, objects or a style. Import them, drop them on the workspace or pick
+them **From Gallery**, and name them in the prompt ("the woman in image 1
+reading on a train", "in the style of image 2"). The magic prompt reads them,
+the model reads them as references, and the new picture is drawn on the canvas
+set in Format. Images dropped on Text to image become references; to edit a
+picture, switch to **Edit image** first.
 
 ## Use LoRAs with Ideogram 4.6
 

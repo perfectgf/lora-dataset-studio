@@ -14,13 +14,14 @@ def build(mode='t2i', **overrides):
     images = overrides.pop('images', ('lds_src.png', 'lds_ref_a.png', 'lds_ref_b.png') if mode == 'edit' else ())
     kwargs = {'snapback_reference': overrides.pop('snapback_reference', 'lds_src_original.png'),
               'mask': overrides.pop('mask', None), 'caption': overrides.pop('caption', None),
-              'source_size': overrides.pop('source_size', None)}
+              'source_size': overrides.pop('source_size', None), 'canvas': overrides.pop('canvas', None)}
+    size = overrides.pop('size', (1152, 1728))
     value = {'mode': mode, **overrides}
-    if mode == 'edit':
+    if mode == 'edit' or images:
         value.setdefault('references', [{'id': c * 64} for c in 'abc'[:len(images)]])
     options = ideo.normalize_options(value)
     return build_ideogram46_workflow(assets=ASSETS, prompt='A poster that says "OPEN"', seed=42,
-                                     width=1152, height=1728, options=options, images=images,
+                                     width=size[0], height=size[1], options=options, images=images,
                                      filename_prefix='LDS_test', **kwargs)
 
 
@@ -148,8 +149,15 @@ def test_sizes_stay_on_the_32_pixel_grid():
 
 @pytest.mark.parametrize('value', [
     {'mode': 'paint'}, {'steps': 0}, {'alpha': 3}, {'sampler': 'not_a_sampler'},
-    {'mode': 't2i', 'references': [{'id': 'a' * 64}]}, {'mode': 'edit'},
+    {'mode': 'edit'},
     {'mode': 'edit', 'references': [{'id': '../x'}]}, {'magic_prompt': 'yes'},
+    {'mode': 'edit', 'references': [{'id': 'a' * 64}], 'operation': 'outpaint'},
+    {'mode': 'edit', 'references': [{'id': 'a' * 64}], 'operation': 'extend'},
+    {'mode': 'edit', 'references': [{'id': 'a' * 64}], 'operation': 'extend', 'extend_left': 8193},
+    {'mode': 'edit', 'references': [{'id': 'a' * 64}], 'operation': 'extend', 'extend_left': 12.5},
+    {'mode': 'edit', 'references': [{'id': 'a' * 64}], 'operation': 'reframe', 'anchor': 'middle'},
+    {'mode': 'edit', 'references': [{'id': 'a' * 64}], 'operation': 'remix', 'remix_strength': 0},
+    {'mode': 'edit', 'references': [{'id': 'a' * 64}], 'operation': 'remix', 'remix_reference': 1},
 ])
 def test_invalid_options_are_refused(value):
     with pytest.raises(ValueError):
@@ -308,3 +316,179 @@ def test_inpaint_defaults_force_floor_and_the_replays_of_earlier_edits():
     assert ideo.comparison_identity(defaults)[-2:] == ['inpaint', 1.0]
     with pytest.raises(ValueError):
         ideo.normalize_options({'denoise': 0})
+
+
+EXTEND = {'operation': 'extend', 'extend_left': 256, 'extend_right': 256}
+
+
+def test_extend_samples_its_new_space_with_the_clean_picture_as_the_reference():
+    graph = build('edit', **EXTEND, canvas='lds_canvas_1600x1024.png', mask='lds_mask_1612x1030.png',
+                  snapback_reference='lds_canvas_1612x1030.png', source_size=(1612, 1030), size=(1600, 1024))
+    assert_links_resolve(graph)
+    assert {node['class_type'] for node in graph.values()} <= set(REQUIRED_NODES['ideogram46'])
+    # The clean picture and the references are the model's and the magic prompt's
+    # pictures, never the canvas with its new space.
+    loads = ['image_1', 'image_2', 'image_3']
+    reference = graph['reference']['inputs']
+    assert reference['vae'] == ['vae', 0]
+    assert [reference[f'images.image{i}'] for i in range(3)] == [[key, 0] for key in loads]
+    assert [graph['magic_prompt']['inputs'][f'images.image{i}'] for i in range(1, 4)] == [[key, 0] for key in loads]
+    # The canvas's own latents start the sampling and hold outside the mask.
+    assert graph['canvas']['inputs'] == {'image': 'lds_canvas_1600x1024.png'}
+    assert graph['inpaint_encode']['inputs'] == {'pixels': ['canvas', 0], 'vae': ['vae', 0]}
+    assert graph['inpaint_latent']['inputs'] == {'samples': ['inpaint_encode', 0], 'mask': ['inpaint_mask', 0]}
+    assert graph['sample']['inputs']['latent_image'] == ['inpaint_latent', 0]
+    assert graph['guider']['inputs']['conditioning'] == ['reference', 0]
+    # The new space is drawn from scratch: the whole schedule, whatever the inpaint force.
+    assert not by_class(graph, 'SplitSigmasDenoise') and graph['sample']['inputs']['sigmas'] == ['sigmas', 0]
+    assert build('edit', **EXTEND, denoise=0.3, canvas='c.png', mask='m.png')['sample']['inputs']['sigmas'] == ['sigmas', 0]
+    # Pasted on the full-size canvas through the mask: every pixel outside it stays.
+    paste = graph['inpaint_paste']['inputs']
+    assert graph['inpaint_source']['inputs']['image'] == 'lds_canvas_1612x1030.png'
+    assert graph['inpaint_scale']['inputs']['width'] == 1612 and graph['inpaint_scale']['inputs']['height'] == 1030
+    assert (paste['destination'], paste['source'], paste['mask']) == (
+        ['inpaint_source', 0], ['inpaint_scale', 0], ['inpaint_alpha', 0])
+    assert graph['save']['inputs']['images'] == ['inpaint_paste', 0]
+    assert not by_class(graph, 'Ideogram46Snapback')
+    with pytest.raises(ValueError):
+        build('edit', **EXTEND)
+
+
+def test_extend_canvas_keeps_the_picture_and_masks_its_new_space_with_an_overlap():
+    from PIL import Image
+    picture = Image.new('RGB', (64, 48))
+    picture.putdata([(x * 4, y * 5, (x + y) % 256) for y in range(48) for x in range(64)])
+    (size, box) = ideo.extend_layout(picture.size, {'extend_top': 0, 'extend_bottom': 16,
+                                                   'extend_left': 32, 'extend_right': 0})
+    assert size == (96, 64) and box == (32, 0, 64, 48)
+    canvas, mask = ideo.extend_canvas(picture, size, box, overlap=8)
+    assert canvas.size == mask.size == (96, 64)
+    # The picture's pixels, byte for byte; its edges continue outward.
+    assert canvas.crop((32, 0, 96, 48)).tobytes() == picture.tobytes()
+    assert canvas.getpixel((0, 10)) == picture.getpixel((0, 10))
+    assert canvas.getpixel((50, 63)) == picture.getpixel((18, 47))
+    # White on the new space and 8 pixels into the picture along the new sides only.
+    assert mask.getpixel((0, 0)) == mask.getpixel((39, 20)) == mask.getpixel((60, 40)) == 255
+    assert mask.getpixel((40, 0)) == mask.getpixel((95, 39)) == 0
+    with pytest.raises(ValueError):
+        ideo.extend_layout((8000, 100), {'extend_top': 0, 'extend_bottom': 0, 'extend_left': 100, 'extend_right': 100})
+
+
+def test_reframe_fits_the_whole_picture_inside_the_format_and_shrinks_it_for_a_narrower_one():
+    # 1:1 to 9:16 at 1 MP: the canvas is narrower than the picture, which shrinks to fit.
+    canvas = ideogram_dims('9:16', 'fast')
+    assert canvas == (768, 1376)
+    assert ideo.reframe_layout((1024, 1024), canvas, 'center') == (0, 304, 768, 768)
+    assert ideo.reframe_layout((1024, 1024), canvas, 'top') == (0, 0, 768, 768)
+    assert ideo.reframe_layout((1024, 1024), canvas, 'bottom-right') == (0, 608, 768, 768)
+    # A wider format keeps the height and draws the sides.
+    assert ideo.reframe_layout((1000, 1500), (1920, 1088), 'left') == (0, 0, 725, 1088)
+    with pytest.raises(ValueError):
+        ideo.reframe_layout((1024, 1024), (1440, 1440), 'center')
+    graph = build('edit', operation='reframe', anchor='top', canvas='lds_canvas_768x1376.png',
+                  mask='lds_mask_768x1376.png', snapback_reference='lds_canvas_768x1376.png',
+                  source_size=(768, 1376), size=(768, 1376))
+    assert graph['inpaint_encode']['inputs']['pixels'] == ['canvas', 0]
+    # Sampled at the canvas's own size: pasted on the very canvas, nothing scaled.
+    assert 'inpaint_scale' not in graph and 'inpaint_source' not in graph
+    assert graph['inpaint_paste']['inputs']['destination'] == ['canvas', 0]
+    assert graph['sigmas']['inputs']['width'] == 768 and graph['sigmas']['inputs']['height'] == 1376
+
+
+def test_remix_noises_the_whole_picture_to_its_strength_without_the_picture_as_reference():
+    graph = build('edit', operation='remix', remix_strength=0.5, source_size=(1000, 1500), size=(992, 1472))
+    assert_links_resolve(graph)
+    assert {node['class_type'] for node in graph.values()} <= set(REQUIRED_NODES['ideogram46'])
+    # The picture only starts the sampling: no reference, the magic prompt writes a
+    # text-to-image caption for the picture's shape.
+    assert not by_class(graph, 'ReferenceMultiLatent') and graph['guider']['inputs']['conditioning'] == ['encode', 0]
+    rewrite = graph['magic_prompt']['inputs']
+    assert not [key for key in rewrite if key.startswith('images.')]
+    assert (rewrite['width'], rewrite['height']) == (992, 1472)
+    assert graph['remix_encode']['inputs'] == {'pixels': ['image_1', 0], 'vae': ['vae', 0]}
+    assert graph['sample']['inputs']['latent_image'] == ['remix_encode', 0]
+    assert graph['remix_sigmas']['inputs'] == {'sigmas': ['sigmas', 0], 'denoise': 0.5}
+    assert graph['sample']['inputs']['sigmas'] == ['remix_sigmas', 1]
+    # The result keeps the picture's size, with no Snapback.
+    assert graph['remix_scale']['inputs']['width'] == 1000 and graph['remix_scale']['inputs']['height'] == 1500
+    assert graph['save']['inputs']['images'] == ['remix_scale', 0] and not by_class(graph, 'Ideogram46Snapback')
+    anchored = build('edit', operation='remix', remix_reference=True, remix_strength=0.02)
+    assert anchored['reference']['inputs']['images.image0'] == ['image_1', 0]
+    assert anchored['magic_prompt']['inputs']['images.image1'] == ['image_1', 0]
+    assert anchored['remix_sigmas']['inputs']['denoise'] == 1 / 12
+
+
+def test_text_to_image_reads_its_references_on_an_empty_canvas():
+    graph = build('t2i', images=('lds_ref_a.png', 'lds_ref_b.png'))
+    assert_links_resolve(graph)
+    reference = graph['reference']['inputs']
+    # Without its VAE the references would be ignored in silence.
+    assert reference['vae'] == ['vae', 0] and reference['positive'] == ['encode', 0]
+    assert [reference[f'images.image{i}'] for i in range(2)] == [['image_1', 0], ['image_2', 0]]
+    rewrite = graph['magic_prompt']['inputs']
+    assert [rewrite[f'images.image{i}'] for i in (1, 2)] == [['image_1', 0], ['image_2', 0]]
+    assert graph['guider']['inputs']['conditioning'] == ['reference', 0]
+    # The canvas of the format, never a reference's size.
+    assert graph['latent']['inputs'] == {'width': 1152, 'height': 1728, 'batch_size': 1}
+    assert graph['sample']['inputs']['latent_image'] == ['latent', 0]
+    assert not by_class(graph, 'Ideogram46Snapback') and not by_class(graph, 'SetLatentNoiseMask')
+    assert graph['save']['inputs']['images'] == ['decode', 0]
+
+
+def test_earlier_cells_replay_as_they_ran_and_the_operations_enter_their_identity():
+    stored = {'mode': 'edit', 'magic_prompt': True, 'references': [{'id': 'a' * 64}], 'mask': {'id': 'b' * 64},
+              'inpaint': True, 'denoise': 0.8, 'snapback': True}
+    options = ideo.normalize_options(stored)
+    assert options['operation'] == 'edit' and ideo.inpaints(options) and not ideo.fills(options)
+    # A copy stored before the operations: every key of its time, none of the new ones.
+    new_keys = {'operation', 'anchor', 'remix_strength', 'remix_reference', *ideo.EXTEND_SIDES}
+    legacy = {key: value for key, value in options.items() if key not in new_keys}
+    assert ideo.normalize_options(legacy) == options
+    assert ideo.comparison_identity(legacy) == ideo.comparison_identity(options) == [
+        'ideogram', 'edit', True, ['a' * 64], 'b' * 64, 'inpaint', 0.8]
+    assert ideo.fingerprint(legacy, 'p', 1, 1024, 1024) == ideo.fingerprint(options, 'p', 1, 1024, 1024)
+    t2i = ideo.normalize_options({'mode': 't2i', 'operation': 'remix'})
+    assert t2i['operation'] == 'edit' and ideo.comparison_identity(t2i) == ['ideogram', 't2i', True, [], None]
+    extend = ideo.normalize_options({**stored, **EXTEND})
+    assert extend['mask'] is None and ideo.fills(extend) and not ideo.inpaints(extend)
+    assert ideo.comparison_identity(extend)[-2:] == ['extend', [0, 0, 256, 256]]
+    remix = ideo.normalize_options({**stored, 'operation': 'remix'})
+    assert (remix['remix_strength'], remix['remix_reference']) == (0.6, False)
+    assert ideo.fingerprint(remix, 'p', 1, 1024, 1024) != ideo.fingerprint(options, 'p', 1, 1024, 1024)
+
+
+def test_extend_and_reframe_stage_their_canvas_and_keep_every_pixel_outside_the_mask(monkeypatch, tmp_path):
+    from PIL import Image, ImageChops
+    from app import config as cfg
+    from app.services import studio_pictures
+    monkeypatch.setattr(cfg, 'data_dir', lambda: tmp_path / 'data')
+    monkeypatch.setattr(cfg, 'comfyui_dir', lambda kind: str(tmp_path / 'input'))
+    (tmp_path / 'input').mkdir()
+    picture = Image.new('RGB', (1000, 700))
+    picture.putdata([((x * 7) % 256, (y * 3) % 256, (x ^ y) % 256) for y in range(700) for x in range(1000)])
+    import io
+    buffer = io.BytesIO()
+    picture.save(buffer, 'PNG')
+    picture_id = studio_pictures.import_picture('local', buffer.getvalue())['id']
+    options = ideo.normalize_options({'mode': 'edit', 'references': [{'id': picture_id}], **EXTEND}, 'local')
+    staged = ideo.staged_pictures('local', options)
+    assert staged['source_size'] == (1512, 700) and (staged['width'], staged['height']) == (1504, 672)
+    full = Image.open(tmp_path / 'input' / staged['snapback_reference'])
+    mask = Image.open(tmp_path / 'input' / staged['mask']).convert('L')
+    assert full.size == mask.size == (1512, 700)
+    assert Image.open(tmp_path / 'input' / staged['canvas']).size == (1504, 672)
+    assert full.crop((256, 0, 1256, 700)).tobytes() == picture.tobytes()
+    overlap = ideo.extend_overlap((1512, 700))
+    assert mask.crop((256 + overlap, 0, 1256 - overlap, 700)).getextrema() == (0, 0)
+    assert mask.crop((0, 0, 256 + overlap, 700)).getextrema() == (255, 255)
+    # The clean picture is the reference, at its grid size.
+    assert Image.open(tmp_path / 'input' / staged['images'][0]).size == (992, 672)
+    reframe = ideo.normalize_options({'mode': 'edit', 'references': [{'id': picture_id}],
+                                      'operation': 'reframe', 'anchor': 'left'}, 'local')
+    staged = ideo.staged_pictures('local', reframe, (1088, 1920))
+    assert staged['source_size'] == (1088, 1920) and staged['canvas'] == staged['snapback_reference']
+    canvas = Image.open(tmp_path / 'input' / staged['canvas'])
+    shrunk = picture.resize((1088, 762), Image.Resampling.LANCZOS)
+    top = (1920 - 762) // 2
+    assert ImageChops.difference(canvas.crop((0, top, 1088, top + 762)), shrunk).getbbox() is None
+

@@ -70,3 +70,17 @@
 .ideogram-force-row { display: flex; align-items: center; gap: 10px; }
 .ideogram-force-row input { flex: 1; accent-color: rgb(var(--accent)); }
 .ideogram-force-row output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: rgb(var(--content-muted)); }
+/* Edit image's operations, Extend's margins and the anchor grid of Extend and Reframe. */
+.ideogram-operation-switch { grid-template-columns: repeat(4,minmax(0,1fr)); margin-top: 8px; }
+.ideogram-operation-switch button { min-height: 34px; font-size: 11.5px; gap: 6px; }
+.ideogram-margins { grid-template-columns: repeat(auto-fit,minmax(min(100%,90px),1fr)); }
+.ideogram-extend-format { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-top: 10px; }
+.ideogram-extend-format > .ideogram-field { flex: 1 1 120px; }
+.ideogram-extend-format > .ideo-reference-hint { flex: 1 1 180px; margin: 0; }
+.ideogram-anchor { display: grid; grid-template-columns: repeat(3,28px); gap: 3px; padding: 4px; border: 1px solid rgb(var(--border)); border-radius: 8px; background: rgb(var(--bg-app)); width: max-content; }
+.ideogram-anchor button { width: 28px; height: 22px; display: grid; place-items: center; border-radius: 5px; border: 1px solid transparent; }
+.ideogram-anchor button > span { width: 8px; height: 8px; border-radius: 2px; background: rgb(var(--content-muted) / .45); }
+.ideogram-anchor button:hover > span { background: rgb(var(--content-muted)); }
+.ideogram-anchor button[aria-pressed=true] { border-color: rgb(var(--accent) / .65); background: rgb(var(--accent) / .1); }
+.ideogram-anchor button[aria-pressed=true] > span { width: 12px; height: 10px; background: rgb(var(--accent)); }
+.ideogram-anchor button:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
