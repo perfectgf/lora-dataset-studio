@@ -270,6 +270,72 @@ its settings stay untouched. Once ComfyUI is responding, **Cancel** the paused
 batch and resume it from Studio. That makes the next prompt an explicit choice,
 never an automatic continuation.
 
+## Generate and edit with Ideogram 4.6
+
+In the LDS Studio, with no LoRA selected, choose the
+**Ideogram 4.6** model family. It runs Ideogram's open 4.6 Dev weights locally
+in ComfyUI. It is built for type-heavy images whose words must be spelled
+correctly, and for edits that change one thing in a picture and leave the rest.
+
+The **Image workspace** offers **Text to image** and **Edit image**. For text,
+put the words to print in quotes, say where they sit, and give hex codes
+instead of color names; two to four large words over a short line work best.
+
+**Magic prompt** is on by default, as in ComfyUI's official templates: the
+Qwen3-VL 8B text encoder, with Ideogram's magic prompt adapter, rewrites your
+prompt into the JSON caption Ideogram 4.6 was trained on. **As typed** samples
+your text exactly, for a literal copy, hex codes or a JSON caption you wrote.
+Each result shows the caption it was sampled from under **Caption used**, with
+**Copy caption**: paste it with As typed to sample the same caption again. The
+rewriter samples too, so the same seed alone does not bring back the same
+picture. **Magic prompt settings** sets its seed (empty follows the image's
+seed), temperature (0 is greedy), top K, top P and maximum length.
+
+**Sampling** starts on the official 4.6 profile: 12 steps, euler, mu 1.25,
+std 2.25 and alpha 0.25, with no CFG and no negative prompt. The seed and the
+number of images come from the launch controls. **Format** sets the Text to
+image size: 1, 2, 3 or 4 MP on a 32-pixel grid. 2 MP is the official size;
+4 MP still keeps type crisp and takes longer.
+
+**Base model** chooses the build: **INT8** fits a 24 GB card, **BF16** suits an
+80 GB card. Only installed builds are listed. The BF16 build is an optional
+download of two files from the workspace's **Model build** section; its
+diffusion model and text encoder always switch together.
+
+The first time, **Prepare Ideogram 4.6 for generation** downloads the missing
+files. The diffusion model and the magic prompt adapter come from Ideogram's
+gated Hugging Face repository: open it once, accept the terms, and set your
+`HF_TOKEN` in Settings → API keys. The Qwen3-VL 8B text encoder of Qwen-Image
+2.1 and the FLUX.2 VAE of MOSS-Image are reused when they are already
+installed. Ideogram 4.6 needs ComfyUI 0.48.0 or newer: the panel names a
+missing node, or the scheduler's missing `alpha` input, until ComfyUI is
+updated. The weights are released under the
+[Ideogram 4.6 non-commercial license](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL).
+
+## Edit with Ideogram 4.6: references, snapback and mask
+
+In **Edit image**, import the picture to edit, drop it on the workspace, or
+pick it **From Gallery**. Add reference images after it and reorder them with
+the arrows; the first image is always the one being edited. The magic prompt
+reads every image, and the model uses them all as references in that order.
+Describe the change, not the whole picture, and say what must not move. One
+change per run works better than three.
+
+**Reference size** keeps each image's size, the official choice, or resizes
+every image to the megapixels you set, keeping its proportions. Images go on
+the 32-pixel grid the model needs. The result follows the image being edited:
+its own size with Keep size, the size you set with Resize. Format does not
+apply to edits.
+
+**Snapback** compares the edit with the original and restores every pixel
+that did not really change, so skin, hair and background stay as they were.
+A pixel counts as changed when its blurred mean color moves by at least the
+**change threshold** (15 of 255); **blur** smooths that comparison, **feather**
+blends the changed areas into the original over that many pixels, and
+**shade match** adjusts the edit's colors to the original around the change.
+**Paint mask** opens the repair brush on the image to edit: painted areas
+always keep the edit. Switch Snapback off to keep the whole new render.
+
 ## Concept datasets (an object or action, not a person)
 
 Pick **Concept** at creation and describe the concept in the required field —

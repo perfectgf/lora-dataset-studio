@@ -17,6 +17,7 @@ import ResolutionSelector from '../../shared/ResolutionSelector';
 import LockableSlider from '../../shared/LockableSlider';
 import ZImageLoraConfig from '../../shared/ZImageLoraConfig';
 import StudioSection from './StudioSection';
+import IdeogramControls from './IdeogramControls';
 import { MemberOptions } from '../../patreon/MemberPreviews.jsx';
 import { showsNegativePrompt } from '../../../utils/studioFamilySettings';
 import {
@@ -65,11 +66,17 @@ const STUDIO_ASPECTS = [
 
 const basename = (p) => String(p || '').split(/[\\/]/).pop();
 
-export default function StudioGenerationSettings({ family = 'zimage', capabilities = null, cfgs = null, storagePrefix = 'studioGen', permanentLoras = null, aspectPicker = false, onChange }) {
+export default function StudioGenerationSettings({ family = 'zimage', capabilities = null, cfgs = null, storagePrefix = 'studioGen', permanentLoras = null, aspectPicker = false, onChange, onValidityChange }) {
   // `cfgs` = the CFG values the run will use: Krea's negative only acts above CFG 1.
   const hasNegative = showsNegativePrompt(capabilities, family, cfgs);
   const isSdxl = family === 'sdxl';
   const isKrea = family === 'krea';
+  // Ideogram 4.6: its workspace owns the whole recipe; the server says it can run.
+  const isIdeogram = family === 'ideogram46' && !!capabilities?.ideogram;
+  const [ideogramState, setIdeogramState] = useState(null);
+  const ideogramEdit = isIdeogram && ideogramState?.mode === 'edit';
+  const problem = (isIdeogram && ideogramState?.problem) || '';
+  useEffect(() => { onValidityChange?.(problem); }, [problem, onValidityChange]);
 
   // Namespaced localStorage helpers provide lazy initialization and VALUE persistence.
   // LockableSlider persists only its lock, so values are handled here.
@@ -204,13 +211,19 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
       if (alwaysOn.length) s.permanent_loras = alwaysOn;
       if (batched.length) s.batch_loras = batched;
     }
+    if (isIdeogram && ideogramState) {
+      const { problem: _problem, ...ideogramOptions } = ideogramState;
+      s.ideogram_options = ideogramOptions;
+      s.steps = [ideogramOptions.steps];
+    }
     onChange?.(s);
-  }, [hasNegative, isSdxl, isKrea, resolutionTier, resolutionMultiplier, aspectPicker, aspect, negative, detailAmount, sampler, scheduler,
+  }, [hasNegative, isSdxl, isKrea, isIdeogram, ideogramState, resolutionTier, resolutionMultiplier, aspectPicker, aspect, negative, detailAmount, sampler, scheduler,
       weightDtype, permStack, onChange,
       hiresScale, hiresDenoise, hiresDefaults, finishSharpen, finishGrain]);
 
   return (
     <div className="flex flex-col gap-2">
+      {isIdeogram && <IdeogramControls storageKey={k('ideogram_workspace')} onChange={setIdeogramState} />}
       {/*
        * FORMAT for all families: run SIZE, plus comparison's RATIO. Full Studio keeps ratio as an
        * AxisPickers test axis, so no picker here.
@@ -239,10 +252,14 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
             ? (STUDIO_ASPECTS.find((a) => a.key === aspect)?.ratio || 'square')
             : 'square'}
           maxLongSide={family === 'sdxl' ? 1024 : undefined}
-          maxPixels={capabilities?.max_pixels}
+          maxPixels={capabilities?.max_pixels} family={family}
           multiplier={resolutionMultiplier} onMultiplierChange={setResolutionMultiplier} />
         <span className="normal-case tracking-normal text-[0.625rem] text-content-muted/70 -mt-0.5">
-          {aspectPicker
+          {family === 'ideogram46'
+            ? `Ideogram 4.6 size: 1, 2 (official), 3 or 4 MP on a 32-pixel grid; 4 MP still keeps type crisp. ${ideogramEdit
+              ? 'Edit image does not use this size: the result keeps the size of the image to edit, or the Resize size set in the workspace.'
+              : 'The ratio sets the proportions.'}`
+            : aspectPicker
             ? 'Output size — the ratio above sets the proportions. Standard ≈ 1 MP.'
             : 'Output size (the aspect axis sets the proportions). Standard ≈ 1 MP.'}
         </span>

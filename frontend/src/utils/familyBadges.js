@@ -26,6 +26,7 @@ const FAMILY = {
   flux2klein: ['FLUX.2 Klein', 'border-rose-400/40 bg-rose-500/10 text-rose-300'],
   anima: ['Anima', 'border-teal-400/40 bg-teal-500/10 text-teal-300'],
   qwenimage21: ['Qwen-Image 2.1', 'border-blue-400/40 bg-blue-500/10 text-blue-300'],
+  ideogram46: ['Ideogram 4.6', 'border-pink-400/40 bg-pink-500/10 text-pink-300'],
 };
 
 const FALLBACK_CLASS = 'border-border bg-surface-raised text-content-muted';

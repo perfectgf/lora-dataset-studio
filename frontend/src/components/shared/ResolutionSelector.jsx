@@ -19,6 +19,8 @@
  *   onMultiplierChange - (number) => void
  */
 
+import { IDEOGRAM_TIERS, ideogramDimensions } from '../../utils/ideogramResolution.js';
+
 const RATIOS = {
   square: [1, 1], landscape: [4, 3], portrait: [3, 4], widescreen: [16, 9],
   tall: [9, 16], photo: [3, 2], phototall: [2, 3], ultrawide: [21, 9],
@@ -69,22 +71,28 @@ function tierDims(aspectRatio, mp, maxLongSide, multiplier = 1, maxPixels = 0) {
 
 export default function ResolutionSelector({
   value = 'standard', aspectRatio = 'square', onChange, maxLongSide, maxPixels,
-  multiplier = 1, onMultiplierChange,
+  multiplier = 1, onMultiplierChange, family = null,
 }) {
   const m = clampMult(multiplier);
   const enlarged = m > 1.0001;
-  const overTrain = m > MULT_WARN + 1e-9;
+  // Ideogram 4.6 has its own megapixel tiers on the official 32-pixel grid.
+  const ideogram = family === 'ideogram46';
+  const overTrain = !ideogram && m > MULT_WARN + 1e-9;
+  const tiers = ideogram ? IDEOGRAM_TIERS : TIERS;
+  const dimensions = (tier, mult) => (ideogram
+    ? ideogramDimensions(RATIOS[aspectRatio] || aspectRatio, tier.value, mult)
+    : tierDims(aspectRatio, tier.mp, maxLongSide, mult, maxPixels));
   // Base (preset) vs final size of the CURRENTLY selected tier, for the live readout.
-  const cur = TIERS.find((t) => t.value === value) || TIERS[1];
-  const [bw, bh] = tierDims(aspectRatio, cur.mp, maxLongSide, 1, maxPixels);
-  const [fw, fh] = tierDims(aspectRatio, cur.mp, maxLongSide, m, maxPixels);
+  const cur = tiers.find((t) => t.value === value) || tiers[1];
+  const [bw, bh] = dimensions(cur, 1);
+  const [fw, fh] = dimensions(cur, m);
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-4 gap-2">
-        {TIERS.map((t) => {
+        {tiers.map((t) => {
           const selected = value === t.value;
           // Each chip shows its FINAL size (preset × current multiplier).
-          const [w, h] = tierDims(aspectRatio, t.mp, maxLongSide, m, maxPixels);
+          const [w, h] = dimensions(t, m);
           return (
             <button
               key={t.value}
@@ -122,7 +130,7 @@ export default function ResolutionSelector({
         <span className="text-[0.625rem] text-content-muted/70 tabular-nums normal-case tracking-normal">
           {enlarged
             ? `${bw}×${bh} → ${fw}×${fh}`
-            : `${bw}×${bh} · slide to enlarge past the training resolution`}
+            : `${bw}×${bh} · ${ideogram ? 'official 32-pixel grid' : 'slide to enlarge past the training resolution'}`}
         </span>
         {overTrain && (
           <span className="text-[0.625rem] text-amber-400/90 normal-case tracking-normal leading-snug">

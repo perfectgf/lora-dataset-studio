@@ -12,6 +12,7 @@ https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_qwen_i
 from __future__ import annotations
 
 import math
+import re
 
 
 def _asset(kind, filename, repo_id, repo_file=None, *, alternatives=(), label=None):
@@ -376,13 +377,19 @@ IDEOGRAM_MAX_SIDE = 8192
 IDEOGRAM_MIN_SCHEDULER_SIDE = 256
 
 
+def _ideogram_ratio(aspect):
+    """(w, h) of a Studio format written 'W:H'; square for anything else."""
+    match = re.fullmatch(r'(\d{1,3}):(\d{1,3})', str(aspect or ''))
+    if match and int(match[1]) and int(match[2]):
+        return int(match[1]), int(match[2])
+    return 1, 1
+
+
 def ideogram_dims(aspect='1:1', tier='standard', multiplier=1.0):
     """A text-to-image canvas: the Studio ratio at the tier's megapixels (1 MP =
     1024², like ComfyUI's Resolution Selector), on the nearest 32-pixel multiple."""
     from .resolution import clamp_multiplier
-    ratios = {'1:1': (1, 1), '4:3': (4, 3), '3:4': (3, 4), '16:9': (16, 9),
-              '9:16': (9, 16), '3:2': (3, 2), '2:3': (2, 3), '21:9': (21, 9)}
-    rw, rh = ratios.get(aspect, (1, 1))
+    rw, rh = _ideogram_ratio(aspect)
     pixels = (IDEOGRAM_TIER_PIXELS.get(tier, IDEOGRAM_TIER_PIXELS['standard'])
               * clamp_multiplier(multiplier) ** 2)
     height = math.sqrt(pixels * rh / rw)

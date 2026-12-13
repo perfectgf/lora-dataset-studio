@@ -133,6 +133,14 @@ def test_sizes_stay_on_the_32_pixel_grid():
             width, height = studio._aspect_dims(aspect, 'ideogram46', tier, 1.0)
             assert width % 32 == height % 32 == 0
     assert ideogram_grid_size(1000, 1500) == (992, 1472)
+    # Every Studio format gets its own proportions, whatever list sent it.
+    for aspect, (rw, rh) in {'5:4': (5, 4), '4:5': (4, 5), '3:2': (3, 2), '2:3': (2, 3),
+                             '16:10': (16, 10), '10:16': (10, 16), '21:9': (21, 9),
+                             '9:20': (9, 20), '2:1': (2, 1)}.items():
+        width, height = ideogram_dims(aspect, 'standard')
+        assert width % 32 == height % 32 == 0
+        assert abs(width / height - rw / rh) < 0.05 and abs(width * height - 2 * 1024**2) < 0.08 * 2 * 1024**2
+    assert ideogram_dims('not a ratio') == ideogram_dims('1:1')
     width, height = ideogram_grid_size(4000, 3000, 1.0)
     assert width % 32 == height % 32 == 0 and abs(width * height - 1024**2) < 0.1 * 1024**2
 
