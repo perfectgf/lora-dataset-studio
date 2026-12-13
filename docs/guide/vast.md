@@ -62,6 +62,8 @@ LDS also records what you install on the machine: Setup models, plugins, and the
 
 Your Civitai key and your Hugging Face token stay on your computer. For a Civitai download, or a file gated on Hugging Face (the Krea 2, FLUX.1-dev and FLUX.2 Klein 9B training bases), LDS there asks for the file's temporary download link, valid for an hour, and passes only that link; the machine checks the file against the SHA-256 that Civitai or Hugging Face publishes.
 
+While LDS runs on your computer, anyone who controls the machine, its host included, can ask it for such a link to any LoRA or checkpoint your Civitai key can download. For Hugging Face, LDS answers only for the gated files it installs itself.
+
 ## Access and security
 
 - Your [vast.ai](https://cloud.vast.ai/?ref_id=683073) key stays on your computer, in LDS's secrets. It is never stored with the machine or shown again, and LDS cleans it out of the errors vast.ai returns.
