@@ -6,6 +6,7 @@ import { useReviewLightbox } from './useReviewLightbox'
 import { useCaptionOptions } from './useCaptionOptions'
 import { useCurationLanes } from './useCurationLanes'
 import { useToast } from '../common/Toast'
+import LocalLlmRefusalNote from '../common/LocalLlmRefusalNote.jsx'
 import Pager from '../common/Pager'
 import { useCapabilities } from '../../context/CapabilitiesContext'
 import { useConnectionStatus } from '../../hooks/useConnectionStatus'
@@ -474,7 +475,11 @@ export default function BankWorkspace({ bankId, onBack, onGone }) {
           && act.started_at !== announcedActivityAt.current) {
         announcedActivityAt.current = act.started_at ?? null
         refreshImages()
-        if (act.error) toast.error(`Job failed — ${act.error}`)
+        // A caption pass refused by the local vision engine says it in the
+        // Dataset's words (the note below keeps its fix in view); any other
+        // failure keeps the job's error. Launch all reports its own steps.
+        if (act.kind === 'caption' && act.refusal?.message) toast.error(act.refusal.message)
+        else if (act.error) toast.error(`Job failed — ${act.error}`)
         else if (act.cancelled && act.detail)
           toast.info(act.detail)   // Stopped — N cached (M remaining)…
         else if (act.detail) toast.success(act.detail)
@@ -1695,6 +1700,10 @@ export default function BankWorkspace({ bankId, onBack, onGone }) {
         onRelocate={() => setRelocating(true)}
         onForget={() => setForgettingMissing(true)} />
 
+      {/* The last pass was refused by the local vision engine: same note and link
+          as the Dataset's, until the next pass replaces this job. */}
+      <LocalLlmRefusalNote refusal={payload?.activity?.finished && payload.activity.kind === 'caption'
+        ? payload.activity.refusal : null} />
       <ProgressBar activity={payload?.activity} onCancel={cancelJob} offline={!connection.online} />
 
       <UndoBar offer={undoBar} busy={undoBusy} onUndo={undoLast}

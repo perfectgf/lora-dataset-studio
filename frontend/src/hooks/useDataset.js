@@ -22,6 +22,7 @@ import { engineLabel } from '../components/dataset/engineSelection.js';
 import { retryRequestForReferenceEdit } from '../components/dataset/referenceEdit.js';
 import { classifyResultMessage } from '../components/dataset/classifyFramingGate.js';
 import { captionResultSuffix, captionSkippedSuffix } from '../utils/captionEngines.js';
+import { refusalFromResponse } from '../utils/localLlmRefusal.js';
 import { importBatchProgress, oversizedFilesMessage, planImportBatches } from '../components/dataset/importBatches.js';
 import { restoreFailureMessage } from '../utils/fullBackup.js';
 
@@ -218,6 +219,16 @@ export function useDataset() {
   // is in-session only (deliberately NOT persisted — see the follow-up note in
   // utils/captionEngines.js).
   const [lastCaptionRun, setLastCaptionRun] = useState(null);
+  // The last caption pass refused because the local vision engine could not
+  // answer ({datasetId, code, cause, message}), or null: the note under the
+  // Caption button keeps the fix in view after the toast is gone. Each answer
+  // replaces it, so the next pass that runs clears it.
+  const [captionRefusal, setCaptionRefusal] = useState(null);
+  const noteCaptionRefusal = useCallback((datasetId, d) => {
+    const refusal = refusalFromResponse(d);
+    setCaptionRefusal(refusal ? { ...refusal, datasetId } : null);
+    return d;
+  }, []);
   // Per-image cache-bust versions (M1): only the cropped image reloads,
   // plus a separate version counter for the reference photo.
   const [nonces, setNonces] = useState({});
@@ -691,7 +702,8 @@ export function useDataset() {
   const caption = useCallback((mode) => wrap(async () => {
     const run = beginCaptioningRun(currentId);
     try {
-      const d = await postJson(`/api/dataset/${run.datasetId}/caption`, mode ? { mode } : {});
+      const d = noteCaptionRefusal(run.datasetId,
+        await postJson(`/api/dataset/${run.datasetId}/caption`, mode ? { mode } : {}));
       if (!d.ok) {
         toast.error([d.error, d.detail].filter(Boolean).join(' — ') || 'Unexpected error');
         return;
@@ -704,7 +716,7 @@ export function useDataset() {
       finishCaptioningRun(run);
     }
   }, currentId), [wrap, currentId, refresh, toast,
-                   beginCaptioningRun, finishCaptioningRun]);
+                   beginCaptioningRun, finishCaptioningRun, noteCaptionRefusal]);
 
   // FORCED re-caption overwrites ALL kept-image captions after a prompt change.
   // Separate from caption: onClick supplies an event, so a positional force
@@ -712,7 +724,8 @@ export function useDataset() {
   const recaption = useCallback((mode) => wrap(async () => {
     const run = beginCaptioningRun(currentId);
     try {
-      const d = await postJson(`/api/dataset/${run.datasetId}/caption`, { force: true, ...(mode ? { mode } : {}) });
+      const d = noteCaptionRefusal(run.datasetId,
+        await postJson(`/api/dataset/${run.datasetId}/caption`, { force: true, ...(mode ? { mode } : {}) }));
       if (!d.ok) {
         toast.error([d.error, d.detail].filter(Boolean).join(' — ') || 'Unexpected error');
         return;
@@ -725,7 +738,7 @@ export function useDataset() {
       finishCaptioningRun(run);
     }
   }, currentId), [wrap, currentId, refresh, toast,
-                   beginCaptioningRun, finishCaptioningRun]);
+                   beginCaptioningRun, finishCaptioningRun, noteCaptionRefusal]);
 
   // Graceful Stop for a running captioning batch: the server flips a flag the worker
   // checks between images, so the current image finishes and the rest is left as-is.
@@ -1821,7 +1834,7 @@ export function useDataset() {
 
   return { datasets, currentId, data, busy: busyLive, localBusy: busy,
            generationBusy, improveBusy, curationBusy, captioning: captioningLive,
-           lastCaptionRun,
+           lastCaptionRun, captionRefusal,
            analyzing: analyzingLive, watermarking: watermarkingLive,
            textScanning: textScanningLive, activity,
            nonces, mirroringIds, refNonce, scoringFaceIds, recaptioningIds, create, open,

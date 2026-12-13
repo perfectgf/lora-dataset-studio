@@ -19,10 +19,13 @@ What does NOT map, stated rather than faked:
   equivalent (and no TTL by default). Under LM Studio the keep-warm setting is
   honoured by NOT unloading between calls and unloading when the lease ends —
   :func:`unload_vision_model` is the lever, and it genuinely frees the card.
-- ``num_ctx``, ``fmt``/``prefer_json`` and ``auto_start_local`` are Ollama-only.
-  They are accepted and dropped for LM Studio rather than silently reinterpreted,
-  because a JSON-format request that is quietly downgraded to free text produces a
-  caption that parses as garbage instead of failing.
+- ``num_ctx`` and ``fmt``/``prefer_json`` are Ollama-only. They are accepted and
+  dropped for LM Studio rather than silently reinterpreted, because a JSON-format
+  request that is quietly downgraded to free text produces a caption that parses
+  as garbage instead of failing.
+- ``auto_start_local`` means the same thing for both now: the explicit action
+  (the first image of a caption pass, Describe) starts a stopped LOCAL server
+  before its strict call, Ollama in its driver, LM Studio here.
 """
 from __future__ import annotations
 
@@ -101,10 +104,33 @@ def keep_warm_seconds(name: str | None = None) -> int:
         return 120
 
 
+def _start_lmstudio_for_call() -> None:
+    """Start LM Studio's stopped local server before a strict call, or say why not.
+
+    The caption pass's first image already started a stopped Ollama; under LM
+    Studio the same click answered "press Start Server" although LDS has started
+    that server itself since the Start button exists (lmstudio_control). Raises
+    LocalLlmUnavailable when it cannot: no `lms` CLI on this machine (`missing`),
+    a remote server, a refusal or a server that never answered (`stopped`)."""
+    from . import lmstudio_control, vision_lmstudio
+    if vision_lmstudio.list_models().get('reachable'):
+        return
+    started = lmstudio_control.start_server()
+    if started.get('reachable'):
+        return
+    from ..operation_errors import LocalLlmUnavailable
+    local = lmstudio_control._is_loopback_url(vision_lmstudio.base_url())
+    cause = 'missing' if local and not lmstudio_control.lmstudio_cli() else 'stopped'
+    raise LocalLlmUnavailable(started.get('error') or 'LM Studio could not be started.',
+                              cause)
+
+
 def describe_image(image_bytes: bytes, prompt: str, **kw) -> str:
     """Image + prompt -> text, through whichever provider is configured."""
     if provider() == LMSTUDIO:
         from . import vision_lmstudio
+        if kw.get('auto_start_local') and not (kw.get('url') or kw.get('ollama_url')):
+            _start_lmstudio_for_call()
         return vision_lmstudio.describe_image(
             image_bytes, prompt,
             url=kw.get('url') or kw.get('ollama_url'),
@@ -245,7 +271,9 @@ def start_server() -> dict:
     let the two buttons drift apart the way the model pickers did. Never raises;
     an install that cannot be started says why rather than throwing.
 
-    Only ever reached from an explicit click. Nothing passive may call this.
+    Only ever reached from an explicit click, or from an explicit action that
+    needs the server (describe_image's ``auto_start_local``). Nothing passive may
+    call this.
     """
     if provider() == LMSTUDIO:
         from . import lmstudio_control

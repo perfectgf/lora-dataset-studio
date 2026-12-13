@@ -9,7 +9,7 @@ import {
 } from './comfyFolders'
 import ResetToDefault from './ResetToDefault'
 import LmStudioDownload from './LmStudioDownload'
-import OllamaManualDownload from '../setup/OllamaManualDownload'
+import InstallRunner from '../setup/InstallRunner'
 import { defaultValueAt } from './settingDefaults.js'
 import TimeoutSettings from './TimeoutSettings'
 import LocalLlmModelSelect from './LocalLlmModelSelect'
@@ -218,9 +218,10 @@ function OllamaStatus({ caps, refreshCaps, toast }) {
     )
   }
   return (
-    <div className="space-y-1 text-xs text-content-muted">
-      <p><span aria-hidden="true">✗</span> Not detected on this machine.</p>
-      <OllamaManualDownload />
+    <div className="space-y-2 text-xs text-content-muted">
+      <p>{o.runtime_installable ? 'Ollama is missing on this machine.' : 'The configured Ollama server is unavailable.'}</p>
+      {o.runtime_installable && <InstallRunner action="ollama_runtime" buttonLabel="Install Ollama from LDS"
+        onDone={() => refreshCaps?.(true)} />}
     </div>
   )
 }

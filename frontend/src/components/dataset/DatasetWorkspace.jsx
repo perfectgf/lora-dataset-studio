@@ -24,6 +24,7 @@ import KleinCleanOptions from '../shared/KleinCleanOptions';
 import KleinCompareDialog from '../shared/KleinCompareDialog';
 import SmallImageRescueReview from './SmallImageRescueReview';
 import CaptionToolsBar from './CaptionToolsBar';
+import LocalLlmRefusalNote from '../common/LocalLlmRefusalNote.jsx';
 import CaptionOptionsPopover from './CaptionOptionsPopover';
 import { datasetLabSurface } from './captionLabSurface';
 import { datasetThumbUrl } from '../../utils/datasetThumbUrl.js';
@@ -2066,6 +2067,10 @@ export default function DatasetWorkspace({ ds, onBack }) {
                   ) : null
                 )}
               </div>
+              {/* The local vision engine refused the last pass: its sentence and the
+                  one link that fixes it, until the next pass answers. */}
+              <LocalLlmRefusalNote refusal={!ds.captioning && ds.captionRefusal?.datasetId === d.id
+                ? ds.captionRefusal : null} />
 
               {/* Caption-leak explainer + triage. Opened from the badge in EITHER state:
                   it says what a leak is (kind-specific: identity vs the concept itself),

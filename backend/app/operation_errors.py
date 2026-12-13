@@ -39,3 +39,28 @@ class TrainingUnavailable(RuntimeError):
     def __init__(self, message, reason):
         super().__init__(message)
         self.usage_error_reason = reason
+
+
+class LocalLlmUnavailable(RuntimeError):
+    """The local vision engine (Ollama or LM Studio) cannot answer, and what is missing.
+
+    Raised by a strict vision call (the first image of a caption pass, Describe)
+    once LDS has done what it can: start the server, load the model. ``cause`` is
+    closed (CAUSES) and picks both the statistics reason and the one place that
+    fixes it, Setup's local-LLM step; the message is the sentence the user reads.
+    A RuntimeError, so every caller that handled the old untyped error still does.
+    """
+    CAUSES = ('missing', 'stopped', 'model_missing', 'failed', 'timeout')
+    _USAGE = {
+        'missing': ('unavailable', 'vision_engine_missing'),
+        'stopped': ('unavailable', 'vision_engine_stopped'),
+        'model_missing': ('unavailable', 'vision_model_missing'),
+        'failed': ('operation_failed', 'vision_engine_failed'),
+        'timeout': ('timeout', 'vision_engine_timeout'),
+    }
+
+    def __init__(self, message, cause):
+        super().__init__(message)
+        self.cause = cause if cause in self.CAUSES else 'failed'
+        self.usage_error_code, self.usage_error_reason = self._USAGE[self.cause]
+

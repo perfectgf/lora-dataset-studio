@@ -102,7 +102,7 @@ def start_ollama(*, wait_timeout: float = _READY_TIMEOUT,
     if not binary:
         return {'ok': False, 'reachable': False,
                 'error': 'Ollama is not installed (no binary on PATH or in the default '
-                         'install location). Install it from https://ollama.com/download.'}
+                         'install location). Open Settings, Local tools to install the Ollama runtime.'}
     try:
         proc = _spawn_detached(binary)
     except OSError as e:
@@ -136,30 +136,61 @@ def _is_loopback_url(url: str) -> bool:
     return host == 'localhost' or host == '::1' or host.startswith('127.')
 
 
+def model_not_pulled_sentence(model: str) -> str:
+    """Ollama answers but does not have `model`: say so, and where LDS downloads it.
+
+    Setup ▸ Ollama pulls the model chosen in Settings, so it is named only when
+    that is the model missing; a per-pass choice is fixed where it was made.
+    """
+    from .vision_ollama import get_vision_model
+    if not model:
+        return ('No Ollama vision model is chosen yet. Pick one in Settings ▸ Local '
+                'tools, download it in Setup ▸ Ollama, then try again.')
+    if model == get_vision_model():
+        return (f'Ollama is running, but its vision model {model} is not downloaded '
+                'yet. Download it in one click in Setup ▸ Ollama, then try again.')
+    return (f'Ollama is running, but {model}, the vision model chosen in the caption '
+            'options, is not downloaded yet. Choose a model you already have there, '
+            'or download this one, then try again.')
+
+
 def ensure_captioning_ready(model: str | None = None) -> dict:
     """Start a stopped local Ollama on demand and verify the effective model.
 
     A remote configured URL is never replaced by a local process. The caller is an
     explicit caption action, not a passive capability probe. ``model=None`` keeps
     the historical behavior and verifies the globally configured vision model.
+    A failure carries ``cause`` (operation_errors.LocalLlmUnavailable.CAUSES):
+    ``missing`` no Ollama on this machine, ``stopped`` it could not be reached or
+    started, ``model_missing`` the vision model is not pulled.
     """
     url = _url()
     if not _reachable(url):
         if not _is_loopback_url(url):
-            return {'ok': False, 'reachable': False,
-                    'error': f'Remote Ollama server is unreachable: {url}' }
+            # Docker's companion or host Ollama, a server on another machine: LDS
+            # only ever starts an Ollama on this one, so say where to act.
+            return {'ok': False, 'reachable': False, 'cause': 'stopped',
+                    'error': f'Remote Ollama server is unreachable: {url}. LDS only '
+                             'starts an Ollama on this machine — start it where it runs '
+                             '(or check its address in Setup ▸ Ollama), then try again.'}
         started = start_ollama()
         if not started.get('ok') or not started.get('reachable'):
-            return {'ok': False, 'reachable': False,
-                    'error': started.get('error') or 'Ollama could not start'}
+            if not capabilities._ollama_binary():
+                return {'ok': False, 'reachable': False, 'cause': 'missing',
+                        'error': started.get('error') or 'Ollama is not installed.'}
+            why = (started.get('error') or 'it did not answer').rstrip('.')
+            return {'ok': False, 'reachable': False, 'cause': 'stopped',
+                    'error': f'Ollama is installed, but LDS could not start it ({why}). '
+                             'Open the Ollama app (or run "ollama serve"), then try '
+                             'again.'}
     probe_kwargs = {'reachable': True}
     if model is not None:
         probe_kwargs['model'] = model
     model_status = capabilities.probe_ollama_model(**probe_kwargs)
     if not model_status.get('ok'):
-        return {'ok': False, 'reachable': True,
-                'error': model_status.get('detail')
-                         or 'Configured Ollama vision model is not available'}
+        wanted = (cfg.get('ollama.vision_model') or '') if model is None else model
+        return {'ok': False, 'reachable': True, 'cause': 'model_missing',
+                'error': model_not_pulled_sentence(wanted)}
     return {'ok': True, 'reachable': True, 'model_ready': True}
 
 

@@ -28,9 +28,10 @@ path surfaces the CLI's own stderr verbatim, so if it cannot, the user reads the
 real reason rather than a sentence this file invented.
 
 GUARD-RAIL: nothing here may run from a passive probe. It is only ever reached
-through an explicit user click (POST /api/local-llm/start, routed by provider),
-so the app can never
-silently start a server behind the user's back.
+through an explicit user action: the Start click (POST /api/local-llm/start,
+routed by provider), or an action that needs the server — the first image of a
+caption pass, Describe, Enhance — exactly as a stopped Ollama is started for
+them. The app never silently starts a server behind the user's back.
 """
 from __future__ import annotations
 from ..timeout_settings import network_timeout, processing_timeout
