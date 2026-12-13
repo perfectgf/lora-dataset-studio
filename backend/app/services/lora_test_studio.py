@@ -456,8 +456,8 @@ def identity_prompt(ds, with_trigger=True) -> str:
     """Build the default prompt, omitting the trigger when with_trigger=False.
 
     An empty custom prompt must not reintroduce a trigger through fallback text
-    while the UI claims "no trigger"."""
-    if not with_trigger:
+    while the UI claims "no trigger". A host of added models has none to give."""
+    if not with_trigger or _added_models_family(ds):
         return IDENTITY_PROMPT_TEMPLATE.format(trigger='').lstrip(', ')
     return IDENTITY_PROMPT_TEMPLATE.format(trigger=(ds.trigger_word or '').strip())
 
@@ -515,6 +515,8 @@ def _inject_triggers(prompt, checkpoint, trigger_word, extra_loras=None):
     if trigger_word is None:
         return _prompt_with_triggers(prompt, None)
     typed = [trigger_word] if isinstance(trigger_word, str) else list(trigger_word)
+    # The mark of a host of added models is no trigger: it is never sent (_added_models_family).
+    typed = ['' if str(t or '').startswith(ADDED_MODELS_TRIGGER) else t for t in typed]
     owners = {}
     for entry in extra_loras or ():
         if isinstance(entry, dict) and entry.get('trigger') and entry.get('filename'):
@@ -713,11 +715,59 @@ def _trigger_match_checkpoints(ds, family=None) -> list[dict]:
     return out
 
 
+# LoRAs that "Add a model" placed on a machine LDS Cloud rented (services/lds_cloud/models.py)
+# belong to no dataset: a host dataset per family lists them and holds their Studio images.
+# Nothing here applies on any other installation.
+ADDED_MODELS_TRIGGER = 'lds_added_models_'    # + family: marks the host, never sent in a prompt
+
+
+def _added_models_family(ds) -> str | None:
+    """The family whose added LoRAs `ds` hosts, or None for any other dataset."""
+    trigger = getattr(ds, 'trigger_word', None) or ''
+    family = trigger[len(ADDED_MODELS_TRIGGER):] if trigger.startswith(ADDED_MODELS_TRIGGER) else None
+    return family if family in FAMILIES else None
+
+
+def _added_loras(family) -> list[dict]:
+    """[{filename, label}] of the LoRAs "Add a model" placed in `family`'s folder on this LDS
+    Cloud machine and still there, in LoraLoader form; [] on any other installation."""
+    from .. import capabilities
+    if not capabilities.cloud_machine():
+        return []
+    from .lds_cloud import journal
+    labels = {}
+    for item in journal.snapshot()['models']:
+        if item.get('kind') == 'lora' and item.get('family') == family and item.get('folder'):
+            name = os.path.normcase(str(item['folder']).replace('\\', '/').rsplit('/', 1)[-1])
+            labels[name] = ' · '.join(str(x) for x in (item.get('name'), item.get('version')) if x)
+    out = []
+    for lora in (_pool_for_family(family) if labels else []):
+        base = _basename(lora['filename'])
+        if os.path.normcase(base) in labels:
+            out.append({'filename': lora['filename'],
+                        'label': labels[os.path.normcase(base)] or base.rsplit('.', 1)[0]})
+    return out
+
+
+def _added_models_dataset(user_id, family):
+    """The normal dataset that hosts `family`'s added LoRAs, created the first time one is listed."""
+    trigger = ADDED_MODELS_TRIGGER + family
+    dataset = FaceDataset.query.filter_by(user_id=str(user_id), trigger_word=trigger).first()
+    if dataset is None:
+        dataset = fds.create_dataset(user_id, f'Added models · {FAMILY_LABELS.get(family, family)}',
+                                     trigger, train_type=family)
+    return dataset
+
+
 def list_test_checkpoints(ds, family=None) -> list[dict]:
     """List the selected family's testable checkpoints for this dataset.
 
     The caller already scopes ds to the local user. Return [{filename, label}]
-    with filenames in LoraLoader form; no cross-user ownership filter is needed."""
+    with filenames in LoraLoader form; no cross-user ownership filter is needed.
+    A host of added models owns its family's added LoRAs instead (_added_loras)."""
+    hosted = _added_models_family(ds)
+    if hosted:
+        return _added_loras(hosted) if (family or hosted).lower() == hosted else []
     return _trigger_match_checkpoints(ds, family)
 
 
@@ -799,18 +849,23 @@ def list_all_testable_checkpoints(user_id) -> list[dict]:
     Datasets can have deployments in multiple family folders. available_families
     uses those folders rather than the scalar train_type. Return dataset identity,
     trigger, family/label and checkpoints; train_type equals the entry's family
-    for the frontend badge."""
+    for the frontend badge. On an LDS Cloud machine, the LoRAs "Add a model"
+    placed come under their family's host, named and with no trigger."""
+    for fam in FAMILIES:
+        if can_generate_with(fam) and _added_loras(fam):
+            _added_models_dataset(user_id, fam)
     out = []
     datasets = (FaceDataset.query.filter_by(user_id=str(user_id))
                 .order_by(FaceDataset.id.asc()).all())
     for ds in datasets:
+        hosted = _added_models_family(ds) is not None
         for fam in available_families(ds):   # one family/label/count entry per present family
             cks = list_test_checkpoints(ds, fam['family'])
             if not cks:
                 continue
             out.append({'dataset_id': ds.id, 'dataset_name': ds.name,
-                        'lora_label': ds.trigger_word or ds.name,
-                        'trigger_word': ds.trigger_word,
+                        'lora_label': ds.name if hosted else (ds.trigger_word or ds.name),
+                        'trigger_word': None if hosted else ds.trigger_word,
                         'family': fam['family'],
                         'family_label': fam['label'],
                         'train_type': fam['family'],   # frontend badge/gate uses this entry's family
@@ -5236,7 +5291,7 @@ def studio_payload(user_id, dataset_id, family=None) -> dict | None:
     return {
         **generation_state,
         'checkpoints': list_test_checkpoints(ds, eff),
-        'trigger_word': ds.trigger_word,
+        'trigger_word': None if _added_models_family(ds) else ds.trigger_word,
         'train_type': eff,
         'family': eff,
         'generation_capabilities': generation_capabilities(eff),
