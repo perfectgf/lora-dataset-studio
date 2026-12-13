@@ -394,3 +394,73 @@ def test_preflight_route(client, app, monkeypatch):
     body = r.get_json()
     assert body['ok'] is True and body['blockers']
     assert client.get('/api/dataset/999999/train/preflight').status_code == 404
+
+
+# --- Launch refusals named BEFORE Train, each with its closed statistics cause ---
+
+def test_caption_form_mismatch_is_named_before_launch_and_classified(app, monkeypatch):
+    """The SDXL refusal a user could only meet after clicking Train (prose captions
+    on a booru family) is a preflight warning first, pointing at the captions, and
+    the launch refusal it predicts carries its own statistics cause."""
+    import pytest
+    from app import capabilities
+    from app.operation_errors import TrainingRefusal
+    from app.services import lora_training as lt
+    from app.usage_statistics import error_categories
+    with app.app_context():
+        monkeypatch.setattr(capabilities, 'gpu_vram_gb', lambda: None)
+        ds = _mk(app, n_keep=20, framing='body', train_type='sdxl',
+                 caption='full body shot of the subject walking through a sunny park wearing jeans')
+        r = lt.training_preflight(LOCAL_USER, ds.id)
+        row = next(c for c in r['checks'] if c['id'] == 'caption_form')
+        assert row['status'] == 'warn' and row['target'] == 'gf-captions'
+        assert 'PROSE captions' in row['detail'] and not r['blockers']
+        assert any(w.startswith('Caption style:') for w in r['warnings'])
+        with pytest.raises(TrainingRefusal, match='^MISMATCH_CAPTION: ') as refused:
+            lt.assert_trainable(ds.id)
+        assert error_categories(refused.value) == ('invalid_input', 'training_caption_form')
+        lt.assert_trainable(ds.id, allow_caption_mismatch=True)
+        # The same captions on a prose family: nothing to say, nothing refused.
+        r2 = lt.training_preflight(LOCAL_USER, ds.id, train_type='zimage')
+        assert not any(c['id'] == 'caption_form' for c in r2['checks'])
+
+
+def test_preflight_blocks_what_the_local_launch_would_refuse(app, monkeypatch, tmp_path):
+    """Low disk space and a trainer without the family's architecture are refused
+    by the launch; the local preflight now blocks on them before the click, and
+    a cloud run (another machine) is not told about this one."""
+    from app import capabilities
+    from app.services import lora_training as lt
+    with app.app_context():
+        monkeypatch.setattr(capabilities, 'gpu_vram_gb', lambda: None)
+        monkeypatch.setattr(lt, 'is_installed', lambda: True)
+        monkeypatch.setattr(lt, '_output_dir', lambda: tmp_path)
+        monkeypatch.setattr(lt, 'free_disk_gb', lambda _path: 3.0)
+        monkeypatch.setattr(lt, '_aitoolkit_supports_flux2klein', lambda: False)
+        ds = _mk(app, n_keep=20, framing='body', train_type='flux2klein',
+                 caption='full body shot of the subject walking through a sunny park wearing jeans')
+        local = lt.training_preflight(LOCAL_USER, ds.id)
+        cloud = lt.training_preflight(LOCAL_USER, ds.id, lane='cloud')
+    fails = {c['id']: c for c in local['checks'] if c['status'] == 'fail'}
+    assert set(fails) >= {'disk_space', 'aitoolkit_arch'}
+    assert fails['disk_space']['bypassable'] is False and local['can_override'] is False
+    assert any('not enough disk space' in b for b in local['blockers'])
+    assert any('flux2_klein arch missing' in b for b in local['blockers'])
+    assert local['verdict'] == 'blocked'
+    assert not cloud['blockers']
+    assert not any(c['id'] in {'disk_space', 'aitoolkit_arch'} for c in cloud['checks'])
+
+
+def test_automagic3_without_support_blocks_instead_of_asking_start_anyway(app, monkeypatch):
+    """The launch refuses Automagic3 on a checkout without it; a warning only
+    opened "Start anyway" for a refusal that was certain."""
+    from app import capabilities
+    from app.services import lora_training as lt
+    with app.app_context():
+        monkeypatch.setattr(capabilities, 'gpu_vram_gb', lambda: None)
+        monkeypatch.setattr(lt, '_optimizer_eff', lambda _ds: 'automagic3')
+        monkeypatch.setattr(lt, '_aitoolkit_supports_automagic3', lambda: False)
+        ds = _mk(app, n_keep=20, framing='body',
+                 caption='full body shot of the subject walking through a sunny park wearing jeans')
+        r = lt.training_preflight(LOCAL_USER, ds.id)
+    assert any('Automagic3' in b for b in r['blockers'])

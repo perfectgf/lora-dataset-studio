@@ -384,15 +384,19 @@ def _ollama_binary() -> str:
                     return str(cand)
             except OSError:
                 pass
-    return ''
+    from .services import ollama_runtime
+    return ollama_runtime.installed_binary()
 
 
 def probe_ollama_installed() -> dict:
     """Is the Ollama binary present on disk (independent of the server running)?
     The `installed` capability the UI reads alongside `reachable` to pick between
     an install guide (not installed) and a Start button (installed but stopped)."""
+    from .services import ollama_runtime
     path = _ollama_binary()
-    return {'ok': bool(path), 'binary_path': path,
+    available = (ollama_runtime._platform() in ollama_runtime.PINS['platforms']
+                 and ollama_runtime.local_endpoint(cfg.get('ollama.url')))
+    return {'ok': bool(path), 'binary_path': path, 'runtime_installable': available,
             'detail': path or 'ollama binary not found (PATH or default install location)'}
 
 
@@ -487,6 +491,12 @@ def probe_ollama_model(reachable=None, model=None) -> dict:
         return {'ok': False, 'detail': f'ollama unreachable: {url}'}
     ok = _model_present(model, _ollama_tags(url))
     return {'ok': ok, 'detail': f'{model} ready' if ok else f'{model} not pulled'}
+
+
+def _vision_model_bytes(model):
+    """Download size of `model` when known without going online, else None."""
+    from .services import ollama_control
+    return ollama_control.model_download_bytes(model)
 
 
 def probe_ollama_connection() -> dict:
@@ -2659,10 +2669,14 @@ def _probe_uncached():
             # reads (installed, reachable) as three states: not installed /
             # installed-but-stopped (→ "Start Ollama" button) / running.
             'installed': ollama_installed['ok'],
+            'runtime_installable': ollama_installed.get('runtime_installable', False),
             'binary_path': ollama_installed['binary_path'],   # local-only; drives the Start route
             'url': cfg.get('ollama.url') or '',
             'vision_model': cfg.get('ollama.vision_model') or '',
             'vision_model_ready': probe_ollama_model(reachable=ollama['ok'])['ok'],
+            # What pulling it downloads, when known without going online (the
+            # default model's size is known): the Caption button announces it.
+            'vision_model_bytes': _vision_model_bytes(cfg.get('ollama.vision_model') or ''),
             # Conscious "continue without Ollama" (Setup wizard), derived above.
             # Presentation only — nothing downstream gates on it.
             'skipped': ollama_skipped,
@@ -2731,6 +2745,9 @@ def _probe_uncached():
             # framing, head-crop, the vision watermark route.
             'local_llm_vision': (lmstudio_model['ok'] if _llm_provider == 'lmstudio'
                                  else probe_ollama_model(reachable=ollama['ok'])['ok']),
+            # The engine a caption pass uses unless one is chosen for it (Settings ▸
+            # Captioning): what the Caption button reads to say what the click will run.
+            'backend': str(cfg.get('captioning.backend') or 'auto').strip().lower() or 'auto',
         },
         'face_scoring': face_scoring['ok'],
         'masks': masks['ok'],

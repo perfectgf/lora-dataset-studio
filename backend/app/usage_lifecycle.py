@@ -13,7 +13,7 @@ from flask import current_app, has_app_context
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
-from .usage_statistics import finish_operation, operation_context
+from .usage_statistics import CLOUD_FAILURE_REASONS, finish_operation, operation_context
 
 _PENDING = 'lds_usage_committed_states'
 _EXTENSION = 'lds_usage_lifecycle'
@@ -24,6 +24,8 @@ _STUDIO_PHASES = {'pending': 'queued', 'processing': 'preparation',
 _CLOUD_PHASES = {'preparing': 'preparation', 'provisioning': 'provisioning',
                  'uploading': 'uploading', 'training': 'training',
                  'downloading': 'downloading', 'terminating': 'terminating'}
+# Key of the closed failure class the Cloud Training plugin stamps in train_params.
+_CLOUD_CAUSE = 'usage_failure_cause'
 
 
 def _object_json(value):
@@ -40,7 +42,7 @@ class LifecycleObserver:
         self._lock = threading.RLock()
         self._runs = OrderedDict()
 
-    def accept(self, kind, key, is_new, status, context, ticket):
+    def accept(self, kind, key, is_new, status, context, ticket, facts=None, cause=None):
         lane = 'studio' if kind in {'queue', 'image'} else 'cloud'
         identity = (lane, key)
         with self._lock:
@@ -70,26 +72,81 @@ class LifecycleObserver:
                     receipt['context'] = context
                 return
             result = None
-            if status == 'cancelled' or (kind == 'cloud' and status == 'stopped'):
+            # A cloud stop carries a cause only when the user did not ask for it.
+            if status == 'cancelled' or (kind == 'cloud' and status == 'stopped' and not cause):
                 result = 'cancelled'
             elif kind == 'image' and status == 'done':
                 result = 'completed'
             elif kind == 'cloud' and status == 'done':
                 result = 'completed'
-            elif status in {'failed', 'error', 'error_pod_kept'}:
+            elif status in {'failed', 'error', 'error_pod_kept'} or (kind == 'cloud' and status == 'stopped'):
                 result = 'failed'
             if result is None:
                 return
+            if lane == 'studio' and result == 'failed':
+                result, receipt['stage'], studio_reason = _studio_failure(receipt['stage'], facts)
             self._runs.pop(identity, None)
             code, reason = 'none', 'none'
             if result == 'failed':
                 code = 'operation_failed'
-                reason = ('cloud_training_failed' if lane == 'cloud' else
-                          'studio_result_save_failed' if receipt['stage'] == 'saving' else
-                          'studio_generation_failed')
+                reason = ((cause if cause in CLOUD_FAILURE_REASONS else 'cloud_training_failed')
+                          if lane == 'cloud' else
+                          studio_reason)
             feature, action = ('studio', 'generate') if lane == 'studio' else ('training', 'train_run')
             finish_operation(receipt['ticket'], feature, action, result, code, reason,
                              context=receipt['context'], stage=receipt['stage'])
+
+
+_STUDIO_TAG_REASONS = {'lost': 'studio_comfyui_restarted', 'refused': 'studio_workflow_refused',
+                       'unreachable': 'studio_comfyui_unreachable'}
+
+
+def _studio_failure(stage, facts):
+    """(result, stage, reason) of a failed Studio cell, from its queue job's facts.
+
+    The worker claims, maps and recovers its queue row with Query.update(), which
+    this flush listener never sees. Without the row's own facts every failure kept
+    the 'queued' stage, and a render the person cancelled counted as a failure.
+    """
+    if facts is None:
+        return 'failed', stage, ('studio_result_save_failed' if stage == 'saving' else
+                                 'studio_generation_failed')
+    if stage == 'saving' or facts['status'] == 'completed':
+        return 'failed', 'saving', 'studio_result_save_failed'
+    stage = 'generation' if facts['sent'] else 'preparation' if facts['started'] else 'queued'
+    if facts['status'] == 'cancelled' and facts['tag'] != 'lost':
+        return 'cancelled', stage, 'none'
+    return 'failed', stage, _STUDIO_TAG_REASONS.get(facts['tag'], 'studio_generation_failed')
+
+
+def _studio_facts(session, obj, queue_model):
+    """Closed facts about the queue job behind a failing Studio row, or None.
+
+    Only LDS's own fixed labels are read from the stored message, never its text.
+    Never raises: a missing fact only costs the stage its precision.
+    """
+    try:
+        from sqlalchemy import select
+        with session.no_autoflush:
+            if isinstance(obj, queue_model):
+                row = (obj.status, obj.started_at, obj.comfyui_prompt_id, obj.error_message)
+            else:
+                row = session.execute(
+                    select(queue_model.status, queue_model.started_at,
+                           queue_model.comfyui_prompt_id, queue_model.error_message)
+                    .where(queue_model.job_id == obj.job_id)).first()
+        if row is None:
+            return None
+        from .job_queue import COMFYUI_LOST_MESSAGE
+        status, started, prompt_id, message = row
+        message = message if isinstance(message, str) else ''
+        tag = ('lost' if message == COMFYUI_LOST_MESSAGE else
+               'refused' if message.startswith('WORKFLOW_INVALIDE') else
+               'unreachable' if message.startswith('COMFYUI_UNREACHABLE') else None)
+        return {'status': status, 'started': started is not None, 'sent': bool(prompt_id),
+                'tag': tag}
+    except Exception:
+        return None
 
 
 def _capture(session, _flush_context):
@@ -116,10 +173,17 @@ def _capture(session, _flush_context):
             if not is_new and not deleted and not state.attrs.status.history.has_changes():
                 continue
             status = 'deleted' if deleted else obj.status
+            cause = None
             if isinstance(obj, CloudTrainingRun):
                 kind, key = 'cloud', obj.id
                 params = _object_json(obj.train_params)
                 context = operation_context(execution='cloud', model_family=params.get('train_type'))
+                # Only a member of the closed set survives (see accept).
+                cause = params.get(_CLOUD_CAUSE) if isinstance(params.get(_CLOUD_CAUSE), str) else None
+                if status == 'stopped':
+                    # Only the user's Stop stamps stop_requested_at. Any other stop
+                    # (runtime cap, freeze or upload-stall watchdog) is a failure.
+                    cause = None if obj.stop_requested_at is not None else (cause or 'cloud_training_failed')
             elif isinstance(obj, ImageGenerationQueue):
                 metadata = _object_json(obj.job_metadata)
                 if metadata.get('is_lora_test') is not True:
@@ -132,7 +196,10 @@ def _capture(session, _flush_context):
             if key is None:
                 continue
             ticket = (observer.service, generation, time.monotonic()) if is_new and generation else None
-            pending.append((transaction, observer, (kind, key, is_new, status, context, ticket)))
+            facts = (_studio_facts(session, obj, ImageGenerationQueue)
+                     if kind != 'cloud' and status in {'failed', 'error'} else None)
+            pending.append((transaction, observer,
+                            (kind, key, is_new, status, context, ticket, facts, cause)))
     except Exception:
         # Diagnostics must neither fail nor log the application's transaction.
         session.info.pop(_PENDING, None)

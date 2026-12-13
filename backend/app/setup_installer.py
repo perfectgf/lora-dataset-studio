@@ -345,7 +345,7 @@ _ALL_NODE_PACKS = tuple(_NODE_PACKS) + tuple(_BUNDLED_NODE_PACKS)
 # action -- it builds its own venv, so it never races the app's environment --
 # and never part of "Install everything": several GB land only on an explicit
 # click, with a chosen folder.
-INSTALL_ACTIONS = ('aitoolkit_install', 'ml_extras', 'ollama_model', 'face_scoring', 'masks',
+INSTALL_ACTIONS = ('aitoolkit_install', 'ml_extras', 'ollama_runtime', 'ollama_model', 'face_scoring', 'masks',
                    'watermark_inpaint', 'bank_scoring', 'bank_siglip2',
                    'watermark_detect', 'video_text') + tuple(_MODEL_DOWNLOADS) + _ALL_NODE_PACKS
 # Actions that can be stopped mid-run: their worker owns the only child process.
@@ -867,6 +867,8 @@ def manual_command(action) -> str:
             for repo, meta in watermark_detector.MODEL_FILES.items())
         packages = _manual_pip(python, 'transformers huggingface_hub safetensors')
         return '  &&  '.join((_manual_pip(python, 'torch torchvision', index=_TORCH_CPU_INDEX), packages, pulls))
+    if action == 'ollama_runtime':
+        return 'Use Install Ollama in Setup to prepare the verified runtime from the LDS server.'
     if action == 'ollama_model':
         # The Studio container need not have an Ollama CLI; this action is HTTP-only.
         return ''
@@ -1002,8 +1004,15 @@ def _ollama_pull_base_url() -> str:
 
 def _check_ollama_precondition():
     _ollama_pull_base_url()
-    if not (cfg.get('ollama.vision_model') or '').strip():
+    model = (cfg.get('ollama.vision_model') or '').strip()
+    if not model:
         raise Precondition('ollama.vision_model not configured')
+    # A model whose size is known is refused here, before anything starts, when
+    # it cannot fit. Network-free: this runs under the registry lock.
+    from .services import ollama_control
+    problem = ollama_control.pull_space_problem(model)
+    if problem:
+        raise Precondition(problem)
 
 
 def _comfyui_root() -> str:
@@ -1329,7 +1338,7 @@ def _execute(action):
             except Exception:
                 # never downgrade a successful install; surface at debug only
                 logger.debug('clear_import_cache failed after %s', action, exc_info=True)
-        if action == 'ollama_model' and rc == 0:
+        if action in ('ollama_runtime', 'ollama_model') and rc == 0:
             # A successful vision-model pull must flip the Setup step / diagnostic
             # 'vision model ready' probe NOW, not after the 30 s probe-cache TTL —
             # otherwise the Setup keeps saying "the vision model isn't pulled yet"
@@ -2801,6 +2810,12 @@ def _safe_ollama_text(value) -> str:
     return re.sub(r'[\x00-\x1f\x7f]+', ' ', value).strip()[:300]
 
 
+def _run_ollama_runtime(action) -> int:
+    from .services import ollama_runtime
+    return ollama_runtime.install(lambda line: _append(action, line),
+                                  lambda done, total: _set_progress(action, done, total))
+
+
 def _run_ollama_model(action) -> int:
     url = _ollama_pull_base_url()
     model = (cfg.get('ollama.vision_model') or '').strip()
@@ -2810,6 +2825,15 @@ def _run_ollama_model(action) -> int:
     saw_success = False
     if _ollama_cancelled(action):
         raise Cancelled()
+    # A model the precondition could not size is sized now, off the lock, so a
+    # pull that cannot fit is refused before it starts, not half way through.
+    from .services import ollama_control
+    problem = ollama_control.pull_space_problem(model, fetch=True)
+    if problem:
+        _append(action, problem)
+        return 1
+    size = ollama_control.model_download_bytes(model)
+    _append(action, f'Downloading {model}' + (f', about {size / 1e9:.1f} GB.' if size else '.'))
     try:
         response = requests.post(
             f'{url}/api/pull',
@@ -3034,6 +3058,7 @@ def _aitoolkit_install_options(options) -> dict:
 
 _WORKERS = {'aitoolkit_install': _run_aitoolkit_install,
             'ml_extras': _run_ml_extras,
+            'ollama_runtime': _run_ollama_runtime,
             'ollama_model': _run_ollama_model,
             **{a: _run_ml_capability for a in _CAPABILITY_ML_ACTIONS if a in INSTALL_ACTIONS},
             'watermark_inpaint': _run_watermark_inpaint,

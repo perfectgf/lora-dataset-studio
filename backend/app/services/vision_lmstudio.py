@@ -247,10 +247,41 @@ def _no_model_sentence(url: str | None = None) -> str:
     started. Both states end with "no model resolved", so the difference has to be
     asked for explicitly.
     """
+    return _no_model_refusal(url)[0]
+
+
+def _no_model_refusal(url: str | None = None) -> tuple[str, str]:
+    """(sentence, cause) of :func:`_no_model_sentence`, for a strict caller."""
     listed = list_models(url=url)
     if not listed['reachable']:
-        return failure_sentence(None, 'unreachable')
-    return failure_sentence(400, 'no models loaded')
+        return failure_sentence(None, 'unreachable'), 'stopped'
+    if listed.get('surface') in ('v1', 'v0'):
+        # These surfaces list what is DOWNLOADED, loaded or not, and resolve_model
+        # takes any of it (this driver loads it itself): an empty answer means
+        # nothing is downloaded, and "load a model" would send them to an empty list.
+        return ('LM Studio is running but has no model downloaded that can describe '
+                'an image. Download a vision model in Settings ▸ Local tools (or '
+                'inside LM Studio), then try again.'), 'model_missing'
+    return failure_sentence(400, 'no models loaded'), 'model_missing'
+
+
+def _strict_failure(msg: str, status, body: str, exc, model: str):
+    """The LocalLlmUnavailable a strict describe raises, with the cause it proves.
+
+    A read timeout used to be worded "not answering — press Start Server" (status
+    None), which sends someone to start a server that is running and busy loading
+    the model. It gets its own sentence and cause."""
+    from ..operation_errors import LocalLlmUnavailable
+    if isinstance(exc, requests.Timeout):
+        return LocalLlmUnavailable(
+            f'LM Studio is running but did not answer in time with {model} — the first '
+            'image can be slow while the model loads. Try again; if it keeps happening, '
+            'choose a smaller model in Settings ▸ Local tools.', 'timeout')
+    if status is None:
+        return LocalLlmUnavailable(msg, 'stopped')
+    if _NO_MODELS_MARKER in (body or '').lower():
+        return LocalLlmUnavailable(msg, 'model_missing')
+    return LocalLlmUnavailable(msg, 'failed')
 
 
 def resolve_model(preferred: str | None = None, *, url: str | None = None) -> str:
@@ -337,6 +368,13 @@ _seen_loaded: set = set()
 
 def ensure_model_loaded(model: str, *, url: str | None = None,
                         timeout: tuple[float, float] | float = (10, 600)) -> tuple[bool, str]:
+    """(ok, detail): :func:`load_model_checked` without its cause. Never raises."""
+    ok, detail, _cause = load_model_checked(model, url=url, timeout=timeout)
+    return ok, detail
+
+
+def load_model_checked(model: str, *, url: str | None = None,
+                       timeout: tuple[float, float] | float = (10, 600)) -> tuple[bool, str, str]:
     """Make `model` resident, loading it OURSELVES when LM Studio has it on disk.
 
     This is the answer to a fair complaint from the first real install: "why do I
@@ -358,49 +396,54 @@ def ensure_model_loaded(model: str, *, url: str | None = None,
     fence, so the keep-warm lease may legitimately unload it later and a ComfyUI
     hand-off can actually free the card. A model found already loaded stays
     BORROWED -- the user put it there, and this function never touches it.
-    Returns (ok, detail); never raises.
+    Returns (ok, detail, cause); never raises. ``cause`` is '' on success, else one
+    of operation_errors.LocalLlmUnavailable.CAUSES: what a strict caller reports.
     """
     endpoint = _suffix_free(url) if url else base_url()
     if (endpoint, model) in _seen_loaded:
-        return True, 'already loaded'
+        return True, 'already loaded', ''
     with _load_lock:
         if (endpoint, model) in _seen_loaded:      # loaded by the call we waited on
-            return True, 'already loaded'
+            return True, 'already loaded', ''
         listed = list_models(url=endpoint)
         if not listed['reachable']:
-            return False, failure_sentence(listed.get('last_status'),
-                                           listed.get('last_body') or '')
+            # No answer at all is a stopped server; an answer that refuses (a token,
+            # a proxy) is a server that runs and says no.
+            return (False, failure_sentence(listed.get('last_status'),
+                                            listed.get('last_body') or ''),
+                    'stopped' if listed.get('last_status') is None else 'failed')
         if listed['surface'] == 'openai':
             # This surface reports no residency, so a blind load risks the double-
             # instance above -- and a JIT-enabled server behind it loads on its
             # own. Leave the request to the server, exactly as before.
-            return True, 'residency unknown (OpenAI-compatible surface only)'
+            return True, 'residency unknown (OpenAI-compatible surface only)', ''
         row = next((m for m in listed['models'] if m.get('id') == model), None)
         if row is not None and row.get('loaded'):
             _seen_loaded.add((endpoint, model))
-            return True, 'already loaded'
+            return True, 'already loaded', ''
         try:
             resp = requests.post(f'{endpoint}/api/v1/models/load',
                                  json={'model': model},
                                  headers={'Content-Type': 'application/json', **_headers()},
                                  timeout=network_timeout(timeout, processing=True))
         except requests.RequestException as exc:
-            return False, failure_sentence(None, str(exc))
+            return (False, failure_sentence(None, str(exc)),
+                    'timeout' if isinstance(exc, requests.Timeout) else 'stopped')
         if resp.status_code >= 400:
             body = resp.text or ''
             if 'model_not_found' in body:
                 return False, (f'"{model}" is not downloaded yet — download it from '
                                'Settings ▸ Local tools (or inside LM Studio), or name '
-                               'a downloaded one there.')
-            return False, failure_sentence(resp.status_code, body)
+                               'a downloaded one there.'), 'model_missing'
+            return False, failure_sentence(resp.status_code, body), 'failed'
         from . import ollama_gpu_fence
         ollama_gpu_fence.register_lds_load(endpoint, model)
         _seen_loaded.add((endpoint, model))
         try:
             seconds = float(resp.json().get('load_time_seconds') or 0)
-            return True, f'loaded in {seconds:.1f}s'
+            return True, f'loaded in {seconds:.1f}s', ''
         except (ValueError, AttributeError):
-            return True, 'loaded'
+            return True, 'loaded', ''
 
 
 def release(endpoint: str | None = None, model: str | None = None) -> bool:
@@ -673,15 +716,17 @@ def describe_image(image_bytes: bytes, prompt: str, *,
     endpoint = _suffix_free(url) if url else base_url()
     target = resolve_model(model, url=endpoint)
     if not target:
-        msg = _no_model_sentence(endpoint)
+        msg, cause = _no_model_refusal(endpoint)
         if strict:
-            raise RuntimeError(msg)
+            from ..operation_errors import LocalLlmUnavailable
+            raise LocalLlmUnavailable(msg, cause)
         logger.warning('vision_lmstudio: describe skipped: %s', msg)
         return ''
-    loaded_ok, load_detail = ensure_model_loaded(target, url=endpoint)
+    loaded_ok, load_detail, load_cause = load_model_checked(target, url=endpoint)
     if not loaded_ok:
         if strict:
-            raise RuntimeError(load_detail)
+            from ..operation_errors import LocalLlmUnavailable
+            raise LocalLlmUnavailable(load_detail, load_cause)
         logger.warning('vision_lmstudio: describe skipped: %s', load_detail)
         return ''
 
@@ -690,7 +735,7 @@ def describe_image(image_bytes: bytes, prompt: str, *,
     order = [True, False] if _data_uri_ok is not False else [False, True]
     if _data_uri_ok is True:
         order = [True]
-    last_status, last_body = None, ''
+    last_status, last_body, last_exc = None, '', None
     for use_data_uri in order:
         # Image first, as Ollama renders it. Measured on Qwen3-VL 8B (#74): asked
         # before the image, framing classify answered `bust` for every shot.
@@ -707,7 +752,7 @@ def describe_image(image_bytes: bytes, prompt: str, *,
         except LocalLmStudioFenceError:
             raise                          # the fence speaks for itself, 409 upstream
         except Exception as exc:           # noqa: BLE001 - reported below
-            last_status, last_body = None, str(exc)
+            last_status, last_body, last_exc = None, str(exc), exc
             break
         if getattr(resp, 'status_code', 0) < 400:
             try:
@@ -723,7 +768,7 @@ def describe_image(image_bytes: bytes, prompt: str, *,
 
     msg = failure_sentence(last_status, last_body)
     if strict:
-        raise RuntimeError(msg)
+        raise _strict_failure(msg, last_status, last_body, last_exc, target)
     logger.warning('vision_lmstudio: describe skipped: %s', msg)
     return ''
 

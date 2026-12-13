@@ -1,4 +1,5 @@
 """Committed outcomes and consent boundaries, using real mapped transactions."""
+from datetime import datetime, timezone
 import json
 import uuid
 
@@ -75,6 +76,8 @@ def test_cloud_terminal_states(observed, terminal, result):
     run = cloud()
     run.status = 'training'
     db.session.commit()
+    if terminal == 'stopped':
+        run.stop_requested_at = datetime.now(timezone.utc).replace(tzinfo=None)  # the user's Stop
     run.status = terminal
     db.session.commit()
     assert len(outcomes(service, result)) == 1
@@ -108,6 +111,57 @@ def test_studio_completion_and_cancellation_are_counted_once(observed, terminal,
     image.rating = 1
     db.session.commit()
     assert len(outcomes(service, result)) == 1
+
+
+def worker_sends(job_id):
+    """The worker's own writes: its claim and its /prompt mapping are Query.update()
+    compare-and-sets, which the flush listener never sees (unlike `job.status = …`)."""
+    from app.job_queue import _claim
+    assert _claim(job_id)
+    (ImageGenerationQueue.query.filter_by(job_id=job_id, status='processing')
+     .update({'status': 'sent_to_comfy', 'comfyui_prompt_id': 'prompt-1'}))
+    db.session.commit()
+
+
+@pytest.mark.parametrize('case,expected', [
+    ('refused', ('failed', 'studio_workflow_refused', 'preparation')),
+    ('unreachable', ('failed', 'studio_comfyui_unreachable', 'preparation')),
+    ('render_failed', ('failed', 'studio_generation_failed', 'generation')),
+    ('cancelled_while_rendering', ('cancelled', 'none', 'none')),
+    ('comfyui_restarted', ('failed', 'studio_comfyui_restarted', 'generation')),
+])
+def test_studio_outcome_follows_the_real_queue_worker(observed, monkeypatch, case, expected):
+    app, service = observed
+    from app import job_queue
+    import app.utils.comfyui as comfy
+    job, _ = studio()
+    job.workflow_data = json.dumps({'1': {'class_type': 'KSampler', 'inputs': {}}})
+    db.session.commit()
+    submitted = {'refused': (None, 'WORKFLOW_INVALIDE (validation ComfyUI 400): private-body'),
+                 'unreachable': (None, 'COMFYUI_UNREACHABLE (nothing was submitted): private-detail'),
+                 'render_failed': ({'prompt_id': 'prompt-1'}, None)}
+    if case in submitted:
+        monkeypatch.setattr(comfy, 'queue_prompt_to_comfyui', lambda workflow, client_id: submitted[case])
+        monkeypatch.setattr(job_queue, '_poll_outputs', lambda prompt_id, timeout=None: (None, True))
+        assert job_queue.queue_manager.process_one()
+    else:
+        monkeypatch.setattr(comfy, 'interrupt_own_prompt', lambda *a, **k: 'interrupted')
+        monkeypatch.setattr(comfy, 'cancel_comfyui_prompt_state',
+                            lambda *a, **k: comfy.ComfyPromptState.DELETED)
+        monkeypatch.setattr(comfy, 'comfyui_prompt_is_absent', lambda *a, **k: True)
+        monkeypatch.setattr(comfy, 'get_comfyui_history_probe',
+                            lambda *a, **k: comfy.ComfyHistoryProbe(comfy.ComfyHistoryHealth.NOT_READY, {}))
+        worker_sends(job.job_id)
+        if case == 'comfyui_restarted':
+            assert job_queue.queue_manager._stall_comfy_job(
+                job.job_id, 'prompt-1', allowed_statuses=('sent_to_comfy',), detail='history unhealthy')
+            job_queue.probe_comfyui_barrier()
+        else:
+            assert app.test_client().post(f'/api/system/queue/{job.job_id}/cancel').status_code == 200
+    ends = [(row['result'], row['error_reason'], row['failure_stage'])
+            for row in outcomes(service) if row['result'] != 'accepted']
+    assert ends == [expected]
+    assert 'private-' not in service.path.read_text(encoding='utf-8')
 
 
 def test_rolled_back_reservation_or_terminal_transition_is_not_reported(observed):
@@ -225,3 +279,30 @@ def test_recorder_failure_cannot_break_the_business_commit(observed, monkeypatch
     monkeypatch.setattr(app.extensions['lds_usage_lifecycle'], 'accept', broken)
     run = cloud()
     assert db.session.get(CloudTrainingRun, run.id).status == 'preparing'
+
+
+def test_cloud_failure_class_is_forwarded_only_from_the_closed_set(observed):
+    _, service = observed
+    run = cloud(family='krea')
+    run.train_params = json.dumps({'train_type': 'krea', 'usage_failure_cause': 'cloud_out_of_memory'})
+    run.status = 'error'
+    db.session.commit()
+    other = cloud(family='krea')
+    other.train_params = json.dumps({'train_type': 'krea', 'usage_failure_cause': 'private-free-text'})
+    other.status = 'error'
+    db.session.commit()
+    reasons = sorted(row['error_reason'] for row in outcomes(service, 'failed'))
+    assert reasons == ['cloud_out_of_memory', 'cloud_training_failed']
+    assert 'private-' not in service.path.read_text(encoding='utf-8')
+
+
+def test_cloud_stop_nobody_asked_for_is_a_failure(observed):
+    _, service = observed
+    run = cloud()
+    run.status = 'training'
+    db.session.commit()
+    run.status = 'stopped'          # no stop_requested_at: a watchdog or the runtime cap
+    db.session.commit()
+    failed = outcomes(service, 'failed')
+    assert len(failed) == 1 and failed[0]['error_reason'] == 'cloud_training_failed'
+    assert not outcomes(service, 'cancelled')

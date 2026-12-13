@@ -95,10 +95,26 @@ export const WHATS_NEW = [
     blurb: 'In ✦ Repair, the brush now has selection tools beside it: trace a lasso, click the corners of a polygon, or drag a rectangle or an ellipse (hold Shift for a square or a circle), and the shape fills the area to repaint. With Erase on, a shape removes from it instead. The Photoshop shortcuts work: B brush, L lasso, Shift+L polygonal lasso, M rectangle, Shift+M ellipse, E eraser, [ and ] brush size, and Esc drops the polygon you are drawing.',
   },
   {
+    id: '2026-12-13-zz-caption-engine-ready', date: '2026-12-13',
+    title: 'Caption tells you what will run, and prepares what is missing',
+    blurb: 'A line under Caption names the vision engine that will run and says whether it is ready. When the Ollama vision model is missing, the first click downloads it with its progress and a Stop download button, then captions. Setup installs Ollama in one click, LDS starts LM Studio or Ollama when they are stopped, and a caption pass that cannot run says exactly what is missing.',
+    to: '/setup',
+  },
+  {
     id: '2026-12-13-z-studio-more-formats', date: '2026-12-13',
     title: 'Nine more image formats in the Studio',
     blurb: 'Test your LoRAs in 5:4, 4:5, 3:2, 2:3, 16:10, 10:16, 21:9, 9:20 and 2:1 too, from More formats beside the usual five, or as format axes. Each model family gets sizes it can render, and the size shown is the size generated, SDXL included. Qwen-Image 2.1 tests no longer fail on sizes off its 32-pixel grid.',
     to: '/studio',
+  },
+  {
+    id: '2026-12-13-training-refusal-reason', date: '2026-12-13',
+    title: 'A training that cannot start says why, right under the button',
+    blurb: 'When Train the LoRA is refused, the reason now stays under the button instead of a passing message: pictures without captions, a base model that is not there, a disk that is too full, a trainer to update. The questions of the launch check are asked once, and Start anyway answers them.',
+  },
+  {
+    id: '2026-12-13-training-crash-cause', date: '2026-12-13',
+    title: 'A local training that crashes names its cause',
+    blurb: 'When a local run dies, LDS reads its log and names what happened, such as the GPU or the system running out of memory, a full disk, a refused or broken model download, or a missing package, with the phase the run had reached. The crash stays on screen until your next launch instead of disappearing after an hour.',
   },
   {
     id: '2026-12-13-drop-image-prompt', date: '2026-12-13',

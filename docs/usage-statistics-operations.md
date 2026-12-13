@@ -59,17 +59,83 @@ hardware fingerprints, URLs, dataset/job IDs or user-entered text are sent.
 `result` is `accepted`, `completed`, `partial`, `failed` or `cancelled`.
 **Accepted is not completed.** Local training requests distinguish `train_start`,
 `train_resume` and `train_enqueue`; older builds used the shared action `train`.
+A refused training request is failed at the `validation` stage, with
+`invalid_input`, or `conflict` when this machine's setup refused it, and names
+the check that refused it: no kept images (`training_no_images`), kept images
+missing from the dataset folder (`training_images_missing`), fewer kept images
+than the family's minimum (`training_too_few_images`), images without a caption
+(`training_uncaptioned`), captions failing the quality check
+(`training_caption_quality`), captions written in another family's form
+(`training_caption_form`), a slider without both of its prompts
+(`training_slider_prompts`), not enough free disk space (`low_disk_space`), a
+base model that cannot be found or ComfyUI not configured
+(`training_base_unavailable`), a custom weights, VAE or text-encoder file not
+found (`training_custom_weights`), custom weights whose kind cannot be verified
+(`training_weights_unverified`), an AI Toolkit too old for the family or option
+(`training_toolkit_outdated`), AI Toolkit not configured
+(`training_toolkit_missing`), AI Toolkit's Python unusable or without CUDA
+(`training_toolkit_python`), another dataset with the same trigger on the same
+base (`training_run_collision`), an invalid training mode or variant
+(`training_recipe_invalid`), nothing to resume or an unfinished full-state resume
+(`training_resume_unavailable`), a run folder another program keeps open
+(`training_run_folder_locked`), or a trainer process that would not start
+(`training_start_failed`). Older builds reported every one of them with the reason
+`unknown`. Some are questions the person answers (missing captions, caption form,
+caption quality, unverified weights): a refusal followed by an accepted launch is
+that answer.
+
 Updated builds separately report `train_run` when the observed local process exits:
-completed for exit code zero, failed for an error or failed exact-state startup,
-and cancelled for a confirmed Stop. The consent generation is captured before
+completed for exit code zero, failed for an error or failed exact-state startup
+(`training_resume_failed`), and cancelled for a confirmed Stop. A failed run
+carries the cause the server read off the end of its log, as a closed category:
+out of GPU memory (`training_gpu_out_of_memory`) or system memory
+(`training_ram_out_of_memory`), both with the error code `out_of_memory`; disk
+full (`training_disk_full`); model file damaged (`training_model_file_damaged`);
+model download failed (`training_model_download_failed`) or gated model refused
+(`training_model_access_denied`), both `unavailable`; missing or broken package
+(`training_dependency_missing`, code `dependency_missing`); GPU/CUDA error
+(`training_gpu_error`); or process killed (`training_process_killed`: a signal or
+a Windows crash code with no error written). `training_process_failed` stays
+when the log proves none, which is what older builds reported for every failed
+run. Its failure stage is the last phase the log shows before the error
+(downloading, preparation, generation or training); older builds always said
+training. The consent generation is captured before
 launch, so withdrawing and re-enabling sharing cannot attribute an old run to a
 new identity. No run IDs, exit messages or logs are sent. A server restart loses
 its in-memory watcher: recovered runs do not report a final outcome.
+
 Cloud runs report `train_run` from committed core host states: `done` is completed,
-`stopped` is cancelled, and `error`/`error_pod_kept` are failed. Studio reports
-`generate` as completed only after its result image is saved, not when ComfyUI
-finishes. Failed result retrieval/saving is distinguished from generation failure.
-The core observes these committed database states without changing plugin workers.
+`error`/`error_pod_kept` are failed, and `stopped` is cancelled only when the person
+asked for the stop. A stop the plugin decided itself (runtime cap, freeze or
+upload-stall watchdog) is failed; older builds counted every stop as cancelled.
+A failed cloud run carries the class the Cloud Training plugin stamps on the run in
+the same commit as its status, from its own wording and the trainer and transport
+errors it recorded, never their text: no GPU offer (`cloud_no_offer`), rental
+refused (`cloud_rental_refused`), dataset changed after the request
+(`cloud_dataset_changed`), LDS restarted before the pod existed
+(`cloud_app_restarted`), pod never ready (`cloud_pod_boot_failed`), pod lost
+(`cloud_pod_lost`), upload failed (`cloud_upload_failed`), gated base refused
+(`cloud_base_access_denied`), out of memory (`cloud_out_of_memory`), disk full on
+this computer (`cloud_local_disk_full`) or on the pod (`cloud_pod_disk_full`), no
+progress (`cloud_no_progress`), runtime cap reached (`cloud_runtime_cap`), another
+trainer error (`cloud_trainer_error`), or checkpoint download failed
+(`cloud_checkpoint_download_failed`). A run without one of these classes, such as
+a run from an older Cloud Training plugin, stays `cloud_training_failed`.
+
+Studio reports `generate` as completed only after its result image is saved, not
+when ComfyUI finishes. The stage of a failed Studio cell is read on its job's
+queue row: `queued` while no worker had taken it, `preparation` once taken,
+`generation` once its workflow was sent to ComfyUI, and `saving` once ComfyUI had
+finished, where the failure is `studio_result_save_failed` (result retrieval or
+saving). The queue worker updates that row with bulk updates, which the observer
+does not see, so older builds left almost every Studio failure at `queued`. A
+failure names ComfyUI unreachable (`studio_comfyui_unreachable`), the workflow
+refused by ComfyUI (`studio_workflow_refused`) or ComfyUI restarted and lost the
+render (`studio_comfyui_restarted`), recognised by the fixed label LDS itself puts
+at the start of the job's error, never by the rest of its text; otherwise it stays
+`studio_generation_failed`. A render the person cancelled is cancelled, not failed.
+The core observes these committed database states; the only plugin part is the
+failure class Cloud Training stamps on its run.
 Rolled-back transactions and released savepoints without an outer commit emit
 nothing. Only new operations captured under the same consent generation qualify;
 the bounded in-memory tracker does not backfill or persist run identifiers.
@@ -81,12 +147,23 @@ skipped files carries the dominant cause of those skips (`import_file_unreadable
 unreadable or unsupported format; `import_file_too_large`: over the image size
 budget), counted by the server without any file name; an import refused with an
 HTTP error never carries one, so the two stay apart. Older builds reported both
-as `operation_failed`/`unknown`.
+as `operation_failed`/`unknown`. A caption pass whose local vision engine could
+not answer carries what was missing, from the engine's state and never its
+message: `vision_engine_missing` (not installed), `vision_engine_stopped` (not
+running and not startable), `vision_model_missing` (model not downloaded), all at
+the `preparation` stage, or `vision_engine_failed` / `vision_engine_timeout` (an
+error answer, no answer in time) at `generation`. A Dataset or Bank caption pass
+that ran but whose engine refused images (partial, or failed when none was
+captioned) carries `caption_images_skipped`. Older builds
+reported the first three as `caption_backend_unavailable` when JoyCaption was also
+unavailable, and every one of them as `operation_failed`/`unknown` otherwise.
 
 `error_reason` is an additional closed category, not an exception message. It
 distinguishes known refusals such as training already running, a caption backend
-unavailable, GPU/dataset/bank occupied, a missing/unusable bank folder, or why an
-import skipped files. The
+unavailable, GPU/dataset/bank occupied, a missing/unusable bank folder, which check
+refused a training request, or why an import skipped files, and known failures:
+why a caption pass could not use its vision engine, or why a local or cloud
+training run or a Studio cell failed. The
 allowlist in `usage_statistics.py` is checked both when recording and before
 sending. Older pending events without this property remain valid. Unknown reasons
 stay unknown; the dashboard must not reinterpret historical `busy` or

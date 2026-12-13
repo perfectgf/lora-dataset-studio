@@ -26,7 +26,9 @@ import {
 } from '../../utils/checkpointBrowser';
 import { stepsRecipeRefreshDelay } from '../../utils/stepsRecipeRefresh';
 import { singleFlight } from '../../utils/singleFlight';
-import { confirmableRetryFlag } from '../../utils/trainingRefusals';
+import {
+  confirmableRetryFlag, matchConfirmableRefusal, preflightConsentFlags, refusalText,
+} from '../../utils/trainingRefusals';
 import {
   deployedFilenamesOf,
   orphanImportedCheckpoints,
@@ -189,7 +191,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
   };
   // 409 {'error','hint'} (or any other refusal) → toast, hint appended when present.
   const toastTrainError = (d, fallback) => {
-    const msg = (d && d.error) || fallback;
+    const msg = refusalText(d && d.error) || fallback;
     toast.error(d && d.hint ? `${msg} — ${d.hint}` : msg);
   };
   const [status, setStatus] = useState({ in_progress: false, installed: true, queue: [], current: null });
@@ -250,6 +252,10 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
   stepsInfoRef.current = stepsInfo;
   const [imported, setImported] = useState([]);
   const [enqErr, setEnqErr] = useState(null);
+  // Why the last « Train the LoRA » click did not start, said UNDER that button
+  // until the next attempt or a change of family/base. The toast alone (6 s, in
+  // a corner) let a user retry the same refused launch for a whole day.
+  const [launchErr, setLaunchErr] = useState(null);
   // Training base (official or custom merge), variant and conversion.
   const [baseInfo, setBaseInfo] = useState(null);
   const [base, setBase] = useState('');
@@ -989,6 +995,9 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
   // Start-anyway / Cancel. Unreachable preflight never blocks.
   const [preflightReport, setPreflightReport] = useState(null);
   const preflightResolver = useRef(null);
+  // The launch questions the last accepted report already asked (utils/
+  // trainingRefusals.js preflightConsentFlags) — carried by the launch that follows.
+  const preflightConsent = useRef({});
   const resolvePreflight = (ok) => {
     setPreflightReport(null);
     preflightResolver.current?.(ok);
@@ -1005,6 +1014,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
   const preflightOk = async ({
     lane, trainType: tt, variant: va, baseModel: bm, onRefused, validateReport,
   } = {}) => {
+    preflightConsent.current = {};
     try {
       const r = await fetch(
         // `masked` rides along so the modal can say "rembg is missing — this run
@@ -1037,10 +1047,12 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
         }
       }
       if (d.warnings?.length) {
-        return await new Promise((resolve) => {
+        const accepted = await new Promise((resolve) => {
           preflightResolver.current = resolve;
           setPreflightReport(d);
         });
+        if (accepted) preflightConsent.current = preflightConsentFlags(d);
+        return accepted;
       }
       return true;
     } catch { return true; }
@@ -1200,7 +1212,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
     if (!(await preflightOk())) return;
     // Queue WITH the selected base and variant; otherwise the job reuses the persisted base.
     let body = { base_model: base, variant, train_type: trainType, training_mode: trainingMode, masked: maskedOpt,
-                 steps: stepsN,
+                 steps: stepsN, ...preflightConsent.current,
                  ...(allowNotReady ? { allow_not_ready: true } : {}),
                  ...(trainType === 'sdxl' ? { vae_path: vaePath, te_path: tePath } : {}) };
     let d = await postTrain(`/api/dataset/${ds.currentId}/train/enqueue`, body);
@@ -1209,10 +1221,12 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
       body = { ...body, [flag]: true };
       d = await postTrain(`/api/dataset/${ds.currentId}/train/enqueue`, body);
     }
-    if (d && d.ok === false) { setEnqErr(d.error || 'enqueue refused'); toastTrainError(d, 'enqueue refused'); }
+    if (d && d.ok === false) { setEnqErr(refusalText(d.error) || 'enqueue refused'); toastTrainError(d, 'enqueue refused'); }
     else setEnqErr(null);
     refreshStatus();
   };
+  // A refusal is about one family/base/dataset: a new selection starts clean.
+  useEffect(() => { setLaunchErr(null); }, [ds.currentId, trainType, base, variant]);
   const dequeue = async (id) => {
     const d = await postTrain(`/api/dataset/${id}/train/dequeue`);
     if (d && d.ok === false) toastTrainError(d, 'dequeue failed');
@@ -1239,7 +1253,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
     if (!(await preflightOk())) return;
     let body = { at: schedAt, base_model: base, variant, train_type: trainType,
                  training_mode: trainingMode,
-                 masked: maskedOpt, steps: stepsN,
+                 masked: maskedOpt, steps: stepsN, ...preflightConsent.current,
                  ...(allowNotReady ? { allow_not_ready: true } : {}),
                  ...(trainType === 'sdxl' ? { vae_path: vaePath, te_path: tePath } : {}) };
     let d = await postTrain(`/api/dataset/${ds.currentId}/train/schedule`, body);
@@ -1248,7 +1262,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
       body = { ...body, [flag]: true };
       d = await postTrain(`/api/dataset/${ds.currentId}/train/schedule`, body);
     }
-    if (d && d.ok === false) { setEnqErr(d.error || 'schedule refused'); toastTrainError(d, 'schedule refused'); }
+    if (d && d.ok === false) { setEnqErr(refusalText(d.error) || 'schedule refused'); toastTrainError(d, 'schedule refused'); }
     else { setEnqErr(null); setShowSched(false); }
     refreshStatus();
   };
@@ -1693,6 +1707,21 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
         return (
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-200 text-[0.6875rem]">
           <div className="font-semibold">⚠ {view.title}</div>
+          {/* The cause read off the end of the log, in plain words with what to
+              do — out of GPU or system memory, a full disk, a model download, a
+              broken package, a CUDA fault, a killed process. Absent when a
+              verdict below explains the same failure in full. */}
+          {view.cause && (
+            <div className="mt-1.5 rounded border border-amber-400/40 bg-amber-500/10 p-2 text-amber-100">
+              <div className="font-semibold">{view.cause.title}</div>
+              <p className="m-0 mt-0.5 break-words text-amber-200/90">{view.cause.message}</p>
+              {view.cause.command && (
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-black/40 p-1.5 font-mono text-[0.625rem] text-amber-100">
+                  {view.cause.command}
+                </pre>
+              )}
+            </div>
+          )}
           {/* WHICH Python ai-toolkit was run with. A path that exists and runs but
               has no torch passes every folder check, so the run dies on
               "No module named 'torch'" with nothing pointing at the setting at
@@ -1780,7 +1809,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
               className="shrink-0 px-2 py-1 rounded-lg bg-red-500/20 border border-red-400/40 text-red-100 text-[0.6875rem] font-semibold">
               <FolderOpen aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Open run folder
             </button>
-            <span className="min-w-0 text-red-300/80">{view.note}</span>
+            {view.note && <span className="min-w-0 text-red-300/80">{view.note}</span>}
           </div>
           {view.causes && <div className="mt-1 text-red-300/80">{view.causes}</div>}
           {view.checkToolkit && (
@@ -1852,8 +1881,9 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
               : undefined}
           onClick={() => launchOnce.current(async () => {
             setLaunchPending(true);
+            setLaunchErr(null);
             try {
-              if (!(await preflightOk())) return;
+              if (!(await preflightOk({ onRefused: setLaunchErr }))) return;
               // Existing run: Resume continues the LoRA; Fresh archives the run and starts over.
               // Mismatch retry remains fresh because the first call failed in assert_trainable
               // BEFORE archiving, so nothing was discarded.
@@ -1877,16 +1907,31 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
                                      allow_unverified_weights: 'allowUnverifiedWeights' };
               let opts = { baseModel: base, variant, trainType, trainingMode, masked: maskedOpt,
                            steps: stepsN, fresh,
-                           vaePath, tePath, allowNotReady };
+                           vaePath, tePath, quiet: true, allowNotReady };
+              // Questions the « Before training » report already asked are answered.
+              for (const flag of Object.keys(preflightConsent.current)) {
+                if (OPT_FOR_FLAG[flag]) opts[OPT_FOR_FLAG[flag]] = true;
+              }
               let d = await ds.train(opts);
-              for (let flag; d && d.ok === false && (flag = confirmableRetryFlag(d.error, 'Train anyway (force)')); ) {
-                if (flag === 'declined') break;        // the confirm WAS the answer
+              let declined = false;
+              for (;;) {
+                const hit = d && d.ok === false ? matchConfirmableRefusal(d.error) : null;
+                // Not a question, or one already answered that came back anyway:
+                // say it below instead of asking again.
+                if (!hit || opts[OPT_FOR_FLAG[hit[1]]]) break;
+                const flag = confirmableRetryFlag(d.error, 'Train anyway (force)');
+                if (flag === 'declined') { declined = true; break; }   // the confirm WAS the answer
                 opts = { ...opts, [OPT_FOR_FLAG[flag]]: true };
                 d = await ds.train(opts);
               }
+              if (d && d.ok === false) {
+                // Declined: the question stays readable after its dialog closed.
+                const why = refusalText(d.error) || 'the server refused this launch';
+                setLaunchErr(!declined && d.hint ? `${why} — ${d.hint}` : why);
+              }
               await refreshStatus();
             } catch (error) {
-              toastTrainError({ error: error?.message }, 'Could not start training');
+              setLaunchErr(error?.message || 'Could not start training');
             } finally {
               setLaunchPending(false);
             }
@@ -1946,6 +1991,13 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
           </>)}
         </span>
       </div>
+
+      {launchErr && !fullMode && (
+        <p role="alert"
+          className="m-0 whitespace-pre-line break-words rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-red-300 text-[0.6875rem]">
+          <span aria-hidden>⚠️</span> Training not started: {launchErr}
+        </p>
+      )}
 
       {/* Members previews of training options (free installations only). */}
       <MemberOptions placements={['training.options']} />
