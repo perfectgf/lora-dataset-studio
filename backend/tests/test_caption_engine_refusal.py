@@ -180,7 +180,7 @@ def test_a_bank_caption_pass_that_skipped_images_names_why(plugin_app_factory, m
 
 
 def test_the_ollama_runtime_installs_from_a_verified_archive(app, monkeypatch, tmp_path):
-    """The one-click install (ported from the members line as is): a pinned archive,
+    """The one-click install: a pinned archive,
     size and SHA-256 checked, unpacked into LDS data. Network and probes simulated:
     nothing touches the Ollama of the machine running the suite."""
     import hashlib
