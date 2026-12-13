@@ -95,6 +95,18 @@ export const WHATS_NEW = [
     blurb: 'In ✦ Repair, the brush now has selection tools beside it: trace a lasso, click the corners of a polygon, or drag a rectangle or an ellipse (hold Shift for a square or a circle), and the shape fills the area to repaint. With Erase on, a shape removes from it instead. The Photoshop shortcuts work: B brush, L lasso, Shift+L polygonal lasso, M rectangle, Shift+M ellipse, E eraser, [ and ] brush size, and Esc drops the polygon you are drawing.',
   },
   {
+    id: '2026-12-13-studio-more-formats', date: '2026-12-13',
+    title: 'Nine more image formats in the Studio',
+    blurb: 'Test your LoRAs in 5:4, 4:5, 3:2, 2:3, 16:10, 10:16, 21:9, 9:20 and 2:1 too, from More formats beside the usual five, or as format axes. Each model family gets sizes it can render, and the size shown is the size generated, SDXL included. Qwen-Image 2.1 tests no longer fail on sizes off its 32-pixel grid.',
+    to: '/studio',
+  },
+  {
+    id: '2026-12-13-drop-image-prompt', date: '2026-12-13',
+    title: 'Drop a picture on the Studio prompt to reuse its prompt',
+    blurb: 'Drag a Studio result, or a PNG from ComfyUI, A1111 or Forge, onto the prompt field: the prompt that made it fills in, and Undo gives your text back. The image is read on your machine.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-07-plugin-access', date: '2026-12-07',
     title: 'Manage plugins with your LDS session',
     blurb: 'Install and update plugins without a separate administrator token, including over your local network or through Docker. Plugin changes use the same access controls as the rest of LDS.',

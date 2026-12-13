@@ -27,6 +27,12 @@ _RATIOS = {
     "photo": (3, 2),
     "phototall": (2, 3),
     "ultrawide": (21, 9),
+    "classic": (5, 4),
+    "classictall": (4, 5),
+    "screen": (16, 10),
+    "screentall": (10, 16),
+    "phone": (9, 20),
+    "panorama": (2, 1),
 }
 
 # Tier -> target megapixels (the "size" knob; ratio comes from the format).
@@ -46,11 +52,11 @@ MULT_MIN = 1.0   # resolution multiplier range (1.0 = preset unchanged)
 MULT_MAX = 1.9
 
 
-def _snap(v):
+def _snap(v, multiple=_MULT):
     # Round HALF-UP (not Python's banker's rounding) so a value landing exactly on
     # x.5 latent steps matches the frontend's Math.round — otherwise e.g. a 1000 px
     # side (62.5 steps) snapped to 992 here but 1008 there, and front/back diverged.
-    return max(_FLOOR, int(math.floor(v / _MULT + 0.5)) * _MULT)
+    return max(_FLOOR, int(math.floor(v / multiple + 0.5)) * multiple)
 
 
 def clamp_multiplier(multiplier):
@@ -65,7 +71,8 @@ def clamp_multiplier(multiplier):
     return max(MULT_MIN, min(MULT_MAX, m))
 
 
-def compute_tier_dims(aspect_ratio, resolution_tier=DEFAULT_TIER, resolution_multiplier=1.0):
+def compute_tier_dims(aspect_ratio, resolution_tier=DEFAULT_TIER, resolution_multiplier=1.0,
+                      multiple=_MULT):
     """Return (width, height) for a format + resolution tier + optional multiplier.
 
     Ratio-preserving, divisible by 16. Pipeline: tier megapixels → cap the PRESET at
@@ -73,6 +80,7 @@ def compute_tier_dims(aspect_ratio, resolution_tier=DEFAULT_TIER, resolution_mul
     both) → cap at the absolute 3072/side safety ceiling → snap ÷16 (round-half-up),
     floor 512. At multiplier 1.0 this is byte-identical to the old preset-only result.
     Unknown aspect_ratio falls back to square; unknown tier to the default tier.
+    `multiple` is the family's latent grid when coarser than 16 (Qwen-Image 2.1: 32).
     """
     rw, rh = _RATIOS.get(aspect_ratio, _RATIOS["square"])
     mp = _TIERS.get(resolution_tier, _TIERS[DEFAULT_TIER])
@@ -97,4 +105,4 @@ def compute_tier_dims(aspect_ratio, resolution_tier=DEFAULT_TIER, resolution_mul
         scale = _ABS_CAP / longest
         w *= scale
         h *= scale
-    return _snap(w), _snap(h)
+    return _snap(w, multiple), _snap(h, multiple)

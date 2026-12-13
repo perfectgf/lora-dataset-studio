@@ -150,6 +150,28 @@ Euler / sgm_uniform, shift 5 and negative-branch skipping at layer 22.
 This integration generates images from text; MOSS LoRA testing and photo editing
 are not exposed.
 
+## Image formats in the Test Studio
+
+The Studio renders 14 image formats. The usual five (9:16, 3:4, 1:1, 4:3, 16:9)
+are one click away; **More formats** lists 9:20, 10:16, 2:3, 4:5, 5:4, 3:2,
+16:10, 2:1 and 21:9. In a single-dataset test, every format is also a format
+axis. Each model family gets sizes it can render: SDXL keeps its long side near
+1024 px (times the resolution multiplier), Qwen-Image 2.1 stays on its 32-pixel
+grid and MOSS-Image stops at 4 MP. The **Resolution** chips show the exact size
+that will be generated.
+
+## Reuse the prompt of an image
+
+To reuse the prompt of a picture, drop it on the Test Studio prompt field. It can
+be a Studio result dragged from the page, an image from the LDS output folders, a
+PNG made by ComfyUI, A1111 or Forge (A1111/Forge JPEG and WebP files work too),
+or a PNG from another tool that writes a plain `prompt` text. An LDS image gives
+back the prompt typed in the Studio, without the trigger word; a ComfyUI image
+gives the text that feeds its sampler's positive input. The new prompt replaces
+the field at once and **Undo** beside the label brings your text back. When the
+image carries no prompt, a short note says so and your prompt stays as it was.
+The image is read on your machine only.
+
 ## The generation queue
 
 Everything that renders locally goes through one queue: your ComfyUI runs a

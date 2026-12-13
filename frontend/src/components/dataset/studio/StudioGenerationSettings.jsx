@@ -55,14 +55,26 @@ const resolveKreaWeightDtype = (versionedValue, legacyValue) => (
 // KREA_WEIGHT_DTYPE_HELPERS_END
 //
 // Studio aspects mirror backend TEST_ASPECTS, with the ratio name ResolutionSelector needs to
-// display ACTUAL generated dimensions.
+// display ACTUAL generated dimensions. The five usual formats stay one click away; `more` ones sit
+// in the More menu (progressive disclosure: 14 choices are too many for one row of buttons).
 const STUDIO_ASPECTS = [
+  { key: '9:20', label: 'Phone', ratio: 'phone', more: true },
   { key: '9:16', label: 'Tall', ratio: 'tall' },
+  { key: '10:16', label: 'Tablet', ratio: 'screentall', more: true },
+  { key: '2:3', label: 'Photo', ratio: 'phototall', more: true },
   { key: '3:4', label: 'Portrait', ratio: 'portrait' },
+  { key: '4:5', label: 'Social', ratio: 'classictall', more: true },
   { key: '1:1', label: 'Square', ratio: 'square' },
+  { key: '5:4', label: 'Classic', ratio: 'classic', more: true },
   { key: '4:3', label: 'Landscape', ratio: 'landscape' },
+  { key: '3:2', label: 'Photo', ratio: 'photo', more: true },
+  { key: '16:10', label: 'Laptop', ratio: 'screen', more: true },
   { key: '16:9', label: 'Wide', ratio: 'widescreen' },
+  { key: '2:1', label: 'Panorama', ratio: 'panorama', more: true },
+  { key: '21:9', label: 'Cinema', ratio: 'ultrawide', more: true },
 ];
+const MORE_ASPECTS = STUDIO_ASPECTS.filter((a) => a.more);
+const isPortrait = (a) => { const [w, h] = a.key.split(':').map(Number); return w < h; };
 
 const basename = (p) => String(p || '').split(/[\\/]/).pop();
 
@@ -260,7 +272,7 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
           <>
             <span className="text-content-muted text-[0.625rem] uppercase">Aspect ratio</span>
             <div className="grid grid-cols-5 gap-1.5">
-              {STUDIO_ASPECTS.map((a) => (
+              {STUDIO_ASPECTS.filter((a) => !a.more).map((a) => (
                 <button key={a.key} type="button" onClick={() => setAspect(a.key)}
                   aria-pressed={aspect === a.key}
                   className={`flex flex-col items-center gap-0.5 py-1.5 px-1 rounded-[10px] border transition-all duration-150 ${aspect === a.key
@@ -271,6 +283,24 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
                 </button>
               ))}
             </div>
+            <select value={MORE_ASPECTS.some((a) => a.key === aspect) ? aspect : ''}
+              onChange={(e) => e.target.value && setAspect(e.target.value)}
+              aria-label="More aspect ratios"
+              className={`w-full bg-app/60 border rounded-md px-2 py-1.5 text-[0.8125rem] focus:border-primary focus:outline-none ${MORE_ASPECTS.some((a) => a.key === aspect)
+                ? 'border-primary/70 bg-primary/15 text-white'
+                : 'border-border text-content-muted'}`}>
+              <option value="" disabled hidden>More formats ({MORE_ASPECTS.length})…</option>
+              <optgroup label="Portrait">
+                {MORE_ASPECTS.filter(isPortrait).map((a) => (
+                  <option key={a.key} value={a.key}>{a.key} · {a.label}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Landscape">
+                {MORE_ASPECTS.filter((a) => !isPortrait(a)).map((a) => (
+                  <option key={a.key} value={a.key}>{a.key} · {a.label}</option>
+                ))}
+              </optgroup>
+            </select>
           </>
         )}
         <span className="text-content-muted text-[0.625rem] uppercase">Resolution</span>
@@ -280,6 +310,7 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
             : 'square'}
           maxLongSide={family === 'sdxl' ? 1024 : undefined}
           maxPixels={capabilities?.max_pixels} family={family}
+          multiple={capabilities?.size_multiple}
           multiplier={resolutionMultiplier} onMultiplierChange={setResolutionMultiplier} />
         <span className="normal-case tracking-normal text-[0.625rem] text-content-muted/70 -mt-0.5">
           {family === 'ideogram46'

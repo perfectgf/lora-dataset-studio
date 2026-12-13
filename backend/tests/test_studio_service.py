@@ -434,7 +434,9 @@ def test_create_run_with_resolution_tier_resolves_dims_via_lifted_resolution_mod
 def _front_tier_dims(aspect, mp, multiplier=1.0):
     import math
     _R = {'square': (1, 1), 'landscape': (4, 3), 'portrait': (3, 4), 'widescreen': (16, 9),
-          'tall': (9, 16), 'photo': (3, 2), 'phototall': (2, 3), 'ultrawide': (21, 9)}
+          'tall': (9, 16), 'photo': (3, 2), 'phototall': (2, 3), 'ultrawide': (21, 9),
+          'classic': (5, 4), 'classictall': (4, 5), 'screen': (16, 10), 'screentall': (10, 16),
+          'phone': (9, 20), 'panorama': (2, 1)}
     CAP, ABS_CAP, FLOOR, M = 1536, 3072, 512, 16
     snap = lambda v: max(FLOOR, int(math.floor(v / M + 0.5)) * M)  # JS Math.round (positives)
     m = max(1.0, min(1.9, multiplier))
@@ -502,6 +504,34 @@ def test_aspect_dims_applies_multiplier():
     assert sw % 64 == 0 and sh % 64 == 0 and sw > sw0
     # No tier → legacy fixed table, multiplier is inert.
     assert _aspect_dims('1:1', 'zimage', None, 1.9) == _aspect_dims('1:1', 'zimage', None, 1.0)
+
+
+@pytest.mark.parametrize('family', ('zimage', 'sdxl', 'krea', 'flux2klein', 'flux', 'anima', 'qwenimage21', 'moss'))
+def test_every_studio_format_gets_a_size_its_family_renders(family):
+    """Each of the 14 Studio formats, at every tier and multiplier, lands on the family's
+    grid (Qwen-Image 2.1 refuses anything off 32 px), under its ceiling (SDXL 1024 x
+    multiplier on 64 px, MOSS 4 MP) and in the format's proportions. Without a tier the
+    fixed tables answer, and they list every format the picker offers."""
+    from app.services.lora_test_studio import (
+        TEST_ASPECTS, TEST_ASPECTS_SDXL, _ASPECT_TO_TIER_RATIO, _aspect_dims, generation_capabilities)
+    from app.utils.trained_image_workflows import MOSS_MAX_PIXELS
+    assert len(TEST_ASPECTS) == 14
+    assert set(TEST_ASPECTS) == set(TEST_ASPECTS_SDXL) == set(_ASPECT_TO_TIER_RATIO)
+    grid = generation_capabilities(family).get('size_multiple', 16)
+    for aspect in TEST_ASPECTS:
+        rw, rh = map(int, aspect.split(':'))
+        for tier in ('fast', 'standard', 'hq', 'max'):
+            for mult in (1.0, 1.3, 1.9):
+                w, h = _aspect_dims(aspect, family, tier, mult)
+                where = f'{family} {aspect} {tier} x{mult}: {w}x{h}'
+                assert w % grid == 0 and h % grid == 0, where
+                assert abs((w / h) / (rw / rh) - 1) < 0.08, where
+                if family == 'sdxl':
+                    assert max(w, h) <= 1024 * mult + 32, where
+                if family == 'moss':
+                    assert w * h <= MOSS_MAX_PIXELS, where
+        table = TEST_ASPECTS_SDXL if family == 'sdxl' else TEST_ASPECTS
+        assert _aspect_dims(aspect, family) == table[aspect]
 
 
 def _studio_fixture(tmp_path, monkeypatch, name, trigger, steps=(2000,)):
