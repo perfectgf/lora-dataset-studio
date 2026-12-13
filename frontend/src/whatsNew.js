@@ -84,6 +84,24 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-zz-studio-missing-krea-files', date: '2026-12-13',
+    title: 'The Studio says how to install missing Krea 2 files',
+    blurb: 'When a Krea 2 Turbo test is missing its model, text encoder or VAE, the Studio now shows where Setup installs each file and links to Setup, which downloads them for you. Before, it only asked you to place the files yourself, and named a path Setup does not use.',
+    to: '/studio',
+  },
+  {
+    id: '2026-12-13-zz-plugin-removal-deletes-models', date: '2026-12-13',
+    title: 'Removing a plugin can also delete the models it downloaded',
+    blurb: 'After you confirm a plugin\'s removal, the Plugins page offers to delete the model files that preparing it downloaded into ComfyUI, with their sizes, so the disk space comes back. A file that another installed plugin or a Setup action still uses is kept.',
+    to: '/plugins',
+  },
+  {
+    id: '2026-12-13-zz-lds-cloud-profile', date: '2026-12-13',
+    title: 'Your cloud machine comes back with your models and your work',
+    blurb: 'LDS Cloud now keeps a cloud profile on your computer: the Setup models, plugins and Civitai models you install on your rented machine, and your work, saved here every half hour and before Destroy. Your next machine gets it all back by itself once it is ready. On the machine, Test Studio adds a LoRA or a checkpoint from its Civitai link, and your Civitai key never leaves your computer.',
+    to: '/lds-cloud',
+  },
+  {
     id: '2026-12-13-zz-caption-engine-ready', date: '2026-12-13',
     title: 'Caption tells you what will run, and prepares what is missing',
     blurb: 'A line under Caption names the vision engine that will run and says whether it is ready. When the Ollama vision model is missing, the first click downloads it with its progress and a Stop download button, then captions. Setup installs Ollama in one click, LDS starts LM Studio or Ollama when they are stopped, and a caption pass that cannot run says exactly what is missing.',
@@ -98,24 +116,6 @@ export const WHATS_NEW = [
     id: '2026-12-13-training-crash-cause', date: '2026-12-13',
     title: 'A local training that crashes names its cause',
     blurb: 'When a local run dies, LDS reads its log and names what happened, such as the GPU or the system running out of memory, a full disk, a refused or broken model download, or a missing package, with the phase the run had reached. The crash stays on screen until your next launch instead of disappearing after an hour.',
-  },
-  {
-    id: '2026-12-13-studio-missing-krea-files', date: '2026-12-13',
-    title: 'The Studio says how to install missing Krea 2 files',
-    blurb: 'When a Krea 2 Turbo test is missing its model, text encoder or VAE, the Studio now shows where Setup installs each file and links to Setup, which downloads them for you. Before, it only asked you to place the files yourself, and named a path Setup does not use.',
-    to: '/studio',
-  },
-  {
-    id: '2026-12-13-plugin-removal-deletes-models', date: '2026-12-13',
-    title: 'Removing a plugin can also delete the models it downloaded',
-    blurb: 'After you confirm a plugin\'s removal, the Plugins page offers to delete the model files that preparing it downloaded into ComfyUI, with their sizes, so the disk space comes back. A file that another installed plugin or a Setup action still uses is kept.',
-    to: '/plugins',
-  },
-  {
-    id: '2026-12-12-lds-cloud-profile', date: '2026-12-12',
-    title: 'Your cloud machine comes back with your models and your work',
-    blurb: 'LDS Cloud now keeps a cloud profile on your computer: the Setup models, plugins and Civitai models you install on your rented machine, and your work, saved here every half hour and before Destroy. Your next machine gets it all back by itself once it is ready. On the machine, Test Studio adds a LoRA or a checkpoint from its Civitai link, and your Civitai key never leaves your computer.',
-    to: '/lds-cloud',
   },
   {
     id: '2026-12-08-lds-cloud', date: '2026-12-08',
