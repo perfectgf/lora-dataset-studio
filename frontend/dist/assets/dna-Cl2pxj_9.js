@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/dist/assets/dna-DA2AGjY0.js
 import{c as a}from"./index-DkPrEDmf.js";/**
+========
+import{c as a}from"./index-BxCRMSp2.js";/**
+>>>>>>>> 61d606682f3fbe404381b83ee64b4b9141803d8f:frontend/dist/assets/dna-Cl2pxj_9.js
  * @license lucide-react v1.34.0 - ISC
  *
  * This source code is licensed under the ISC license.

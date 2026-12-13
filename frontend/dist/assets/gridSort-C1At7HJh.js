@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/dist/assets/gridSort-tKDqzJOd.js
 import{c as J,j as n,aX as rt,aY as ot,x as lt,r as d,t as F,bx as it,aO as O,c0 as ct,K as pe,b1 as dt,c1 as ut,W as fe,c2 as mt,bj as be,bK as Pe}from"./index-DkPrEDmf.js";/**
+========
+import{c as V,j as n,aX as rt,aY as ot,x as lt,r as d,t as F,bx as it,aO as O,c1 as ct,K as pe,b1 as dt,c2 as ut,W as fe,c3 as mt,bj as be,bK as Pe}from"./index-BxCRMSp2.js";/**
+>>>>>>>> 61d606682f3fbe404381b83ee64b4b9141803d8f:frontend/dist/assets/gridSort-C1At7HJh.js
  * @license lucide-react v1.34.0 - ISC
  *
  * This source code is licensed under the ISC license.

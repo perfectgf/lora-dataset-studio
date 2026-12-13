@@ -2,7 +2,7 @@
 
 Shipped improvements rolled out of the README, newest first. Everything below
 is live on `main`; current news and in-progress work are discussed on
-[Discord](https://discord.gg/j6hnJBFtXE).
+[Discord](https://discord.gg/RYmF7qMfdh).
 
 Since 2026-07-31 the README no longer carries a rolling list of improvements,
 so nothing rolls into this file any more: each release's notes are generated

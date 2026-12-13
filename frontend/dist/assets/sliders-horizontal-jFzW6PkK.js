@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/dist/assets/sliders-horizontal-CoiqD_2C.js
 import{c as t}from"./index-DkPrEDmf.js";/**
+========
+import{c as t}from"./index-BxCRMSp2.js";/**
+>>>>>>>> 61d606682f3fbe404381b83ee64b4b9141803d8f:frontend/dist/assets/sliders-horizontal-jFzW6PkK.js
  * @license lucide-react v1.34.0 - ISC
  *
  * This source code is licensed under the ISC license.

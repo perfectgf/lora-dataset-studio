@@ -415,6 +415,12 @@ def ideogram_grid_size(width, height, megapixels=None):
     return tuple(min(IDEOGRAM_MAX_SIDE // 32 * 32, max(32, int(v) // 32 * 32)) for v in (width, height))
 
 
+def ideogram_fade(width, height):
+    """The soft edge inside an inpaint's mask: 1/128 of the short side, 2 to 31 pixels.
+    The paste's alpha rises from 0 at the mask's edge to 1 at twice that inside it."""
+    return max(2, min(31, round(min(int(width), int(height)) / 128)))
+
+
 def _ideogram_inpaint(graph, edited, edited_name, source_name, source_size, sampled_size):
     """Paste an inpaint's render on its source, through the mask, with a fade inside it.
 
@@ -423,7 +429,8 @@ def _ideogram_inpaint(graph, edited, edited_name, source_name, source_size, samp
     clean source as the model's reference. The decoded picture, scaled to the source's
     size, goes back through the mask eroded then blurred and multiplied by the mask
     itself: exactly 0 outside it, so every pixel there keeps the source's value, and a
-    soft edge inside it. Returns the link to save."""
+    soft edge inside it. Extend and Reframe paste the same way on their canvas.
+    Returns the link to save."""
     destination = edited
     if source_name and str(source_name) != str(edited_name):
         graph['inpaint_source'] = {'class_type': 'LoadImage', 'inputs': {'image': str(source_name)}}
@@ -435,7 +442,7 @@ def _ideogram_inpaint(graph, edited, edited_name, source_name, source_size, samp
             'image': render, 'upscale_method': 'lanczos', 'width': width, 'height': height,
             'crop': 'disabled'}}
         render = ['inpaint_scale', 0]
-    fade = max(2, min(31, round(min(width, height) / 128)))
+    fade = ideogram_fade(width, height)
     graph['inpaint_inner'] = {'class_type': 'GrowMask', 'inputs': {
         'mask': ['inpaint_mask', 0], 'expand': -fade, 'tapered_corners': True}}
     graph['inpaint_soft'] = {'class_type': 'ImageBlur', 'inputs': {
@@ -476,7 +483,7 @@ def ensure_ideogram_triggers(caption, triggers):
 def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
                               images=(), snapback_reference=None, mask=None,
                               caption=None, loras=(), allowed_loras=(), triggers=(), source_size=None,
-                              filename_prefix='LDS'):
+                              canvas=None, filename_prefix='LDS'):
     """One Ideogram 4.6 cell, text to image or image edit.
 
     `assets` holds the server-resolved file names (diffusion_model, text_encoder,
@@ -493,13 +500,29 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
     _ideogram_inpaint. `triggers` are the LoRA trigger words
     the prompt carries: one RegexReplace per trigger puts back in the caption every
     trigger the magic prompt dropped, before it is shown, kept and encoded.
-    (width, height) is the sampled size: the canvas, or the edit's grid size."""
+    (width, height) is the sampled size: the canvas, or the edit's grid size.
+
+    Text to image with `images` reads them as references (ReferenceMultiLatent with
+    its VAE, and the magic prompt) and still draws on an empty canvas of that size.
+    An edit's `operation` (ideogram_studio.OPERATIONS) picks its graph:
+      * extend / reframe: `canvas` is the staged picture with its new space (on the
+        grid), sampled from noise inside `mask` (the new space and a short overlap)
+        while the canvas's latents hold everywhere else, with the clean picture as
+        the reference; the render is pasted like an inpaint on `snapback_reference`,
+        the canvas at `source_size`;
+      * remix: the picture's own latents noised to `remix_strength` of the schedule,
+        then sampled, its references (and the picture as one) only with
+        `remix_reference`; the result keeps `source_size`."""
     unet = _safe_name(assets.get('diffusion_model'), 'Ideogram 4.6 model')
     text_encoder = _safe_name(assets.get('text_encoder'), 'Ideogram 4.6 text encoder')
     vae = _safe_name(assets.get('vae'), 'Ideogram 4.6 VAE')
     edit = options['mode'] == 'edit'
     if edit and not images:
         raise ValueError('Import the image to edit')
+    operation = (options.get('operation') or 'edit') if edit else None
+    fill = operation in ('extend', 'reframe')
+    if fill and not (canvas and mask):
+        raise ValueError('Extend and Reframe need their canvas and its mask')
     width, height = int(width), int(height)
     seed = int(seed) % 2**64
     if not isinstance(loras, (list, tuple)):
@@ -524,10 +547,13 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
             'strength_model': _number(item.get('strength'), 1.0, -2.0, 6.0, 'LoRA strength')}}
         model = [key, 0]
     pictures = []
-    for index, name in enumerate(images if edit else ()):
+    for index, name in enumerate(images):
         key = f'image_{index + 1}'
         graph[key] = {'class_type': 'LoadImage', 'inputs': {'image': str(name)}}
         pictures.append([key, 0])
+    # The pictures the model and the magic prompt read: all of them, except for a
+    # remix that lets its picture go (it then only starts the sampling).
+    references = [] if operation == 'remix' and not options.get('remix_reference') else pictures
     if caption is not None:
         text = ensure_ideogram_triggers(caption, triggers)
     elif options['magic_prompt']:
@@ -540,7 +566,7 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
                    'seed': (seed if options.get('mp_seed') is None else int(options['mp_seed'])) % 2**64,
                    'max_length': options['max_length'], 'temperature': options['temperature'],
                    'top_k': options['top_k'], 'top_p': options['top_p']}
-        for index, link in enumerate(pictures, 1):
+        for index, link in enumerate(references, 1):
             rewrite[f'images.image{index}'] = link
         graph['magic_prompt'] = {'class_type': 'Ideogram46MagicPrompt', 'inputs': rewrite}
         written = ['magic_prompt', 0]
@@ -559,24 +585,35 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
         text = str(prompt or '')
     graph['encode'] = {'class_type': 'CLIPTextEncode', 'inputs': {'text': text, 'clip': ['clip', 0]}}
     conditioning, latent = ['encode', 0], None
-    if edit:
+    if references:
         reference = {'positive': ['encode', 0], 'vae': ['vae', 0], 'resolution': 'keep resolution'}
-        for index, link in enumerate(pictures):
+        for index, link in enumerate(references):
             reference[f'images.image{index}'] = link
         graph['reference'] = {'class_type': 'ReferenceMultiLatent', 'inputs': reference}
-        conditioning, latent = ['reference', 0], ['reference', 2]
-    else:
+        conditioning = ['reference', 0]
+    if edit and references:
+        latent = ['reference', 2]
+    elif not edit:
         graph['latent'] = {'class_type': 'EmptyFlux2LatentImage', 'inputs': {
             'width': width, 'height': height, 'batch_size': 1}}
         latent = ['latent', 0]
-    inpaint = bool(edit and mask and options.get('inpaint'))
+    inpaint = bool(edit and mask and (fill or (operation == 'edit' and options.get('inpaint'))))
     if inpaint:
-        # The source's own latents, held outside the mask at every step.
-        graph['inpaint_encode'] = {'class_type': 'VAEEncode', 'inputs': {'pixels': pictures[0], 'vae': ['vae', 0]}}
+        # The source's own latents (Extend, Reframe: the canvas's), held outside the
+        # mask at every step.
+        pixels = pictures[0]
+        if fill:
+            graph['canvas'] = {'class_type': 'LoadImage', 'inputs': {'image': str(canvas)}}
+            pixels = ['canvas', 0]
+        graph['inpaint_encode'] = {'class_type': 'VAEEncode', 'inputs': {'pixels': pixels, 'vae': ['vae', 0]}}
         graph['inpaint_mask'] = {'class_type': 'LoadImageMask', 'inputs': {'image': str(mask), 'channel': 'red'}}
         graph['inpaint_latent'] = {'class_type': 'SetLatentNoiseMask', 'inputs': {
             'samples': ['inpaint_encode', 0], 'mask': ['inpaint_mask', 0]}}
         latent = ['inpaint_latent', 0]
+    elif operation == 'remix':
+        # The whole picture's latents start the sampling, noised to the strength.
+        graph['remix_encode'] = {'class_type': 'VAEEncode', 'inputs': {'pixels': pictures[0], 'vae': ['vae', 0]}}
+        latent = ['remix_encode', 0]
     graph['guider'] = {'class_type': 'BasicGuider', 'inputs': {'model': model, 'conditioning': conditioning}}
     graph['sampler'] = {'class_type': 'KSamplerSelect', 'inputs': {'sampler_name': options['sampler']}}
     graph['noise'] = {'class_type': 'RandomNoise', 'inputs': {'noise_seed': seed}}
@@ -586,22 +623,31 @@ def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
         'height': min(IDEOGRAM_MAX_SIDE, max(IDEOGRAM_MIN_SCHEDULER_SIDE, height)),
         'mu': options['mu'], 'std': options['std'], 'alpha': options['alpha']}}
     sigmas = ['sigmas', 0]
-    if inpaint:
-        # Force = the share of the schedule that runs, from the source noised to its
-        # first step; at least one step always runs.
+    # Force = the share of the schedule that runs, from the source noised to its
+    # first step; at least one step always runs. Extend and Reframe draw their new
+    # space from scratch (the whole schedule).
+    strength = (options['denoise'] if inpaint and not fill
+                else options['remix_strength'] if operation == 'remix' else None)
+    if strength is not None:
         steps = options['steps']
-        force = options['denoise'] if round(steps * options['denoise']) >= 1 else 1.0 / steps
-        graph['inpaint_sigmas'] = {'class_type': 'SplitSigmasDenoise', 'inputs': {
-            'sigmas': ['sigmas', 0], 'denoise': force}}
-        sigmas = ['inpaint_sigmas', 1]
+        force = strength if round(steps * strength) >= 1 else 1.0 / steps
+        key = 'remix_sigmas' if operation == 'remix' else 'inpaint_sigmas'
+        graph[key] = {'class_type': 'SplitSigmasDenoise', 'inputs': {'sigmas': ['sigmas', 0], 'denoise': force}}
+        sigmas = [key, 1]
     graph['sample'] = {'class_type': 'SamplerCustomAdvanced', 'inputs': {
         'noise': ['noise', 0], 'guider': ['guider', 0], 'sampler': ['sampler', 0],
         'sigmas': sigmas, 'latent_image': latent}}
     graph['decode'] = {'class_type': 'VAEDecode', 'inputs': {'samples': ['sample', 0], 'vae': ['vae', 0]}}
     final = ['decode', 0]
     if inpaint:
-        final = _ideogram_inpaint(graph, pictures[0], images[0], snapback_reference,
-                                  source_size or (width, height), (width, height))
+        final = _ideogram_inpaint(graph, ['canvas', 0] if fill else pictures[0], canvas if fill else images[0],
+                                  snapback_reference, source_size or (width, height), (width, height))
+    elif operation == 'remix':
+        if source_size and tuple(int(side) for side in source_size) != (width, height):
+            graph['remix_scale'] = {'class_type': 'ImageScale', 'inputs': {
+                'image': final, 'upscale_method': 'lanczos', 'width': int(source_size[0]),
+                'height': int(source_size[1]), 'crop': 'disabled'}}
+            final = ['remix_scale', 0]
     elif edit and options['snapback']:
         source = pictures[0]
         if snapback_reference and str(snapback_reference) != str(images[0]):

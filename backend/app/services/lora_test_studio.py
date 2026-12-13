@@ -1889,15 +1889,17 @@ def _ideogram_cell_workflow(user_id, z_model, prompt, seed, width, height, value
     options = ideo.normalize_options(value, user_id)
     if z_model and z_model not in family_base_models('ideogram46'):
         raise ValueError('The selected Ideogram 4.6 build is unavailable: choose an installed build')
-    staged = ideo.staged_pictures(user_id, options) if options['mode'] == 'edit' else {}
-    if staged:
+    # Text to image keeps the format's canvas (its pictures are references only);
+    # Reframe draws the picture into that canvas.
+    staged = ideo.staged_pictures(user_id, options, (width, height)) if options['references'] else {}
+    if staged.get('width'):
         width, height = staged['width'], staged['height']
     typed_prompt = prompt if typed_prompt is None else typed_prompt
     return build_ideogram46_workflow(
         assets=resolve_family_assets('ideogram46', z_model or None), prompt=prompt, seed=seed,
         width=width, height=height, options=options, images=staged.get('images', ()),
         snapback_reference=staged.get('snapback_reference'), mask=staged.get('mask'),
-        source_size=staged.get('source_size'),
+        source_size=staged.get('source_size'), canvas=staged.get('canvas'),
         caption=ideo.replay_caption(options, typed_prompt, seed, width, height),
         loras=loras, allowed_loras=allowed_loras, triggers=triggers,
         filename_prefix=filename_prefix)

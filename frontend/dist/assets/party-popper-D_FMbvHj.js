@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/dist/assets/party-popper-ajFQ7m_G.js
 import{c}from"./index-DkPrEDmf.js";/**
+========
+import{c}from"./index-BxCRMSp2.js";/**
+>>>>>>>> 61d606682f3fbe404381b83ee64b4b9141803d8f:frontend/dist/assets/party-popper-D_FMbvHj.js
  * @license lucide-react v1.34.0 - ISC
  *
  * This source code is licensed under the ISC license.

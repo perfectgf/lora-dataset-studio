@@ -84,10 +84,28 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-zzzzzz-ideogram-extend-reframe', date: '2026-12-13',
+    title: 'Extend or reframe a picture with Ideogram 4.6',
+    blurb: 'In the Ideogram 4.6 workspace, Edit image now extends a picture: add pixels on any side, or grow it to a format, and describe what fills the new space. Every pixel of the picture stays as it was, apart from a thin strip where the new space blends in. Reframe recomposes it to the shape chosen in Format: the whole picture is kept, shrunk to fit a narrower shape, and the rest of the frame is drawn.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-13-zzzzz-lds-cloud-lost-rental-reply', date: '2026-12-13',
     title: 'LDS Cloud finds your machine when the rental reply is lost',
     blurb: "If vast.ai's reply to a rental never reaches LDS, LDS Cloud finds the new machine by its label and carries on with it. vast.ai retired the machine list this search used, so LDS said the rental was not confirmed even when the machine was running on your vast.ai account. LDS now reads vast.ai's current list.",
     to: '/lds-cloud',
+  },
+  {
+    id: '2026-12-13-zzzzz-ideogram-remix', date: '2026-12-13',
+    title: 'Remix a picture into variants with Ideogram 4.6',
+    blurb: 'Remix draws variants of a whole picture from your prompt. Strength sets how far each variant moves, from new details on the same layout to a loose take on it; the default keeps the composition. Each seed gives another variant, at the size of the picture.',
+    to: '/studio',
+  },
+  {
+    id: '2026-12-13-zzzz-ideogram-text-references', date: '2026-12-13',
+    title: 'Reference images in Ideogram 4.6 text to image',
+    blurb: 'Text to image takes reference images of a character, objects or a style, up to 50. Name them in the prompt and Ideogram 4.6 draws a new picture from them, at the format you chose. Dropping images on Text to image now adds references; Edit image stays one click away.',
+    to: '/studio',
   },
   {
     id: '2026-12-13-zzz-ideogram-4-6-studio', date: '2026-12-13',

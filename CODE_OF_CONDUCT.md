@@ -61,7 +61,7 @@ representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement by **sending a
 direct message to a moderator on our
-[Discord server](https://discord.gg/j6hnJBFtXE)**.
+[Discord server](https://discord.gg/RYmF7qMfdh)**.
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

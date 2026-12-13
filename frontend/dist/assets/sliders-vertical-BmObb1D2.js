@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:frontend/dist/assets/sliders-vertical-DV1BT8LC.js
 import{c as e}from"./index-DkPrEDmf.js";/**
+========
+import{c as e}from"./index-BxCRMSp2.js";/**
+>>>>>>>> 61d606682f3fbe404381b83ee64b4b9141803d8f:frontend/dist/assets/sliders-vertical-BmObb1D2.js
  * @license lucide-react v1.34.0 - ISC
  *
  * This source code is licensed under the ISC license.
