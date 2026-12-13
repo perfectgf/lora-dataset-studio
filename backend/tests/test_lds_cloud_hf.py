@@ -282,6 +282,44 @@ def test_a_training_waits_for_its_gated_base_on_a_machine_without_token(tmp_path
     assert hf.require_training_base(Dataset(family, variant), family, variant) is None         # not a rented machine
 
 
+def test_a_failed_fetch_of_a_gated_base_is_said_at_the_next_start_then_retried(tmp_path, monkeypatch):
+    """Finding 24 (2026-12-13): the computer refused the Krea 2 Turbo file (its token had no access
+    yet), and every training start began a new fetch before the message read that failure, so the
+    person only ever saw "asking your computer". The failure is said at the next start; the start
+    after it tries again."""
+    refusal = ('Your Hugging Face account has no access to this model yet: accept its licence on '
+               'https://huggingface.co/krea/Krea-2-Turbo, then try again.')
+    tries, answered = [], threading.Event()
+
+    def place(cache, repo, wanted, progress=None, ask=None):
+        tries.append(repo)
+        answered.wait(5)                # the computer answers a tick later
+        raise RuntimeError(refusal)
+
+    def answer_and_settle(repo):
+        answered.set()
+        deadline = time.time() + 5
+        while hf._fetches[repo]['state'] in ('waiting', 'downloading') and time.time() < deadline:
+            time.sleep(0.01)
+        answered.clear()
+
+    monkeypatch.setattr(hf, '_fetches', {})
+    monkeypatch.setattr(hf, 'place', place)
+    repo = 'krea/Krea-2-Turbo'
+    wanted = hf.TRAINING_BASES[repo]
+    first = hf.fetch(str(tmp_path), repo, wanted)
+    assert 'is asking your computer' in hf.training_message(first, repo)
+    answer_and_settle(repo)
+    said = hf.fetch(str(tmp_path), repo, wanted)
+    message = hf.training_message(said, repo)
+    assert said['state'] == 'failed' and refusal in message and 'the Krea 2 Turbo training base' in message
+    assert tries == [repo]
+    again = hf.fetch(str(tmp_path), repo, wanted)                           # the next start retries
+    assert again['state'] in ('waiting', 'downloading')
+    answer_and_settle(repo)
+    assert tries == [repo, repo]
+
+
 # ── Setup, and the computer's answers ───────────────────────────────────────
 
 def test_setup_downloads_a_gated_file_through_the_computer(monkeypatch):

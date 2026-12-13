@@ -300,9 +300,14 @@ def _fetch(cache, repo, wanted):
 
 
 def fetch(cache, repo, wanted):
-    """Start fetching the base into the cache in the background (once at a time); where it stands."""
+    """Start fetching the base into the cache in the background (once at a time); where it stands.
+    A failed fetch is reported once, at the next call, as it is: starting a new one at once would
+    replace the reason before the person read it. The call after that tries again."""
     with _lock:
         state = _fetches.get(repo)
+        if state is not None and state['state'] == 'failed' and not state.get('reported'):
+            state['reported'] = True
+            return dict(state)
         if state is None or state['state'] in ('failed', 'done'):
             state = _fetches[repo] = {'state': 'waiting', 'done': 0, 'total': 0, 'message': ''}
             threading.Thread(target=_fetch, args=(cache, repo, wanted), daemon=True, name='lds-cloud-hf').start()
