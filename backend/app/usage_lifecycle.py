@@ -13,7 +13,7 @@ from flask import current_app, has_app_context
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
-from .usage_statistics import finish_operation, operation_context
+from .usage_statistics import CLOUD_FAILURE_REASONS, finish_operation, operation_context
 
 _PENDING = 'lds_usage_committed_states'
 _EXTENSION = 'lds_usage_lifecycle'
@@ -24,6 +24,8 @@ _STUDIO_PHASES = {'pending': 'queued', 'processing': 'preparation',
 _CLOUD_PHASES = {'preparing': 'preparation', 'provisioning': 'provisioning',
                  'uploading': 'uploading', 'training': 'training',
                  'downloading': 'downloading', 'terminating': 'terminating'}
+# Key of the closed failure class the Cloud Training plugin stamps in train_params.
+_CLOUD_CAUSE = 'usage_failure_cause'
 
 
 def _object_json(value):
@@ -40,7 +42,7 @@ class LifecycleObserver:
         self._lock = threading.RLock()
         self._runs = OrderedDict()
 
-    def accept(self, kind, key, is_new, status, context, ticket):
+    def accept(self, kind, key, is_new, status, context, ticket, cause=None):
         lane = 'studio' if kind in {'queue', 'image'} else 'cloud'
         identity = (lane, key)
         with self._lock:
@@ -84,7 +86,8 @@ class LifecycleObserver:
             code, reason = 'none', 'none'
             if result == 'failed':
                 code = 'operation_failed'
-                reason = ('cloud_training_failed' if lane == 'cloud' else
+                reason = ((cause if cause in CLOUD_FAILURE_REASONS else 'cloud_training_failed')
+                          if lane == 'cloud' else
                           'studio_result_save_failed' if receipt['stage'] == 'saving' else
                           'studio_generation_failed')
             feature, action = ('studio', 'generate') if lane == 'studio' else ('training', 'train_run')
@@ -116,10 +119,13 @@ def _capture(session, _flush_context):
             if not is_new and not deleted and not state.attrs.status.history.has_changes():
                 continue
             status = 'deleted' if deleted else obj.status
+            cause = None
             if isinstance(obj, CloudTrainingRun):
                 kind, key = 'cloud', obj.id
                 params = _object_json(obj.train_params)
                 context = operation_context(execution='cloud', model_family=params.get('train_type'))
+                # Only a member of the closed set survives (see accept).
+                cause = params.get(_CLOUD_CAUSE) if isinstance(params.get(_CLOUD_CAUSE), str) else None
             elif isinstance(obj, ImageGenerationQueue):
                 metadata = _object_json(obj.job_metadata)
                 if metadata.get('is_lora_test') is not True:
@@ -132,7 +138,7 @@ def _capture(session, _flush_context):
             if key is None:
                 continue
             ticket = (observer.service, generation, time.monotonic()) if is_new and generation else None
-            pending.append((transaction, observer, (kind, key, is_new, status, context, ticket)))
+            pending.append((transaction, observer, (kind, key, is_new, status, context, ticket, cause)))
     except Exception:
         # Diagnostics must neither fail nor log the application's transaction.
         session.info.pop(_PENDING, None)

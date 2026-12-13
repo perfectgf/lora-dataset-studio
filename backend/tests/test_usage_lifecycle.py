@@ -225,3 +225,18 @@ def test_recorder_failure_cannot_break_the_business_commit(observed, monkeypatch
     monkeypatch.setattr(app.extensions['lds_usage_lifecycle'], 'accept', broken)
     run = cloud()
     assert db.session.get(CloudTrainingRun, run.id).status == 'preparing'
+
+
+def test_cloud_failure_class_is_forwarded_only_from_the_closed_set(observed):
+    _, service = observed
+    run = cloud(family='krea')
+    run.train_params = json.dumps({'train_type': 'krea', 'usage_failure_cause': 'cloud_out_of_memory'})
+    run.status = 'error'
+    db.session.commit()
+    other = cloud(family='krea')
+    other.train_params = json.dumps({'train_type': 'krea', 'usage_failure_cause': 'private-free-text'})
+    other.status = 'error'
+    db.session.commit()
+    reasons = sorted(row['error_reason'] for row in outcomes(service, 'failed'))
+    assert reasons == ['cloud_out_of_memory', 'cloud_training_failed']
+    assert 'private-' not in service.path.read_text(encoding='utf-8')
