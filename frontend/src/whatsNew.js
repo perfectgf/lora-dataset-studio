@@ -84,6 +84,11 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-repair-selection-tools', date: '2026-12-13',
+    title: 'Draw the ✦ Repair zone with a lasso, a polygon, a rectangle or an ellipse',
+    blurb: 'In ✦ Repair, the brush now has selection tools beside it: trace a lasso, click the corners of a polygon, or drag a rectangle or an ellipse (hold Shift for a square or a circle), and the shape fills the area to repaint. With Erase on, a shape removes from it instead. The Photoshop shortcuts work: B brush, L lasso, Shift+L polygonal lasso, M rectangle, Shift+M ellipse, E eraser, [ and ] brush size, and Esc drops the polygon you are drawing.',
+  },
+  {
     id: '2026-12-07-plugin-access', date: '2026-12-07',
     title: 'Manage plugins with your LDS session',
     blurb: 'Install and update plugins without a separate administrator token, including over your local network or through Docker. Plugin changes use the same access controls as the rest of LDS.',

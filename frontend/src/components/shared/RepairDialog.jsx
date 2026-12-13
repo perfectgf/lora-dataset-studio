@@ -30,6 +30,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import WatermarkRegionEditor from '../dataset/WatermarkRegionEditor';
 import InpaintBrushEditor, { maskPngFromCanvas } from './InpaintBrushEditor';
+import MaskToolPicker from './MaskToolPicker';
 
 export default function RepairDialog({ open, src, alt = 'image', onClose, onSubmit, onUndo = null }) {
   const dialogRef = useRef(null);
@@ -42,6 +43,9 @@ export default function RepairDialog({ open, src, alt = 'image', onClose, onSubm
   const [mode, setMode] = useState('box');
   const [brushSize, setBrushSize] = useState(28);
   const [eraser, setEraser] = useState(false);
+  /* The brush, or a selection shape (lasso, polygon, rectangle, ellipse) that
+     fills the same mask: the wire and the server do not change. */
+  const [tool, setTool] = useState('brush');
   const [painted, setPainted] = useState(false);
   const brushCanvasRef = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -64,7 +68,7 @@ export default function RepairDialog({ open, src, alt = 'image', onClose, onSubm
   useEffect(() => {
     if (!open) return;
     setRegions([]); setPrompt(''); setError(null); setSelected(null); setAddMode(true);
-    setDone(false); setBust(0); setMode('box'); setEraser(false); setPainted(false);
+    setDone(false); setBust(0); setMode('box'); setEraser(false); setPainted(false); setTool('brush');
   }, [open, src]);
 
   useEffect(() => {
@@ -174,6 +178,7 @@ export default function RepairDialog({ open, src, alt = 'image', onClose, onSubm
         </div>
         {brush && (
           <>
+            <MaskToolPicker tool={tool} onChange={setTool} disabled={busy} />
             <label className="flex items-center gap-1.5">
               Size
               <input type="range" min="8" max="120" step="2" value={brushSize}
@@ -212,7 +217,8 @@ export default function RepairDialog({ open, src, alt = 'image', onClose, onSubm
         {brush ? (
           <InpaintBrushEditor src={bust ? `${src}${src.includes('?') ? '&' : '?'}r=${bust}` : src}
             alt={alt} disabled={busy} eraser={eraser} brushCss={brushSize}
-            canvasRef={brushCanvasRef} onDirty={setPainted} />
+            canvasRef={brushCanvasRef} onDirty={setPainted}
+            tool={tool} onToolChange={setTool} onEraserChange={setEraser} onBrushSizeChange={setBrushSize} />
         ) : (
           <WatermarkRegionEditor src={bust ? `${src}${src.includes('?') ? '&' : '?'}r=${bust}` : src}
             alt={alt} regions={regions} disabled={busy}

@@ -2132,6 +2132,18 @@ area:
   by taking a lot of its surroundings with it. Pixels you did not paint are
   copied from your file either way.
 
+**Selection tools beside the brush.** In 🖌 Brush mode, four shapes fill the
+area in one gesture: the **lasso** (trace around it; it closes when you let go),
+the **polygonal lasso** (click each corner, then click the first point,
+double-click or press Enter to close it), the **rectangle** and the **ellipse**
+(drag; hold Shift for a square or a circle). With **⌫ Erase** on, a shape
+removes from the area instead. What leaves is the same mask as a painted one.
+The Photoshop shortcuts work in Brush mode: **B** brush, **L** lasso,
+**Shift+L** polygonal lasso, **M** rectangle, **Shift+M** ellipse, **E**
+eraser, **[** and **]** brush size. **Esc** drops a polygon you are drawing;
+with nothing in progress it closes the dialog. Keys typed in the description
+field stay in the field.
+
 Both work under a finger, so this is usable from a phone. The brush was
 contributed by OneCodingDude on GitHub.
 
