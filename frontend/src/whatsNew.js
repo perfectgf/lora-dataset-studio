@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-studio-more-formats', date: '2026-12-13',
+    title: 'Nine more image formats in the Studio',
+    blurb: 'Test your LoRAs in 5:4, 4:5, 3:2, 2:3, 16:10, 10:16, 21:9, 9:20 and 2:1 too, from More formats beside the usual five, or as format axes. Each model family gets sizes it can render, and the size shown is the size generated, SDXL included. Qwen-Image 2.1 tests no longer fail on sizes off its 32-pixel grid.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-07-plugin-access', date: '2026-12-07',
     title: 'Manage plugins with your LDS session',
     blurb: 'Install and update plugins without a separate administrator token, including over your local network or through Docker. Plugin changes use the same access controls as the rest of LDS.',

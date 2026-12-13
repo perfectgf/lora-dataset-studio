@@ -150,22 +150,41 @@ def _comfy_output_dir():
 
 
 # Test aspect ratios at about one megapixel, in multiples of 64; framing can affect LoRA appearance.
+# Keys are persisted on cells (LoraTestImage.aspect): add formats, never rename one.
 TEST_ASPECTS = {
+    '9:20': (640, 1408),
     '9:16': (832, 1216),
+    '10:16': (768, 1216),
+    '2:3':  (768, 1152),
     '3:4':  (896, 1152),
+    '4:5':  (832, 1024),
     '1:1':  (1024, 1024),
+    '5:4':  (1024, 832),
     '4:3':  (1152, 896),
+    '3:2':  (1152, 768),
+    '16:10': (1216, 768),
     '16:9': (1216, 832),
+    '2:1':  (1408, 704),
+    '21:9': (1472, 640),
 }
 # SDXL uses the same ratios with the long side capped at 1024. Z-Image's
 # 1216-pixel long-side buckets can distort SDXL merges/DMD checkpoints.
 # Keep dimensions in multiples of 64.
 TEST_ASPECTS_SDXL = {
+    '9:20': (448, 1024),
     '9:16': (576, 1024),
+    '10:16': (640, 1024),
+    '2:3':  (704, 1024),
     '3:4':  (768, 1024),
+    '4:5':  (832, 1024),
     '1:1':  (1024, 1024),
+    '5:4':  (1024, 832),
     '4:3':  (1024, 768),
+    '3:2':  (1024, 704),
+    '16:10': (1024, 640),
     '16:9': (1024, 576),
+    '2:1':  (1024, 512),
+    '21:9': (1024, 448),
 }
 # Studio formats -> Generate aspectRatio values (mirrors
 # react-frontend/src/components/dataset/studio/constants.js:ASPECT_TO_GENERATE).
@@ -177,11 +196,18 @@ _MODE_LABEL_BY_FAMILY = {**FAMILY_LABELS, 'krea': 'Krea 2 Turbo', 'moss': 'MOSS-
 DEFAULT_ASPECT = '9:16'
 # Resolution tiers match resolution.py/_TIERS; None preserves the legacy fixed dimensions.
 RESOLUTION_TIERS = ('fast', 'standard', 'hq', 'max')
-# Map the five Studio ratios to compute_tier_dims names such as square and landscape.
+# Map the Studio ratios to compute_tier_dims names such as square and landscape.
 _ASPECT_TO_TIER_RATIO = {
     '1:1': 'square', '4:3': 'landscape', '3:4': 'portrait',
     '16:9': 'widescreen', '9:16': 'tall',
+    '5:4': 'classic', '4:5': 'classictall', '3:2': 'photo', '2:3': 'phototall',
+    '16:10': 'screen', '10:16': 'screentall', '21:9': 'ultrawide', '9:20': 'phone',
+    '2:1': 'panorama',
 }
+# A family whose latent grid is coarser than the shared 16 px: build_trained_image_workflow
+# refuses Qwen-Image 2.1 sizes off its 32 px grid. Published in generation_capabilities so
+# ResolutionSelector shows the same size.
+_SIZE_MULTIPLE = {'qwenimage21': 32}
 
 
 def _aspect_dims(aspect, train_type=None, resolution_tier=None, resolution_multiplier=1.0):
@@ -192,12 +218,13 @@ def _aspect_dims(aspect, train_type=None, resolution_tier=None, resolution_multi
     does not affect them. SDXL tier output caps its long side at 1024*multiplier
     in multiples of 64, avoiding dimensions that distort SDXL merges/DMD models.
     MOSS-Image stops at the 4 MP its authors document (moss_capped_dims; the frontend's
-    ResolutionSelector shows the same size)."""
+    ResolutionSelector shows the same size). Qwen-Image 2.1 snaps to its 32 px grid."""
     if resolution_tier in RESOLUTION_TIERS:
         named = _ASPECT_TO_TIER_RATIO.get(aspect)
         if named:
             from ..utils.resolution import clamp_multiplier, compute_tier_dims
-            w, h = compute_tier_dims(named, resolution_tier, resolution_multiplier)
+            w, h = compute_tier_dims(named, resolution_tier, resolution_multiplier,
+                                     multiple=_SIZE_MULTIPLE.get((train_type or '').lower(), 16))
             if (train_type or '').lower() == 'moss':
                 from ..utils.trained_image_workflows import moss_capped_dims
                 return moss_capped_dims(w, h)
@@ -580,6 +607,8 @@ def generation_capabilities(family):
     if family == 'moss':
         from ..utils.trained_image_workflows import MOSS_MAX_PIXELS
         caps['max_pixels'] = MOSS_MAX_PIXELS
+    if family in _SIZE_MULTIPLE:
+        caps['size_multiple'] = _SIZE_MULTIPLE[family]
     return caps
 
 

@@ -150,6 +150,16 @@ Euler / sgm_uniform, shift 5 and negative-branch skipping at layer 22.
 This integration generates images from text; MOSS LoRA testing and photo editing
 are not exposed.
 
+## Image formats in the Test Studio
+
+The Studio renders 14 image formats. The usual five (9:16, 3:4, 1:1, 4:3, 16:9)
+are one click away; **More formats** lists 9:20, 10:16, 2:3, 4:5, 5:4, 3:2,
+16:10, 2:1 and 21:9. In a single-dataset test, every format is also a format
+axis. Each model family gets sizes it can render: SDXL keeps its long side near
+1024 px (times the resolution multiplier), Qwen-Image 2.1 stays on its 32-pixel
+grid and MOSS-Image stops at 4 MP. The **Resolution** chips show the exact size
+that will be generated.
+
 ## The generation queue
 
 Everything that renders locally goes through one queue: your ComfyUI runs a
