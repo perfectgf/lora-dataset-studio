@@ -26,7 +26,7 @@ class FakeVast:
         self.calls, self.instances, self.next_id, self.lose_rent_answer = [], {}, 500, False
         self.offers = [dict(OFFER)]
 
-    def __call__(self, key, method, path, body=None, timeout=30):
+    def __call__(self, key, method, path, body=None, timeout=30, base=vast.API):
         assert key == 'k-secret'
         self.calls.append((method, path, body))
         if path == '/users/current/':
@@ -41,6 +41,8 @@ class FakeVast:
                 return 0, {'_error': 'timed out'}
             return 200, {'success': True, 'new_contract': self.next_id}
         if method == 'GET' and path == '/instances/':
+            if base != vast.API_V1:   # vast.ai retired the v0 list (410 since 2026-12-13)
+                return 410, {'_error': 'deprecated_endpoint: /api/v0/instances/ is deprecated'}
             return 200, {'instances': list(self.instances.values())}
         found = re.fullmatch(r'/instances/(\d+)/', path)
         if found:

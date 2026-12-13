@@ -22,6 +22,9 @@ import urllib.request
 from pathlib import Path
 
 API = 'https://console.vast.ai/api/v0'
+# The instance LIST lives in v1 only: vast.ai answers 410 deprecated_endpoint to the v0 list
+# (seen on 2026-12-13). The single-instance calls stay on v0, like services.vast_client.
+API_V1 = 'https://console.vast.ai/api/v1'
 # vast.ai's ComfyUI image, at the ComfyUI release a current local install runs (0.48.0),
 # so a rented machine has the same built-in nodes.
 IMAGE = 'vastai/comfy:v0.48.0-cuda-12.9-py312'
@@ -65,13 +68,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def call(key, method, path, body=None, timeout=30):
+def call(key, method, path, body=None, timeout=30, base=API):
     """One vast.ai REST call. Returns (status, json or {'_error': text}); the key never appears in it."""
     data = json.dumps(body).encode() if body is not None else None
     headers = {'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}
     if data is not None:
         headers['Content-Type'] = 'application/json'
-    request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
+    request = urllib.request.Request(base + path, data=data, method=method, headers=headers)
     try:
         with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read()
@@ -259,7 +262,7 @@ def rent(key, offer_id, label, disk_gb=DISK_GB):
 
 def find_by_label(key, label):
     """After a lost answer: the id of the machine that carries this installation's unique label, if any."""
-    code, data = call(key, 'GET', '/instances/')
+    code, data = call(key, 'GET', '/instances/', base=API_V1)
     if code != 200 or not isinstance(data, dict):
         return None
     for inst in data.get('instances') or []:
