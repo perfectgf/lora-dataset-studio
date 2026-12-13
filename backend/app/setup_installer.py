@@ -1004,8 +1004,15 @@ def _ollama_pull_base_url() -> str:
 
 def _check_ollama_precondition():
     _ollama_pull_base_url()
-    if not (cfg.get('ollama.vision_model') or '').strip():
+    model = (cfg.get('ollama.vision_model') or '').strip()
+    if not model:
         raise Precondition('ollama.vision_model not configured')
+    # A model whose size is known is refused here, before anything starts, when
+    # it cannot fit. Network-free: this runs under the registry lock.
+    from .services import ollama_control
+    problem = ollama_control.pull_space_problem(model)
+    if problem:
+        raise Precondition(problem)
 
 
 def _comfyui_root() -> str:
@@ -2818,6 +2825,15 @@ def _run_ollama_model(action) -> int:
     saw_success = False
     if _ollama_cancelled(action):
         raise Cancelled()
+    # A model the precondition could not size is sized now, off the lock, so a
+    # pull that cannot fit is refused before it starts, not half way through.
+    from .services import ollama_control
+    problem = ollama_control.pull_space_problem(model, fetch=True)
+    if problem:
+        _append(action, problem)
+        return 1
+    size = ollama_control.model_download_bytes(model)
+    _append(action, f'Downloading {model}' + (f', about {size / 1e9:.1f} GB.' if size else '.'))
     try:
         response = requests.post(
             f'{url}/api/pull',

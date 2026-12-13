@@ -102,7 +102,7 @@ def _map_error(e: Exception):
         # `cause` is closed (LocalLlmUnavailable.CAUSES): the UI turns it into the
         # one link that fixes it (Setup's local-LLM step) instead of a dead end.
         return jsonify({'error': str(e), 'code': 'local_llm_unavailable',
-                        'cause': e.cause}), 409
+                        'cause': e.cause, 'fix': e.fix}), 409
     if isinstance(e, RuntimeError):
         return jsonify({'error': str(e)}), 409
     if isinstance(e, IntegrityError):

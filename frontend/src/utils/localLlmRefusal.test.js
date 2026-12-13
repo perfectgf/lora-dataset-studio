@@ -23,3 +23,17 @@ test('any other refusal shows nothing here', () => {
   assert.equal(localLlmRefusal({ code: 'local_llm_unavailable', cause: 'missing', message: '' }), null)
   assert.equal(localLlmRefusal(null), null)
 })
+
+test('an absent Ollama LDS can install offers the install itself; elsewhere the official way', () => {
+  const absent = { code: 'local_llm_unavailable', cause: 'missing', message: 'Ollama is not installed.' }
+  const installable = localLlmRefusal({ ...absent, fix: 'install_ollama' })
+  assert.equal(installable.install, true)
+  assert.equal(installable.href, '')
+  const uncovered = localLlmRefusal(absent, undefined,
+    { local_llm: { provider: 'ollama' }, ollama: { runtime_installable: false } })
+  assert.equal(uncovered.install, false)
+  assert.equal(uncovered.href, 'https://ollama.com/download')
+  const lmstudio = localLlmRefusal(absent, undefined,
+    { local_llm: { provider: 'lmstudio' }, ollama: { runtime_installable: false } })
+  assert.equal(lmstudio.href, '#/setup?step=ollama')
+})

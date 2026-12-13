@@ -18,7 +18,9 @@ from ..timeout_settings import network_timeout, processing_timeout
 import json
 import logging
 import os
+from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -136,6 +138,92 @@ def _is_loopback_url(url: str) -> bool:
     return host == 'localhost' or host == '::1' or host.startswith('127.')
 
 
+# What a pull of the default vision model downloads, read from its registry
+# manifest on 2026-12-12 (the sum of its layers). Known here so Setup and the
+# Caption button can announce the size without a capability probe going online.
+KNOWN_MODEL_BYTES = {'huihui_ai/qwen3-vl-abliterated:8b-instruct': 6_140_410_718}
+_REGISTRY = 'https://registry.ollama.ai'
+_PULL_MARGIN_BYTES = 512 * 1024 ** 2   # partial blobs and the manifest besides
+_bytes_cache: dict = {}
+
+
+def _registry_manifest_bytes(model: str):
+    """Bytes of `model` per Ollama's public registry manifest, or None.
+
+    Only plain registry references (`name[:tag]`, `ns/name[:tag]`): a reference
+    naming another host is never queried. One small JSON read, never the model."""
+    ref = model.strip()
+    repo, sep, tag = ref.rpartition(':')
+    if not sep or '/' in tag:
+        repo, tag = ref, 'latest'
+    parts = [p for p in repo.split('/') if p]
+    if not parts or len(parts) > 2 or '.' in parts[0] or ':' in parts[0]:
+        return None
+    if len(parts) == 1:
+        parts.insert(0, 'library')
+    try:
+        resp = requests.get(f'{_REGISTRY}/v2/{parts[0]}/{parts[1]}/manifests/{tag or "latest"}',
+                            headers={'Accept': 'application/vnd.docker.distribution.manifest.v2+json'},
+                            timeout=network_timeout((5, 10)))
+        if resp.status_code != 200:
+            return None
+        body = resp.json()
+        layers = list(body.get('layers') or []) + [body.get('config') or {}]
+        total = sum(int(layer.get('size') or 0) for layer in layers if isinstance(layer, dict))
+        return total or None
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        return None
+
+
+def model_download_bytes(model: str, *, fetch: bool = False):
+    """Bytes a pull of `model` downloads, or None when unknown.
+
+    Network-free unless `fetch`: the known default, else what an earlier fetch
+    learned. `fetch` allows one registry read, made only by the pull itself."""
+    model = (model or '').strip()
+    if not model:
+        return None
+    if model in KNOWN_MODEL_BYTES:
+        return KNOWN_MODEL_BYTES[model]
+    if model not in _bytes_cache and fetch:
+        _bytes_cache[model] = _registry_manifest_bytes(model)
+    return _bytes_cache.get(model)
+
+
+def models_dir() -> Path:
+    """Where a LOCAL Ollama keeps its models: OLLAMA_MODELS, else ~/.ollama/models."""
+    raw = (os.environ.get('OLLAMA_MODELS') or '').strip()
+    return Path(raw) if raw else Path.home() / '.ollama' / 'models'
+
+
+def _gb(value: int) -> str:
+    return f'{value / 1e9:.1f} GB'
+
+
+def pull_space_problem(model: str, *, fetch: bool = False) -> str:
+    """'' when a pull of `model` fits where Ollama stores models, else why not.
+
+    Judged only for a local server whose size is known; anything else is left to
+    the pull, which reports a full disk itself."""
+    if not _is_loopback_url(_url()):
+        return ''
+    need = model_download_bytes(model, fetch=fetch)
+    if not need:
+        return ''
+    probe = models_dir()
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    try:
+        free = shutil.disk_usage(probe).free
+    except OSError:
+        return ''
+    if free >= need + _PULL_MARGIN_BYTES:
+        return ''
+    return (f'Not enough disk space to download {model}: it needs about {_gb(need)} and '
+            f'{_gb(free)} is free on {probe.anchor or probe} where Ollama keeps its '
+            'models. Free some space, then try again.')
+
+
 def model_not_pulled_sentence(model: str) -> str:
     """Ollama answers but does not have `model`: say so, and where LDS downloads it.
 
@@ -152,6 +240,16 @@ def model_not_pulled_sentence(model: str) -> str:
     return (f'Ollama is running, but {model}, the vision model chosen in the caption '
             'options, is not downloaded yet. Choose a model you already have there, '
             'or download this one, then try again.')
+
+
+def pull_fix(model: str):
+    """'pull_model' when Setup's one-click pull fetches exactly `model`, else None.
+
+    That pull takes the model chosen in Settings and nothing else, so a model
+    named only for one pass is left to the caption options that named it."""
+    from .vision_ollama import get_vision_model
+    configured = (cfg.get('ollama.vision_model') or '').strip()
+    return 'pull_model' if model and model == configured == get_vision_model() else None
 
 
 def ensure_captioning_ready(model: str | None = None) -> dict:
@@ -176,8 +274,15 @@ def ensure_captioning_ready(model: str | None = None) -> dict:
         started = start_ollama()
         if not started.get('ok') or not started.get('reachable'):
             if not capabilities._ollama_binary():
+                if capabilities.probe_ollama_installed().get('runtime_installable'):
+                    return {'ok': False, 'reachable': False, 'cause': 'missing',
+                            'fix': 'install_ollama',
+                            'error': 'Ollama is not installed on this machine. Install it in '
+                                     'one click with "Install Ollama from LDS", then try again.'}
                 return {'ok': False, 'reachable': False, 'cause': 'missing',
-                        'error': started.get('error') or 'Ollama is not installed.'}
+                        'error': 'Ollama is not installed, and LDS cannot install it on this '
+                                 'system. Install it the official way from '
+                                 'https://ollama.com/download, then try again.'}
             why = (started.get('error') or 'it did not answer').rstrip('.')
             return {'ok': False, 'reachable': False, 'cause': 'stopped',
                     'error': f'Ollama is installed, but LDS could not start it ({why}). '
@@ -190,6 +295,7 @@ def ensure_captioning_ready(model: str | None = None) -> dict:
     if not model_status.get('ok'):
         wanted = (cfg.get('ollama.vision_model') or '') if model is None else model
         return {'ok': False, 'reachable': True, 'cause': 'model_missing',
+                'fix': pull_fix(wanted),
                 'error': model_not_pulled_sentence(wanted)}
     return {'ok': True, 'reachable': True, 'model_ready': True}
 

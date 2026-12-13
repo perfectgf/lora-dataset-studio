@@ -331,12 +331,13 @@ def describe_image_ollama(image_bytes: bytes, prompt: str, *,
                     # words ("try pulling it first") never said where to pull it.
                     raise LocalLlmUnavailable(
                         ollama_control.model_not_pulled_sentence(model_name),
-                        'model_missing') from e
+                        'model_missing', ollama_control.pull_fix(model_name)) from e
                 raise LocalLlmUnavailable(reject, 'failed') from e
             ready = ollama_control.ensure_captioning_ready(model=model_name)
             if not ready.get('ok'):
                 raise LocalLlmUnavailable(ready.get('error') or 'Ollama is unavailable',
-                                          ready.get('cause') or 'stopped') from e
+                                          ready.get('cause') or 'stopped',
+                                          ready.get('fix')) from e
             retried = describe_image_ollama(
                 image_bytes, prompt, ollama_url=ollama_url, model=model,
                 num_predict=num_predict, num_ctx=num_ctx,
