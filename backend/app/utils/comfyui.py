@@ -1597,7 +1597,8 @@ _RUN_TAG_TOKEN_RE = re.compile(r'^r[cl]\d+$')
 # Training pipeline family IDs and display labels: shared source for
 # Studio family selection and LoRA labels below.
 FAMILY_LABELS = {'zimage': 'Z-Image', 'sdxl': 'SDXL', 'krea': 'Krea 2', 'flux': 'FLUX.1',
-                 'flux2klein': 'FLUX.2 Klein', 'anima': 'Anima', 'qwenimage21': 'Qwen-Image 2.1'}
+                 'flux2klein': 'FLUX.2 Klein', 'anima': 'Anima', 'qwenimage21': 'Qwen-Image 2.1',
+                 'ideogram46': 'Ideogram 4.6'}
 
 # Official base tags from lora_training._dest_base_tag for family bases,
 # not merges. Each is one hyphenated token, so final checkpoints without

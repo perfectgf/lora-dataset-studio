@@ -11,7 +11,7 @@ never goes dark.
 """
 import base64
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 
 from ..config import LOCAL_USER
 from ..gpu_window import gpu_exclusive_vision_window
@@ -25,6 +25,51 @@ from ._common import (_map_error, _require_comfyui, _require_no_stalled_comfyui,
                       _studio_arch_mismatch_response, _studio_missing_response)
 
 bp = Blueprint('studio', __name__, url_prefix='/api/studio')
+
+
+@bp.get('/ideogram/options')
+def ideogram_options():
+    from ..services import ideogram_studio
+    try:
+        return jsonify(ideogram_studio.capabilities())
+    except Exception as exc:
+        return _map_error(exc)
+
+
+@bp.post('/pictures')
+def studio_picture_import():
+    """Store a picture a Studio workspace edits or reads as a reference."""
+    from ..services import studio_pictures
+    try:
+        image = request.files.get('image')
+        if image is None:
+            raise ValueError('Choose an image to import')
+        result = studio_pictures.import_picture(LOCAL_USER, image.read(studio_pictures.MAX_UPLOAD_BYTES + 1))
+    except Exception as exc:
+        return _map_error(exc)
+    return jsonify(result), 201
+
+
+@bp.get('/pictures/<picture_id>')
+def studio_picture(picture_id):
+    from ..services import studio_pictures
+    try:
+        path = studio_pictures.reference_path(LOCAL_USER, picture_id)
+    except Exception as exc:
+        return _map_error(exc)
+    return send_file(path, mimetype='image/png', conditional=True, max_age=86400)
+
+
+@bp.get('/picture-gallery')
+def studio_picture_gallery():
+    from ..services import studio_pictures
+    try:
+        result = studio_pictures.picture_gallery(
+            LOCAL_USER, lora=request.args.get('lora', ''),
+            before_id=request.args.get('before_id', type=int), limit=request.args.get('limit', 40, type=int))
+    except Exception as exc:
+        return _map_error(exc)
+    return jsonify(result)
 
 
 @bp.get('/families')
@@ -137,7 +182,9 @@ def studio_base_models():
             defaults[''] = base_defaults
         return jsonify({**capabilities, 'models': out, 'axes': axes, 'base_note': entry['note'],
                         'model_defaults': defaults})
-    out = [{'filename': m or '', 'label': lts._basename(m) if m else 'Default model'}
+    from ..services.ideogram_studio import build_label
+    out = [{'filename': m or '', 'label': (kind == 'ideogram46' and build_label(m))
+            or (lts._basename(m) if m else 'Default model')}
            for m in lts.family_base_models(kind)]
     if kind in lts.MANAGED_IMAGE_FAMILIES:
         from ..services.trained_image_models import generation_readiness

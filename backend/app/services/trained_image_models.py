@@ -19,7 +19,8 @@ from . import comfy_model_paths, model_integrity
 
 logger = logging.getLogger(__name__)
 
-FAMILY_LABELS = {'flux': 'FLUX.1', 'anima': 'Anima', 'qwenimage21': 'Qwen-Image 2.1', 'moss': 'MOSS-Image'}
+FAMILY_LABELS = {'flux': 'FLUX.1', 'anima': 'Anima', 'qwenimage21': 'Qwen-Image 2.1', 'moss': 'MOSS-Image',
+                 'ideogram46': 'Ideogram 4.6'}
 
 # Z-Image Turbo, the Studio's first and default family. Its files are found by its
 # own resolvers (utils.comfyui.get_zimage_models for the base model,
@@ -100,6 +101,9 @@ def _candidates(kind):
 def _looks_like_family(family, name):
     basename = str(name).replace('\\', '/').rsplit('/', 1)[-1]
     norm = re.sub(r'[^a-z0-9]+', '', basename.lower())
+    if family == 'ideogram46':
+        # The two ComfyUI single-file builds; the Diffusers layout cannot load in UNETLoader.
+        return norm in ('ideogram46int8convrotsafetensors', 'ideogram46bf16safetensors')
     if family == 'moss':
         return 'mossimage' in norm and not any(s in norm for s in ('int8', 'fp8', 'gptq'))
     if family == 'flux':
@@ -157,8 +161,13 @@ def _resolve_slot(family, slot, chosen=None):
 
 
 def resolve_family_assets(family, base_model=None):
-    return {slot: _resolve_slot(family, slot, base_model if slot == 'diffusion_model' else None)
-            for slot in _specs(family)}
+    assets = {slot: _resolve_slot(family, slot, base_model if slot == 'diffusion_model' else None)
+              for slot in _specs(family)}
+    if family == 'ideogram46' and not _pin(family, 'text_encoder'):
+        # Ideogram 4.6's builds swap both files together: BF16 model, BF16 text encoder.
+        from .ideogram_studio import paired_text_encoder
+        assets['text_encoder'] = paired_text_encoder(assets['diffusion_model'], assets['text_encoder'])
+    return assets
 
 
 generation_assets = resolve_family_assets
@@ -197,7 +206,10 @@ def model_downloads():
                 'min_bytes': 1024 ** 3 if is_base else 1024 ** 2,
                 'gated': bool(spec.get('gated', False)),
                 'license_url': f'https://huggingface.co/{spec["repo_id"]}',
+                **{key: spec[key] for key in ('expected_bytes', 'sha256') if spec.get(key)},
             }
+    from .ideogram_studio import bf16_downloads
+    result.update(bf16_downloads())
     return result
 
 
@@ -378,6 +390,9 @@ def generation_readiness(family, base_model=None, *, check_nodes=True):
         from ..utils.comfyui import fetch_object_info_classes
         classes = fetch_object_info_classes()
     missing_nodes = sorted(set(REQUIRED_NODES[family]) - classes) if classes is not None else []
+    if family == 'ideogram46':
+        from .ideogram_studio import missing_update_nodes
+        missing_nodes += missing_update_nodes(classes)
     broken_slots = {item['slot'] for item in (*missing, *invalid)}
     pin_warnings = [
         {'slot': slot, 'message': 'The selected file is unavailable or invalid. Choose another file, '

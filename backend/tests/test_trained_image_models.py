@@ -18,7 +18,7 @@ def weights(path):
 def model_tree(tmp_path, monkeypatch):
     pins = {}
     roots = {kind: [str(tmp_path / kind), str(tmp_path / 'shared' / kind)]
-             for kind in ('diffusion_models', 'text_encoders', 'vae')}
+             for kind in ('diffusion_models', 'text_encoders', 'vae', 'loras')}
     monkeypatch.setattr(models.comfy_model_paths, 'search_roots', lambda kind: roots[kind])
     monkeypatch.setattr(models.cfg, 'get', lambda key, default=None: pins.get(key, default))
     return tmp_path, pins
@@ -147,7 +147,7 @@ def test_settings_catalog_preserves_controls_when_one_pin_is_invalid(model_tree,
     catalog = models.settings_catalog()
     anima = next(f for f in catalog if f['family'] == 'anima')
     assert anima['config_error'] and len(anima['slots']) == 3
-    assert [f['family'] for f in catalog] == ['zimage', 'moss', 'flux', 'anima', 'qwenimage21']
+    assert [f['family'] for f in catalog] == ['zimage', 'moss', 'flux', 'anima', 'qwenimage21', 'ideogram46']
     # Z-Image's files are detected, never chosen in this card.
     assert [s['configurable'] for s in catalog[0]['slots']] == [False, False, False]
 
