@@ -162,6 +162,8 @@ def test_boot_workers_have_one_owner_without_starting_real_workers(factory, monk
     monkeypatch.setattr(queue_manager, 'start', lambda: calls.append('queue'))
     monkeypatch.setattr('app.services.lora_training.start_training_scheduler', lambda _app: calls.append('local'))
     monkeypatch.setattr('app.plugins.loader.run_boot_hooks', lambda _app: calls.append('plugins'))
+    # LDS Cloud's sync worker (Civitai links, cloud profile, backups; idle without a machine) is the host's too.
+    monkeypatch.setattr('app.services.lds_cloud.worker.start', lambda _app: calls.append('lds-cloud'))
     host._start_workers(app)
-    assert calls == ['queue', 'local', 'plugins']
+    assert calls == ['queue', 'local', 'plugins', 'lds-cloud']
     assert [name for _, name, _ in app.extensions['lds_plugins'].workers].count('cloud-boot-recover') == 1
