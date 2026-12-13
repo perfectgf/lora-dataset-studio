@@ -138,6 +138,8 @@ function Offers({ status, onRented }) {
         the {chosen.gpu} and its {chosen.disk_gb ? `${chosen.disk_gb} GB ` : ''}disk, until you stop or destroy the machine here.
         If its price moved since this list, LDS rents it for up to {formatDollars(priceCap(chosen.per_hour, list?.price_slack))} per
         hour, and asks you again above that.</p>
+      <p>Your settings and API keys (Civitai, Hugging Face, OpenAI, Gemini, OpenRouter, Reddit, Pexels) are copied to this
+        machine so you don't have to enter them again. They stay on its disk until you destroy it.</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={PRIMARY} onClick={rent} disabled={busy}>{busy ? 'Renting…' : 'Rent now'}</button>
         <button type="button" className={BTN} onClick={() => setChosen(null)} disabled={busy}>Cancel</button>
