@@ -22,7 +22,9 @@ import urllib.request
 from pathlib import Path
 
 API = 'https://console.vast.ai/api/v0'
-IMAGE = 'vastai/comfy:v0.47.0-cuda-12.9-py312'
+# vast.ai's ComfyUI image, at the ComfyUI release a current local install runs (0.48.0),
+# so a rented machine has the same built-in nodes.
+IMAGE = 'vastai/comfy:v0.48.0-cuda-12.9-py312'
 # Never 'lds-': LDS installations clean up the 'lds-*' training machines they do not know.
 LABEL_PREFIX = 'ldscloud-'
 DISK_GB = 150             # the smallest disk; a cloud profile can ask for more (profile.totals)
