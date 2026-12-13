@@ -344,10 +344,11 @@ pixel outside it comes back exactly as it was in the image you imported. The
 model still sees the whole picture, so the new area matches its light,
 perspective and colors, and a short fade inside the mask hides the seam.
 
-**Force** starts at 1: the area is drawn anew from its surroundings. Lower it
-to keep the area's layout and change its details instead: around 0.5 keeps
-the shapes and recolors or restyles them, below 0.3 only touches up. Snapback
-is not needed while Inpaint is on, since nothing outside the mask moves.
+**Force** starts at 1: the area is drawn anew from its surroundings, which is
+what adding a new object needs. Lower it to keep the area closer to what it
+was: its layout and colors stay and only details move, and at mid values a
+plain area such as a sky can come back almost unchanged. Snapback is not
+needed while Inpaint is on, since nothing outside the mask moves.
 
 Choose **Snapback mask** instead to edit the whole picture as before, with
 the painted areas always keeping the edit. **Clear** removes the mask.
