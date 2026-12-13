@@ -179,14 +179,18 @@ def totals(profile):
 # ── the next machine: what to do, in order ──────────────────────────────────
 
 def plan(profile, members_allowed):
-    """(steps, notes) to prepare a new machine: the latest backup, the Setup actions, the plugins
-    (members plugins only when the machine's membership allows them) and their restart, the
-    plugins' own Setup actions, then the models. Each step has a stable ``id`` for resuming."""
+    """(steps, notes) to prepare a new machine: the latest backup, the person's settings and API keys
+    (lds_cloud.settings, after the backup so this computer's choices win, before any download that
+    needs a key), the Setup actions, the plugins (members plugins only when the machine's
+    membership allows them) and their restart, the plugins' own Setup actions, then the models.
+    Each step has a stable ``id`` for resuming."""
     steps, notes = [], []
     backup = profile.get('backup')
     if backup and backup.get('name'):
         steps.append({'id': 'restore:' + backup['name'], 'kind': 'restore', 'key': backup['name'],
                       'label': 'Restoring your saved work'})
+    steps.append({'id': 'settings', 'kind': 'settings', 'key': 'settings',
+                  'label': 'Copying your settings and API keys'})
     for action, item in sorted(profile['setup'].items()):
         if not (item or {}).get('plugin'):
             steps.append({'id': 'setup:' + action, 'kind': 'setup', 'key': action,

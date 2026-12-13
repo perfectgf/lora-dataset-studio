@@ -107,6 +107,12 @@ export const WHATS_NEW = [
     to: '/plugins',
   },
   {
+    id: '2026-12-13-zz-lds-cloud-settings', date: '2026-12-13',
+    title: 'Your settings and API keys follow you to each cloud machine',
+    blurb: 'When LDS Cloud prepares a new machine, it now copies the settings you chose on this computer and your API keys for Civitai, Hugging Face, OpenAI, Gemini, OpenRouter, Reddit and Pexels, so nothing has to be typed again there. Folders, addresses and your vast.ai key stay on your computer. The LDS Cloud guide says who can read the keys on a rented machine.',
+    to: '/lds-cloud',
+  },
+  {
     id: '2026-12-13-zz-lds-cloud-profile', date: '2026-12-13',
     title: 'Your cloud machine comes back with your models and your work',
     blurb: 'LDS Cloud now keeps a cloud profile on your computer: the Setup models, plugins and Civitai models you install on your rented machine, and your work, saved here every half hour and before Destroy. Your next machine gets it all back by itself once it is ready. On the machine, Test Studio adds a LoRA or a checkpoint from its Civitai link, and your Civitai key never leaves your computer.',

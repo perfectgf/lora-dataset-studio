@@ -17,7 +17,7 @@ import zipfile
 
 from ... import config as cfg
 from .. import civitai_link, hf_link
-from . import channel, machine, profile, vast
+from . import channel, machine, profile, settings, vast
 
 log = logging.getLogger(__name__)
 
@@ -591,11 +591,23 @@ def _model(link, item):
     raise StepError('The download did not finish in time. It goes on in Test Studio.')
 
 
+def _settings(link):
+    """This computer's settings and API keys to the machine (lds_cloud.settings). The keys travel in
+    the body of one POST through the portal, never in a URL; the status keeps names and counts."""
+    payload = settings.from_this_computer()
+    status_code, data = link.post_json('/api/cloud-machine/settings', payload)
+    if status_code != 200 or not (data or {}).get('ok'):
+        raise StepError(_error(data, 'The machine did not take your settings.'))
+    _set('prepare', settings=settings.summary(payload))
+
+
 def run_step(link, step, current, installed):
     """Run one step of profile.plan on the machine. ``installed`` collects the plugins prepared."""
     kind = step['kind']
     if kind == 'restore':
         _restore(link, current.get('backup') or {})
+    elif kind == 'settings':
+        _settings(link)
     elif kind == 'setup':
         _setup(link, step['key'])
     elif kind == 'plugin':

@@ -7,9 +7,10 @@ waiting links (``/resolve-queue``), answers each one with the file's description
 download link (``/resolve``), does the same for the gated Hugging Face files Setup or a training
 waits for (``/hf-queue``, ``/hf-resolve``), reads what was installed here for the cloud profile
 (``/profile``) and removes the backup archives it has saved (``/backup/forget``). While it prepares
-this machine from the cloud profile, it holds ComfyUI's automatic restarts (``/comfyui-hold``).
-Every POST passes the app's CSRF guard, the computer's included; neither the Civitai key nor the
-Hugging Face token ever comes here.
+this machine from the cloud profile, it holds ComfyUI's automatic restarts (``/comfyui-hold``), and
+it first brings the person's settings and API keys (``/settings``, lds_cloud.settings: never the
+vast.ai key, never a path or an address of the computer). Every POST passes the app's CSRF guard,
+the computer's included.
 """
 import os
 
@@ -18,7 +19,7 @@ from flask import Blueprint, abort, current_app, jsonify, request
 from .. import capabilities
 from ..services import civitai_link, comfyui_restart, hf_link
 from ..services import full_backup as fb
-from ..services.lds_cloud import hf, journal, models
+from ..services.lds_cloud import hf, journal, models, settings
 
 bp = Blueprint('cloud_machine', __name__, url_prefix='/api/cloud-machine')
 
@@ -41,6 +42,19 @@ def _answer(fn):
 def _body():
     data = request.get_json(silent=True)
     return data if isinstance(data, dict) else {}
+
+
+@bp.post('/settings')
+def receive_settings():
+    """The computer's settings and API keys, filtered again here, saved like Settings saves them.
+    The answer names the keys and counts the settings; it never carries a value."""
+    try:
+        saved = settings.apply_here(_body())
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    response = jsonify({'ok': True, **saved})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @bp.get('/models')

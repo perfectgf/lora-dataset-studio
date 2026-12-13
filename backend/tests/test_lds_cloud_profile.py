@@ -238,7 +238,8 @@ def test_a_plugins_downloads_follow_their_plugin_and_leave_with_it(tmp_path, mon
     p = profile._empty()
     profile.merge(p, 'ldscloud-a', on_machine)
     steps = [s['id'] for s in profile.plan(p, members_allowed=False)[0]]
-    assert steps == ['setup:camera_model', 'setup:krea_vae', 'plugin:seedvr2', 'apply', 'setup:seedvr2_model']
+    assert steps == ['settings', 'setup:camera_model', 'setup:krea_vae', 'plugin:seedvr2', 'apply',
+                     'setup:seedvr2_model']
     del registry.records['seedvr2']                              # uninstalled with its downloads
     on_machine = journal.snapshot(registry)
     assert [i['action'] for i in on_machine['setup']] == ['camera_model', 'krea_vae']
@@ -279,12 +280,13 @@ def full_profile():
 
 def test_a_new_machine_gets_the_backup_setup_plugins_then_models():
     steps, notes = profile.plan(full_profile(), members_allowed=False)
-    assert [s['id'] for s in steps] == ['restore:lds-full-backup-20261212-120000.zip', 'setup:face_scoring',
-                                        'plugin:local.video', 'apply', 'setup:video_model', 'model:civitai:11:22']
+    assert [s['id'] for s in steps] == ['restore:lds-full-backup-20261212-120000.zip', 'settings',
+                                        'setup:face_scoring', 'plugin:local.video', 'apply', 'setup:video_model',
+                                        'model:civitai:11:22']
     assert notes == ['Link Patreon on the machine (Plugins → Patreon) to reinstall your members plugins: '
                      'Patreon.Studio.']
     steps, notes = profile.plan(full_profile(), members_allowed=True)
-    assert [s['id'] for s in steps][2:6] == ['plugin:local.video', 'plugin:patreon.studio', 'apply',
+    assert [s['id'] for s in steps][3:7] == ['plugin:local.video', 'plugin:patreon.studio', 'apply',
                                              'setup:members_model'] and notes == []
 
 
@@ -371,15 +373,16 @@ def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monke
     order = [c[1] if c[0] != 'POST' or c[1] != '/api/plugins/store/plan' else 'plan:' + c[2]['id']
              for c in fake.calls if c[0] in ('POST', 'UPLOAD')
              and c[1] not in ('/api/plugins/store/install', '/api/cloud-machine/comfyui-hold')]
-    assert order == ['/api/backup/full/restore', '/api/setup/install/face_scoring', 'plan:local.video',
-                     '/api/plugins/apply', '/api/setup/install/video_model', '/api/cloud-machine/models']
+    assert order == ['/api/backup/full/restore', '/api/cloud-machine/settings', '/api/setup/install/face_scoring',
+                     'plan:local.video', '/api/plugins/apply', '/api/setup/install/video_model',
+                     '/api/cloud-machine/models']
     assert ('POST', '/api/cloud-machine/models', {'link': 'https://civitai.com/api/download/models/11',
                                                   'expect': {'sha256': SHA}}) in fake.calls
     state = worker.status('501')['prepare']
-    assert state['state'] == 'done' and state['done'] == state['total'] == 6 and state['failed'] == []
+    assert state['state'] == 'done' and state['done'] == state['total'] == 7 and state['failed'] == []
     assert 'Link Patreon on the machine' in state['notes'][0]
     record = machine.load(worker.folder())
-    assert record['prepared'] is True and len(record['prepared_steps']) == 6
+    assert record['prepared'] is True and len(record['prepared_steps']) == 7
     fake.calls.clear()
     worker.prepare('k', record)                                  # nothing is done twice
     assert [c for c in fake.calls if c[0] in ('POST', 'UPLOAD')] == []

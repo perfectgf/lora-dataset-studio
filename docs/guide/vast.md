@@ -56,13 +56,13 @@ Both are on the LDS Cloud page, and **Destroy** asks you to confirm. **Start aga
 
 ## Your work and your cloud profile
 
-While the machine runs, LDS on your computer saves the machine's work there (settings without API keys, datasets, training runs and LDS-trained LoRAs) every half hour when something changed, and once more when you choose **Destroy…**. If the machine does not answer, LDS says so and offers **Destroy without saving**. API keys are never in the backup; enter them again in **Settings** on the next machine.
+While the machine runs, LDS on your computer saves the machine's work there (settings without API keys, datasets, training runs and LDS-trained LoRAs) every half hour when something changed, and once more when you choose **Destroy…**. If the machine does not answer, LDS says so and offers **Destroy without saving**. API keys are never in that backup: LDS copies them from your computer instead (below).
 
-LDS also records what you install on the machine: Setup models, plugins, and the models added from a Civitai link in Test Studio, as their link, hash and size. **Your cloud profile**, on the LDS Cloud page, lists them with their size and the time they take to put back; remove one, or add a model from its Civitai link before renting. The estimate on each offer counts these downloads. Once the next machine is ready, LDS prepares it by itself, in this order: your saved work, the Setup models, the plugins, the models. Members plugins come back once Patreon is linked on the machine.
+LDS also records what you install on the machine: Setup models, plugins, and the models added from a Civitai link in Test Studio, as their link, hash and size. **Your cloud profile**, on the LDS Cloud page, lists them with their size and the time they take to put back; remove one, or add a model from its Civitai link before renting. The estimate on each offer counts these downloads. Once the next machine is ready, LDS prepares it by itself, in this order: your saved work, your settings and API keys, the Setup models, the plugins, the models. Members plugins come back once Patreon is linked on the machine.
 
-Your Civitai key and your Hugging Face token stay on your computer. For a Civitai download, or a file gated on Hugging Face (the Krea 2, FLUX.1-dev and FLUX.2 Klein 9B training bases), LDS there asks for the file's temporary download link, valid for an hour, and passes only that link; the machine checks the file against the SHA-256 that Civitai or Hugging Face publishes.
+**Your settings and API keys follow you.** On each new machine, LDS copies the settings you chose on this computer and your API keys for Civitai, Hugging Face, OpenAI, Gemini, OpenRouter, Reddit and Pexels, so nothing has to be typed again; the machine then downloads gated Hugging Face files with your token by itself. What describes your computer stays there: its folders, addresses, ports, Python interpreters and devices, LM Studio, and the list of plugins, which the cloud profile puts back itself. Your vast.ai key stays on your computer too, and so does a ChatGPT subscription connection: connect it again on the machine, or use your OpenAI key. A key you type only on a machine stays on that machine.
 
-While LDS runs on your computer, anyone who controls the machine, its host included, can ask it for such a link to any LoRA or checkpoint your Civitai key can download. For Hugging Face, LDS answers only for the gated files it installs itself.
+Anyone who controls the machine, its host included, can read the keys copied there while the machine exists: they stay on its disk while it is stopped, and **Destroy** erases them with it. While LDS runs on your computer, such a person can also ask it for a temporary link, valid for an hour, to any LoRA or checkpoint your Civitai key can download; for Hugging Face, LDS answers only for the gated files it installs itself. The machine checks every downloaded file against the SHA-256 that Civitai or Hugging Face publishes.
 
 ## Access and security
 
@@ -71,7 +71,7 @@ While LDS runs on your computer, anyone who controls the machine, its host inclu
 - The machine's LDS listens only on the machine itself. Every published port, and every Cloudflare link of the machine's Instance Portal, asks for the instance's access token. **Open LDS Cloud** carries it, then a cookie keeps you signed in.
 - Do not share the link **Open LDS Cloud** opens: it carries that token. Anyone with it reaches your studio, its API keys and the GPU you pay for.
 - LDS pins the machine's certificate the first time it checks that the machine's LDS answers, then requires the same one.
-- API keys you enter in the machine's LDS stay on the machine and are erased with it.
+- API keys copied from your computer, or entered in the machine's LDS, stay on the machine and are erased with it when you destroy it.
 
 ## Limits
 
