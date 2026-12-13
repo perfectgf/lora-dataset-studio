@@ -90,6 +90,12 @@ export const WHATS_NEW = [
     to: '/studio',
   },
   {
+    id: '2026-12-13-drop-image-prompt', date: '2026-12-13',
+    title: 'Drop a picture on the Studio prompt to reuse its prompt',
+    blurb: 'Drag a Studio result, or a PNG from ComfyUI, A1111 or Forge, onto the prompt field: the prompt that made it fills in, and Undo gives your text back. The image is read on your machine.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-07-plugin-access', date: '2026-12-07',
     title: 'Manage plugins with your LDS session',
     blurb: 'Install and update plugins without a separate administrator token, including over your local network or through Docker. Plugin changes use the same access controls as the rest of LDS.',

@@ -6,6 +6,7 @@ import DatasetCaptionControl from './DatasetCaptionControl';
 import EnhancePromptButton from './EnhancePromptButton';
 import CivitaiBrowserButton from './CivitaiBrowserButton';
 import { MemberPreviewButton } from '../../patreon/MemberPreviews.jsx';
+import usePromptImageDrop, { PromptDropNote } from './usePromptImageDrop';
 
 // Test prompt field: textarea, reset-to-default, Enhance, Describe and recent prompts, extracted
 // unchanged from LoraTestStudio.jsx. value is effectivePrompt, placeholder is d.prompt, and
@@ -27,6 +28,8 @@ export default function PromptField({ value, placeholder, onChange, onReset, isC
       && !window.confirm('Replace the current test prompt with the described one?')) return;
     onChange(text);
   };
+  // Drop an image on the field: the prompt that made it, with Undo beside the label.
+  const imageDrop = usePromptImageDrop(value, onChange);
   const applyCaption = (text) => {
     if (value && value.trim()
       && !window.confirm('Replace the current test prompt with a random caption drawn from your locked source?')) return;
@@ -45,6 +48,7 @@ export default function PromptField({ value, placeholder, onChange, onReset, isC
               Trigger word
             </label>
           )}
+          <PromptDropNote drop={imageDrop} />
         </div>
         <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
           <DatasetCaptionControl onCaption={applyCaption} />
@@ -78,7 +82,7 @@ export default function PromptField({ value, placeholder, onChange, onReset, isC
           )}
         </p>
       )}
-      <textarea
+      <textarea {...imageDrop.fieldProps}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         rows={5}

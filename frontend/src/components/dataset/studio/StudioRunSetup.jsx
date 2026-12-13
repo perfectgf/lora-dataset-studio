@@ -20,6 +20,7 @@ import { MemberPreviewButton } from '../../patreon/MemberPreviews.jsx';
 import { cellCount } from './loraStack';
 import { launchText as batchLaunchText } from './promptBatch';
 import { heavyRunConfirm, heavyRunNotice, runCost } from './runCost';
+import usePromptImageDrop, { PromptDropNote } from './usePromptImageDrop';
 
 export default function StudioRunSetup({
   selectionCount, strengths, onToggleStrength, baseOnly = false,
@@ -71,6 +72,8 @@ export default function StudioRunSetup({
       && !window.confirm('Replace the current prompt with the described one?')) return;
     onPrompt(text);
   };
+  // Drop an image on the prompt: the prompt that made it, with Undo beside the label.
+  const imageDrop = usePromptImageDrop(prompt, onPrompt);
   const applyCaption = (text) => {
     if (prompt && prompt.trim()
       && !window.confirm('Replace the current prompt with a random caption drawn from your locked source?')) return;
@@ -126,6 +129,7 @@ export default function StudioRunSetup({
                 Trigger word
               </label>
             )}
+            <PromptDropNote drop={imageDrop} />
           </div>
           <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
             <DatasetCaptionControl onCaption={applyCaption} />
@@ -140,7 +144,7 @@ export default function StudioRunSetup({
           <MemberPreviewButton placement="studio.prompt" />
           </div>
         </div>
-        <textarea id="studio-run-prompt" value={prompt} onChange={(e) => onPrompt(e.target.value)} rows={5}
+        <textarea id="studio-run-prompt" {...imageDrop.fieldProps} value={prompt} onChange={(e) => onPrompt(e.target.value)} rows={5}
           placeholder={baseOnly ? 'Describe the image to generate…' : "Leave empty for the LoRA's default prompt…"}
           className="rounded-lg border border-border bg-app/60 px-2.5 py-1.5 text-content text-sm resize-y min-h-[7rem]" />
       </div>

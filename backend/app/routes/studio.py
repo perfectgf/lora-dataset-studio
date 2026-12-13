@@ -314,6 +314,37 @@ def studio_describe_image():
     return jsonify({'ok': True, 'prompt': prompt})
 
 
+@bp.post('/image-prompt')
+def studio_image_prompt():
+    """The prompt that made a dropped image (services/image_prompt.py), read locally.
+
+    Multipart `image`: a file from disk, whose name may match an LDS generation.
+    JSON `{dataset_id, filename}`: a Studio image dragged from this page.
+    200 with `prompt: null` when the image carries no prompt · 400 = nothing usable
+    attached · 404 = unknown dataset."""
+    from werkzeug.utils import safe_join
+    from ..services import image_prompt
+    from ..services.dataset_storage import dataset_path
+    upload = request.files.get('image')
+    if upload is not None:
+        data = upload.read()
+        if not data:
+            return jsonify({'error': 'no image provided'}), 400
+        return jsonify(image_prompt.prompt_for_upload(upload.filename, data))
+    d = request.get_json(silent=True) or {}
+    filename = d.get('filename')
+    try:
+        dataset_id = int(d.get('dataset_id'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'no image provided'}), 400
+    if not isinstance(filename, str) or not filename or '/' in filename or '\\' in filename:
+        return jsonify({'error': 'invalid filename'}), 400
+    if not fds.get_dataset(LOCAL_USER, dataset_id):
+        return jsonify({'error': 'not found'}), 404
+    path = safe_join(str(dataset_path(dataset_id)), filename)
+    return jsonify(image_prompt.prompt_for_dataset_file(dataset_id, filename, path))
+
+
 @bp.post('/enhance-prompt')
 def studio_enhance_prompt():
     """Enrich the typed test prompt with a local Ollama text model — the captioning
