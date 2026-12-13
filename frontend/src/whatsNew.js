@@ -84,10 +84,21 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-13-zzz-ideogram-4-6-studio', date: '2026-12-13',
+    title: '🔤 Ideogram 4.6 in the LDS Studio, with LoRAs and inpainting',
+    blurb: "Choose Ideogram 4.6 as the model family to make type-heavy images whose words come out spelled right, or to change one thing in a picture while the rest stays as it was. It runs locally in ComfyUI. Text to image and Edit image start on the official settings: the magic prompt rewrites your prompt into the caption Ideogram 4.6 reads (As typed samples your text exactly), 12 Euler steps at 2 MP, and every sampling setting stays at hand. Edit image takes several reference images and a snapback pass that restores the pixels you did not ask to change. Paint a mask and Inpaint regenerates that area only: every pixel outside it stays exactly as it was, and Force sets how much of the area changes. Ideogram 4 LoRAs from Civitai load from models/loras/ideogram46, always on or tested like any checkpoint, and their trigger words reach the caption even through the magic prompt. Each result keeps the caption it was sampled from, ready to copy. Prepare it once from the LDS Studio: the INT8 build for 24 GB cards downloads after you accept its license on Hugging Face, and a BF16 build for 80 GB cards is optional. It needs ComfyUI 0.48.0 or newer.",
+    to: '/studio',
+  },
+  {
     id: '2026-12-13-zz-studio-missing-krea-files', date: '2026-12-13',
     title: 'The Studio says how to install missing Krea 2 files',
     blurb: 'When a Krea 2 Turbo test is missing its model, text encoder or VAE, the Studio now shows where Setup installs each file and links to Setup, which downloads them for you. Before, it only asked you to place the files yourself, and named a path Setup does not use.',
     to: '/studio',
+  },
+  {
+    id: '2026-12-13-zz-repair-selection-tools', date: '2026-12-13',
+    title: 'Draw the ✦ Repair zone with a lasso, a polygon, a rectangle or an ellipse',
+    blurb: 'In ✦ Repair, the brush now has selection tools beside it: trace a lasso, click the corners of a polygon, or drag a rectangle or an ellipse (hold Shift for a square or a circle), and the shape fills the area to repaint. With Erase on, a shape removes from it instead. The Photoshop shortcuts work: B brush, L lasso, Shift+L polygonal lasso, M rectangle, Shift+M ellipse, E eraser, [ and ] brush size, and Esc drops the polygon you are drawing.',
   },
   {
     id: '2026-12-13-zz-plugin-removal-deletes-models', date: '2026-12-13',
@@ -108,6 +119,12 @@ export const WHATS_NEW = [
     to: '/setup',
   },
   {
+    id: '2026-12-13-z-studio-more-formats', date: '2026-12-13',
+    title: 'Nine more image formats in the Studio',
+    blurb: 'Test your LoRAs in 5:4, 4:5, 3:2, 2:3, 16:10, 10:16, 21:9, 9:20 and 2:1 too, from More formats beside the usual five, or as format axes. Each model family gets sizes it can render, and the size shown is the size generated, SDXL included. Qwen-Image 2.1 tests no longer fail on sizes off its 32-pixel grid.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-13-training-refusal-reason', date: '2026-12-13',
     title: 'A training that cannot start says why, right under the button',
     blurb: 'When Train the LoRA is refused, the reason now stays under the button instead of a passing message: pictures without captions, a base model that is not there, a disk that is too full, a trainer to update. The questions of the launch check are asked once, and Start anyway answers them.',
@@ -116,6 +133,12 @@ export const WHATS_NEW = [
     id: '2026-12-13-training-crash-cause', date: '2026-12-13',
     title: 'A local training that crashes names its cause',
     blurb: 'When a local run dies, LDS reads its log and names what happened, such as the GPU or the system running out of memory, a full disk, a refused or broken model download, or a missing package, with the phase the run had reached. The crash stays on screen until your next launch instead of disappearing after an hour.',
+  },
+  {
+    id: '2026-12-13-drop-image-prompt', date: '2026-12-13',
+    title: 'Drop a picture on the Studio prompt to reuse its prompt',
+    blurb: 'Drag a Studio result, or a PNG from ComfyUI, A1111 or Forge, onto the prompt field: the prompt that made it fills in, and Undo gives your text back. The image is read on your machine.',
+    to: '/studio',
   },
   {
     id: '2026-12-08-lds-cloud', date: '2026-12-08',

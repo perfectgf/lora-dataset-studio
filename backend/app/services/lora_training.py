@@ -616,6 +616,8 @@ def _loras_root():
 _FAMILY_SUBDIR = {'zimage': 'z image', 'sdxl': 'sdxl', 'krea': 'krea',
                   'flux': 'flux', 'flux2klein': 'flux2klein', 'anima': 'anima',
                   'qwenimage21': 'qwenimage21'}
+# Families whose LoRAs the Studio applies but LDS does not train: their pool folder.
+_STUDIO_LORA_SUBDIR = {'ideogram46': 'ideogram46'}
 
 
 def _lora_dest_dir_zimage():
@@ -651,7 +653,8 @@ def _lora_family_dirs(fam: str) -> list[str]:
     under `<base>/models/loras` — still on disk, still loadable by ComfyUI, but
     gone from the "IN COMFYUI" list and undeletable from the app."""
     from . import comfy_model_paths
-    sub = _FAMILY_SUBDIR.get((fam or '').lower(), 'z image')
+    key = (fam or '').lower()
+    sub = _FAMILY_SUBDIR.get(key) or _STUDIO_LORA_SUBDIR.get(key, 'z image')
     roots = []
     try:
         roots.append(_loras_root())
@@ -1100,7 +1103,7 @@ def _detect_safetensors_arch(keys) -> str | None:
 # (undetectable → no label; the guarantee is simply absent).
 _LORA_ARCH_LABEL = {'zimage': 'Z-Image', 'sdxl': 'SDXL', 'krea': 'Krea 2',
                     'flux': 'FLUX.1', 'flux2klein': 'FLUX.2 Klein',
-                    'qwenimage21': 'Qwen-Image 2.1'}
+                    'qwenimage21': 'Qwen-Image 2.1', 'ideogram46': 'Ideogram 4.6'}
 # Key-namespace GROUP: two families in the SAME group share the tensor namespace,
 # so a wrong file loads its keys (a version mismatch then fails LOUDLY on a shape
 # error, not silently). Different groups = disjoint names = SILENT drop = the
@@ -1108,7 +1111,7 @@ _LORA_ARCH_LABEL = {'zimage': 'Z-Image', 'sdxl': 'SDXL', 'krea': 'Krea 2',
 # so they're one group (a name-only sniff can't tell them apart anyway).
 _LORA_ARCH_NAMESPACE = {'zimage': 'zimage', 'sdxl': 'sdxl', 'krea': 'krea',
                         'flux': 'flux', 'flux2klein': 'flux', 'anima': 'anima',
-                        'qwenimage21': 'qwenimage21'}
+                        'qwenimage21': 'qwenimage21', 'ideogram46': 'ideogram46'}
 
 
 def _family_from_base_model_version(value) -> str | None:
@@ -1122,6 +1125,8 @@ def _family_from_base_model_version(value) -> str | None:
         return None
     if v == 'qwen_image_2':
         return 'qwenimage21'
+    if v.startswith('ideogram'):        # ai-toolkit's Ideogram 4 LoRAs: 'ideogram4'
+        return 'ideogram46'
     if 'anima' in v:                     # AnimaModel.get_base_model_version() → 'anima'
         return 'anima'
     if v.startswith(('flux2_klein', 'flux2klein')):
@@ -1148,6 +1153,13 @@ _KOHYA_SD_UNET_KEY = re.compile(
     r'|down_blocks|mid_block|up_blocks)_')
 # Krea 2's blocks in that kohya form: lora_unet_blocks_N_attn_{wk,wq,gate}.
 _KOHYA_KREA_KEY = re.compile(r'^lora_unet_blocks_\d+_attn_(?:wk|wq|gate)\b')
+
+
+# Ideogram 4 (4.0 and 4.6 share their layer names): `layers.N.attention.o` and the
+# lowercase `layers.N.adaln_modulation`, in the AI Toolkit or the kohya form. Z-Image,
+# whose keys also start with 'diffusion_model.layers.', names them `attention.to_out`
+# or `attention.out` and `adaLN_modulation`.
+_IDEOGRAM_LORA_KEY = re.compile(r'(?:^|[._])layers[._]\d+[._](?:attention[._]o|adaln_modulation)(?:[._]|$)')
 
 
 def _lora_arch_from_keys(keys) -> str | None:
@@ -1187,6 +1199,8 @@ def _lora_arch_from_keys(keys) -> str | None:
                                  or has('.attn.gate'))) \
             or any(_KOHYA_KREA_KEY.match(k) for k in kohya_unet):
         return 'krea'
+    if any(_IDEOGRAM_LORA_KEY.search(k) for k in keys):
+        return 'ideogram46'
     # Anima BEFORE the generic zimage 'layers.' check. Its signature keys off the
     # Cosmos-specific tensor names so it can never match a Krea block (which uses
     # .attn.wk/wq/gate and has no llm_adapter / self_attn.q_proj / adaln_modulation).

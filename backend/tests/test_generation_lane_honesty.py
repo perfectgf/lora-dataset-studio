@@ -20,16 +20,17 @@ from app.services import lora_test_studio as studio
 
 
 def _lora_generation_families():
-    """Generation families that also train here. The others (MOSS-Image on a
-    build without its training lane) render from their base model only: there is
-    no LoRA of theirs to see or to pick."""
+    """Generation families whose LoRAs the Studio sees: the ones that train here,
+    and Ideogram 4.6, whose LoRAs are applied but never trained here. The others
+    (MOSS-Image on a build without its training lane) render from their base model
+    only: there is no LoRA of theirs to see or to pick."""
     from app.services.face_dataset_service import TRAIN_TYPES
-    return set(studio.GENERATION_FAMILIES) & set(TRAIN_TYPES)
+    return set(studio.GENERATION_FAMILIES) & (set(TRAIN_TYPES) | {'ideogram46'})
 
 
 def test_generation_families_are_a_subset_of_visible_families():
     """You cannot generate with a LoRA of a family the studio cannot even see."""
-    assert _lora_generation_families() <= set(studio.FAMILIES)
+    assert _lora_generation_families() <= set(studio.LORA_POOL_FAMILIES)
 
 
 def test_every_generation_family_has_a_workflow_on_disk():

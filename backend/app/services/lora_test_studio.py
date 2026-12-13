@@ -150,22 +150,41 @@ def _comfy_output_dir():
 
 
 # Test aspect ratios at about one megapixel, in multiples of 64; framing can affect LoRA appearance.
+# Keys are persisted on cells (LoraTestImage.aspect): add formats, never rename one.
 TEST_ASPECTS = {
+    '9:20': (640, 1408),
     '9:16': (832, 1216),
+    '10:16': (768, 1216),
+    '2:3':  (768, 1152),
     '3:4':  (896, 1152),
+    '4:5':  (832, 1024),
     '1:1':  (1024, 1024),
+    '5:4':  (1024, 832),
     '4:3':  (1152, 896),
+    '3:2':  (1152, 768),
+    '16:10': (1216, 768),
     '16:9': (1216, 832),
+    '2:1':  (1408, 704),
+    '21:9': (1472, 640),
 }
 # SDXL uses the same ratios with the long side capped at 1024. Z-Image's
 # 1216-pixel long-side buckets can distort SDXL merges/DMD checkpoints.
 # Keep dimensions in multiples of 64.
 TEST_ASPECTS_SDXL = {
+    '9:20': (448, 1024),
     '9:16': (576, 1024),
+    '10:16': (640, 1024),
+    '2:3':  (704, 1024),
     '3:4':  (768, 1024),
+    '4:5':  (832, 1024),
     '1:1':  (1024, 1024),
+    '5:4':  (1024, 832),
     '4:3':  (1024, 768),
+    '3:2':  (1024, 704),
+    '16:10': (1024, 640),
     '16:9': (1024, 576),
+    '2:1':  (1024, 512),
+    '21:9': (1024, 448),
 }
 # Studio formats -> Generate aspectRatio values (mirrors
 # react-frontend/src/components/dataset/studio/constants.js:ASPECT_TO_GENERATE).
@@ -177,11 +196,18 @@ _MODE_LABEL_BY_FAMILY = {**FAMILY_LABELS, 'krea': 'Krea 2 Turbo', 'moss': 'MOSS-
 DEFAULT_ASPECT = '9:16'
 # Resolution tiers match resolution.py/_TIERS; None preserves the legacy fixed dimensions.
 RESOLUTION_TIERS = ('fast', 'standard', 'hq', 'max')
-# Map the five Studio ratios to compute_tier_dims names such as square and landscape.
+# Map the Studio ratios to compute_tier_dims names such as square and landscape.
 _ASPECT_TO_TIER_RATIO = {
     '1:1': 'square', '4:3': 'landscape', '3:4': 'portrait',
     '16:9': 'widescreen', '9:16': 'tall',
+    '5:4': 'classic', '4:5': 'classictall', '3:2': 'photo', '2:3': 'phototall',
+    '16:10': 'screen', '10:16': 'screentall', '21:9': 'ultrawide', '9:20': 'phone',
+    '2:1': 'panorama',
 }
+# A family whose latent grid is coarser than the shared 16 px: build_trained_image_workflow
+# refuses Qwen-Image 2.1 sizes off its 32 px grid. Published in generation_capabilities so
+# ResolutionSelector shows the same size.
+_SIZE_MULTIPLE = {'qwenimage21': 32}
 
 
 def _aspect_dims(aspect, train_type=None, resolution_tier=None, resolution_multiplier=1.0):
@@ -192,12 +218,16 @@ def _aspect_dims(aspect, train_type=None, resolution_tier=None, resolution_multi
     does not affect them. SDXL tier output caps its long side at 1024*multiplier
     in multiples of 64, avoiding dimensions that distort SDXL merges/DMD models.
     MOSS-Image stops at the 4 MP its authors document (moss_capped_dims; the frontend's
-    ResolutionSelector shows the same size)."""
+    ResolutionSelector shows the same size). Qwen-Image 2.1 snaps to its 32 px grid."""
+    if (train_type or '').lower() == 'ideogram46':
+        from ..utils.trained_image_workflows import ideogram_dims
+        return ideogram_dims(aspect, resolution_tier, resolution_multiplier)
     if resolution_tier in RESOLUTION_TIERS:
         named = _ASPECT_TO_TIER_RATIO.get(aspect)
         if named:
             from ..utils.resolution import clamp_multiplier, compute_tier_dims
-            w, h = compute_tier_dims(named, resolution_tier, resolution_multiplier)
+            w, h = compute_tier_dims(named, resolution_tier, resolution_multiplier,
+                                     multiple=_SIZE_MULTIPLE.get((train_type or '').lower(), 16))
             if (train_type or '').lower() == 'moss':
                 from ..utils.trained_image_workflows import moss_capped_dims
                 return moss_capped_dims(w, h)
@@ -551,13 +581,17 @@ def _prompt_with_triggers(prompt, trigger_words):
 # this. Missing families previously caused deployed Klein files to be searched
 # in the Z-Image folder and incorrectly reported as undeployed (issue #52).
 FAMILIES = ('zimage', 'sdxl', 'krea', 'flux', 'flux2klein', 'anima', 'qwenimage21')
+# Every family whose LoRA pool the Studio reads: the trainable ones, then Ideogram 4.6,
+# whose LoRAs (loras/ideogram46) are tested and applied but never trained here.
+LORA_POOL_FAMILIES = FAMILIES + ('ideogram46',)
 
 # Distinguish families whose LoRAs can be discovered from families the Studio
 # can generate with. Generation requires a complete workflow, settings adapter
 # and base allowlist. Conflating these lists exposed an unusable Klein Generate
 # choice that silently failed through the Z-Image path (issue #53).
 TRAINED_IMAGE_FAMILIES = ('flux', 'anima', 'qwenimage21')
-MANAGED_IMAGE_FAMILIES = TRAINED_IMAGE_FAMILIES + ('moss',)
+# Ideogram 4.6 generates and edits with its own workspace (ideogram_studio).
+MANAGED_IMAGE_FAMILIES = TRAINED_IMAGE_FAMILIES + ('moss', 'ideogram46')
 GENERATION_FAMILIES = ('zimage', 'sdxl', 'krea', 'flux2klein') + MANAGED_IMAGE_FAMILIES
 
 
@@ -572,6 +606,14 @@ def studio_family_defaults(family):
     return {'cfg': DEFAULT_CFG, 'steps': DEFAULT_STEPS}
 
 
+def _ideogram_run_options(user_id, family, value):
+    """An Ideogram 4.6 launch's checked options (ideogram_studio.normalize_options)."""
+    if family != 'ideogram46':
+        return None
+    from . import ideogram_studio
+    return ideogram_studio.normalize_options(value, user_id)
+
+
 def generation_capabilities(family):
     caps = {'negative_prompt': family in ('zimage', 'anima', 'qwenimage21', 'moss', 'krea')}
     if family == 'krea':
@@ -582,11 +624,20 @@ def generation_capabilities(family):
     if family == 'moss':
         from ..utils.trained_image_workflows import MOSS_MAX_PIXELS
         caps['max_pixels'] = MOSS_MAX_PIXELS
+    if family == 'ideogram46':
+        # Its own workspace carries the 4.6 sampling; BasicGuider has no CFG or negative.
+        caps.update({'fixed_cfg': 1.0, 'ideogram': True})
+    if family in _SIZE_MULTIPLE:
+        caps['size_multiple'] = _SIZE_MULTIPLE[family]
     return caps
 
 
 def family_base_models(family):
     """Family-specific filenames for every launch, replay and winning preset."""
+    if family == 'ideogram46':
+        from . import ideogram_studio
+        from .trained_image_models import list_family_models
+        return ideogram_studio.complete_builds([m['filename'] for m in list_family_models(family)])
     if family == 'sdxl':
         return [m['filename'] for m in list_sdxl_base_models()]
     if family == 'krea':
@@ -657,7 +708,7 @@ def _pool_for_family(family: str) -> list[dict]:
         return get_krea_loras()
     if f == 'zimage':
         return get_zimage_loras()
-    if f in FAMILIES:
+    if f in LORA_POOL_FAMILIES:
         return get_family_loras(f)
     return []
 
@@ -780,7 +831,7 @@ def _known_checkpoints(ds, family=None) -> set:
     if family:
         return {c['filename'] for c in list_test_checkpoints(ds, family)}
     out = set()
-    for fam in FAMILIES:
+    for fam in LORA_POOL_FAMILIES:
         out |= {c['filename'] for c in list_test_checkpoints(ds, fam)}
     return out
 
@@ -792,7 +843,7 @@ def available_families(ds) -> list[dict]:
     appear in multiple families. Only expose families with a complete generation
     path in this selector; other deployed families remain discoverable elsewhere."""
     out = []
-    for fam in FAMILIES:
+    for fam in LORA_POOL_FAMILIES:
         if not can_generate_with(fam):
             continue
         n = len(list_test_checkpoints(ds, fam))
@@ -1808,13 +1859,58 @@ def _target_node_classes():
     return fetch_object_info_classes()
 
 
+def _ideogram_triggers(checkpoint, trigger_word, extra_loras):
+    """The triggers a cell's prompt carries, head first, each spelled as its LoRA
+    learned it: the very words _inject_triggers puts in front of the prompt."""
+    if trigger_word is None:
+        return []
+    typed = [trigger_word] if isinstance(trigger_word, str) else list(trigger_word)
+    owners = {}
+    for entry in extra_loras or ():
+        if isinstance(entry, dict) and entry.get('trigger') and entry.get('filename'):
+            owners.setdefault(entry['trigger'], entry['filename'])
+    learned = [_learned_trigger(checkpoint if i == 0 else owners.get(t), t) for i, t in enumerate(typed)]
+    return list(dict.fromkeys(t.strip() for t in learned if isinstance(t, str) and t.strip()))
+
+
+def _ideogram_cell_workflow(user_id, z_model, prompt, seed, width, height, value, filename_prefix, *,
+                            typed_prompt=None, loras=(), allowed_loras=(), triggers=()):
+    """One Ideogram 4.6 cell: its build, with the tested LoRA and the stacked ones.
+
+    Text to image samples the panel's canvas; an edit samples its source on the
+    32-pixel grid (ideogram_studio.staged_pictures). A caption the same request
+    already sampled is replayed as is instead of running the magic prompt again.
+    `prompt` carries the LoRA triggers (_inject_triggers) and `triggers` lists them:
+    the caption the encoder reads keeps every one, whatever the magic prompt wrote.
+    The replay key reads `typed_prompt`, the prompt as the cell stores it."""
+    from . import ideogram_studio as ideo
+    from .trained_image_models import resolve_family_assets
+    from ..utils.trained_image_workflows import build_ideogram46_workflow
+    options = ideo.normalize_options(value, user_id)
+    if z_model and z_model not in family_base_models('ideogram46'):
+        raise ValueError('The selected Ideogram 4.6 build is unavailable: choose an installed build')
+    staged = ideo.staged_pictures(user_id, options) if options['mode'] == 'edit' else {}
+    if staged:
+        width, height = staged['width'], staged['height']
+    typed_prompt = prompt if typed_prompt is None else typed_prompt
+    return build_ideogram46_workflow(
+        assets=resolve_family_assets('ideogram46', z_model or None), prompt=prompt, seed=seed,
+        width=width, height=height, options=options, images=staged.get('images', ()),
+        snapback_reference=staged.get('snapback_reference'), mask=staged.get('mask'),
+        source_size=staged.get('source_size'),
+        caption=ideo.replay_caption(options, typed_prompt, seed, width, height),
+        loras=loras, allowed_loras=allowed_loras, triggers=triggers,
+        filename_prefix=filename_prefix)
+
+
 def _build_cell_workflow(user_id, checkpoint, strength, prompt, seed, z_model,
                          allowed_loras, width=TEST_WIDTH, height=TEST_HEIGHT,
                          cfg=None, steps=None, steps2=None, dataset_id=None, train_type='zimage',
                          extra_loras=None, negative=None, sampler=None,
                          scheduler=None, weight_dtype=None,
                          detail_amount=None, trigger_word=None, available_classes=None,
-                         sampler_preset=None, hires_scale=None, hires_denoise=None):
+                         sampler_preset=None, hires_scale=None, hires_denoise=None,
+                         ideogram_options=None):
     """Load the ZTurbo (Z-Image) / HQ (SDXL) / Krea workflow and configure a cell.
     `extra_loras` are always-on style/utility LoRAs applied to this cell alongside
     the tested checkpoint, outside the batch axis. Raise ValueError if the
@@ -1840,11 +1936,21 @@ def _build_cell_workflow(user_id, checkpoint, strength, prompt, seed, z_model,
             raise ValueError('base-model run family does not match its saved settings')
         checkpoint = None
         trigger_word = None
+    typed_prompt = prompt
     prompt = _inject_triggers(prompt, checkpoint, trigger_word, extra_loras)
     ds_tag = f"d{dataset_id}_" if dataset_id is not None else ""
     fname = f"{user_id}_{ds_tag}LoraTest_{uuid.uuid4().hex[:8]}"
     extra_loras = extra_loras or []
     family = (train_type or 'zimage').lower()
+    if family == 'ideogram46':
+        # The tested checkpoint at the cell's strength, then the stacked LoRAs, on the
+        # diffusion model; what loads is ComfyUI's call, as for every family.
+        return _ideogram_cell_workflow(
+            user_id, z_model, prompt, seed, width, height, ideogram_options, fname,
+            typed_prompt=typed_prompt,
+            loras=([{'filename': checkpoint, 'strength': strength}] if checkpoint else []) + list(extra_loras),
+            allowed_loras=set(allowed_loras or ()) | {e['filename'] for e in extra_loras},
+            triggers=_ideogram_triggers(checkpoint, trigger_word, extra_loras))
     if family in MANAGED_IMAGE_FAMILIES:
         from ..utils.trained_image_workflows import build_trained_image_workflow
         from .trained_image_models import resolve_family_assets
@@ -2460,6 +2566,9 @@ def preflight_family(family, workflows):
     available = fetch_object_info_classes()
     if available is not None and all_classes:
         missing_nodes = sorted(c for c in all_classes if not _node_class_present(c, available))
+        if 'Ideogram4Scheduler' in all_classes and family == 'ideogram46':
+            from .ideogram_studio import missing_update_nodes
+            missing_nodes = sorted(set(missing_nodes) | set(missing_update_nodes(available)))
     if missing_files or invalid_files or missing_nodes:
         raise StudioAssetsMissing(family, missing_files, missing_nodes, invalid_files)
 
@@ -2594,7 +2703,8 @@ def studio_missing_node_hints(nodes):
 
 
 def _preflight_run(user_id, run_family, checkpoint, bases, allowed, prompt, seed,
-                   dataset_id, trigger_word, sampler_preset=None):
+                   dataset_id, trigger_word, sampler_preset=None, ideogram_options=None,
+                   extra_loras=None):
     """Build a representative cell workflow for `run_family` (one per distinct base
     in `bases`) and run `preflight_family` on it. Raises StudioAssetsMissing when
     the target ComfyUI can't run the grid. A representative build that itself fails
@@ -2621,7 +2731,9 @@ def _preflight_run(user_id, run_family, checkpoint, bases, allowed, prompt, seed
             wfs.append(_build_cell_workflow(
                 user_id, checkpoint, 1.0, prompt or '', seed or 1, base, allowed,
                 dataset_id=dataset_id, train_type=run_family, trigger_word=trigger_word,
-                sampler_preset=sampler_preset))
+                sampler_preset=sampler_preset,
+                **({'ideogram_options': ideogram_options} if ideogram_options else {}),
+                **({'extra_loras': extra_loras} if extra_loras else {})))
         except Exception as e:  # noqa: BLE001 — a bad representative build ≠ a missing asset
             if _base_model_family(checkpoint) or run_family in MANAGED_IMAGE_FAMILIES:
                 raise
@@ -2885,6 +2997,8 @@ def _shared_cell(r) -> dict:
     cell = ct.gallery_image(r)
     if not r.filename:
         cell['url'] = None   # pending/failed: no file, no misleading URL
+    from .ideogram_studio import read_options as read_ideogram_options
+    cell['ideogram_options'] = read_ideogram_options(getattr(r, 'ideogram_options', None))
     return cell
 
 
@@ -3009,6 +3123,8 @@ class StudioGenSettings:
     # Trigger word checkbox: False prevents prefixing the dataset trigger.
     # None/True preserves the historical injection during graph construction.
     inject_trigger: object = None
+    # Ideogram 4.6 workspace options (ideogram_studio.normalize_options).
+    ideogram_options: object = None
 
     @classmethod
     def from_payload(cls, d):
@@ -3042,7 +3158,8 @@ class StudioGenSettings:
             hires_denoise=d.get('hires_denoise'),
             finish_sharpen=d.get('finish_sharpen'),
             finish_grain=d.get('finish_grain'),
-            inject_trigger=d.get('inject_trigger'))
+            inject_trigger=d.get('inject_trigger'),
+            ideogram_options=d.get('ideogram_options'))
 
 
 def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
@@ -3118,6 +3235,9 @@ def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
     if len(fams) > 1:
         raise ValueError('a test run cannot mix multiple families (ZIT/SDXL/Krea)')
     run_family = (next(iter(fams), None) or family or getattr(ds, 'train_type', None) or 'zimage').lower()
+    ideogram_options = _ideogram_run_options(user_id, run_family, settings.ideogram_options)
+    if ideogram_options:
+        steps_list, cfgs = [ideogram_options['steps']], [1.0]
 
     allowed = {c['filename'] for c in list_test_checkpoints(ds, run_family)}
     guests = [c for c in cps_in if c not in allowed]
@@ -3151,6 +3271,7 @@ def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
         init_image=init_image, denoise=denoise,
         hires_scale=hires_scale, hires_denoise=hires_denoise,
         finish_sharpen=finish_sharpen, finish_grain=finish_grain)
+    knobs['ideogram_options'] = json.dumps(ideogram_options) if ideogram_options else None
 
     cells = build_matrix(checkpoints, strengths, aspects, cfgs, steps_list, steps2_list,
                          family=run_family)
@@ -3192,7 +3313,7 @@ def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
     _preflight_run(user_id, run_family, cells[0][0], valid_models, allowed,
                    prompt, seeds[0], dataset_id,
                    ds.trigger_word if inject_trigger else None,
-                   sampler_preset=knobs['sampler_preset'])
+                   sampler_preset=knobs['sampler_preset'], ideogram_options=knobs['ideogram_options'])
 
     # Read target ComfyUI classes once for the grid. Builders resolve
     # NODE_CLASS_ALIASES to actual registered names; None on a failed probe
@@ -3234,6 +3355,7 @@ def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
                                 extra_loras=cell_extra_json,
                                 negative=knobs['negative'], sampler=knobs['sampler'],
                                 sampler_preset=knobs['sampler_preset'],
+                                ideogram_options=knobs.get('ideogram_options'),
                                 scheduler=knobs['scheduler'], weight_dtype=knobs['weight_dtype'],
                                 detail_amount=knobs['detail_amount'],
                                 resolution_tier=knobs['resolution_tier'],
@@ -3258,6 +3380,7 @@ def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
                                              train_type=run_family, extra_loras=wf_extra,
                                              negative=knobs['negative'], sampler=knobs['sampler'],
                                              sampler_preset=knobs['sampler_preset'],
+                                             ideogram_options=knobs.get('ideogram_options'),
                                              scheduler=knobs['scheduler'], weight_dtype=knobs['weight_dtype'],
                                              detail_amount=knobs['detail_amount'],
                                              hires_scale=knobs['hires_scale'],
@@ -3476,7 +3599,8 @@ def _cmp_cell_knobs(run_type, batch_loras,
 
 
 def _cmp_preflight(user_id, run_type, selections, externals, valid_models,
-                   prompt_axis, seeds, inject_trigger=True, sampler_preset=None):
+                   prompt_axis, seeds, inject_trigger=True, sampler_preset=None,
+                   ideogram_options=None):
     """Run preflights: log every checkpoint (externals included) whose header
     reads as another family than the run's — never a refusal — then try the
     family workflow on the first valid selection, which raises one actionable
@@ -3517,7 +3641,7 @@ def _cmp_preflight(user_id, run_type, selections, externals, valid_models,
                            seeds[0], _sel.get('dataset_id'),
                            (getattr(_pf_ds, 'trigger_word', None)
                             if inject_trigger else None),
-                           sampler_preset=sampler_preset)
+                           sampler_preset=sampler_preset, ideogram_options=ideogram_options)
             break
     return _dataset_and_checkpoints
 
@@ -3653,6 +3777,7 @@ def _cmp_enqueue_cells(user_id, cell_plan, members, _dataset_and_checkpoints,
                                 extra_loras=cell_extra_json,
                                 negative=knobs['negative'], sampler=knobs['sampler'],
                                 sampler_preset=knobs['sampler_preset'],
+                                ideogram_options=knobs.get('ideogram_options'),
                                 scheduler=knobs['scheduler'], weight_dtype=knobs['weight_dtype'],
                                 detail_amount=knobs['detail_amount'],
                                 resolution_tier=knobs['resolution_tier'],
@@ -3676,6 +3801,7 @@ def _cmp_enqueue_cells(user_id, cell_plan, members, _dataset_and_checkpoints,
                                      train_type=run_type, extra_loras=wf_extra,
                                      negative=knobs['negative'], sampler=knobs['sampler'],
                                      sampler_preset=knobs['sampler_preset'],
+                                     ideogram_options=knobs.get('ideogram_options'),
                                      scheduler=knobs['scheduler'], weight_dtype=knobs['weight_dtype'],
                                      detail_amount=knobs['detail_amount'],
                                      hires_scale=knobs['hires_scale'],
@@ -3747,10 +3873,14 @@ def create_comparison_run(user_id, selections, strengths, settings=None, *,
     # Trigger word checkbox follows create_run: False means the raw prompt.
     inject_trigger = base_family is None and settings.inject_trigger is not False
     run_type, models = _cmp_resolve_run_family(selections, base_family)
+    ideogram_options = _ideogram_run_options(user_id, run_type, settings.ideogram_options)
+    if ideogram_options:
+        steps_list, cfgs = [ideogram_options['steps']], [1.0]
     valid_models, seed, count, seeds, prompt_axis = _cmp_seed_and_prompts(
         models, z_model, z_models, seed, count, prompt, prompts, family=run_type)
     if base_family is not None:
-        if combine or permanent_loras or batch_loras or external_loras:
+        # Ideogram 4.6's base model takes the always-on LoRAs of its workspace panel.
+        if combine or external_loras or ((permanent_loras or batch_loras) and run_type != 'ideogram46'):
             raise ValueError('base-model generation does not accept LoRA settings')
         if not all(prompt_axis):
             raise ValueError('enter a prompt or select a prompt batch for base-model generation')
@@ -3764,12 +3894,17 @@ def create_comparison_run(user_id, selections, strengths, settings=None, *,
         denoise, sampler_preset=sampler_preset,
         hires_scale=hires_scale, hires_denoise=hires_denoise,
         finish_sharpen=finish_sharpen, finish_grain=finish_grain)
+    knobs['ideogram_options'] = json.dumps(ideogram_options) if ideogram_options else None
 
     if base_family is not None:
         checkpoint = f'base-model-only/{run_type}'
+        utility_loras = extra_loras + [item for item in batch_axis if item]
+        if utility_loras:
+            _preflight_checkpoint_arch(run_type, [item['filename'] for item in utility_loras])
         _preflight_run(user_id, run_type, checkpoint, valid_models, set(),
                        prompt_axis[0], seeds[0], None, None,
-                       sampler_preset=knobs['sampler_preset'])
+                       sampler_preset=knobs['sampler_preset'], ideogram_options=knobs['ideogram_options'],
+                       extra_loras=utility_loras)
         dataset = _base_model_dataset(user_id, run_type)
         selections = [{'dataset_id': dataset.id, 'checkpoint': checkpoint}]
         def _dataset_and_checkpoints(did):
@@ -3778,7 +3913,7 @@ def create_comparison_run(user_id, selections, strengths, settings=None, *,
         _dataset_and_checkpoints = _cmp_preflight(
             user_id, run_type, selections, externals, valid_models,
             prompt_axis, seeds, inject_trigger=inject_trigger,
-            sampler_preset=knobs['sampler_preset'])
+            sampler_preset=knobs['sampler_preset'], ideogram_options=knobs['ideogram_options'])
 
     # Read target ComfyUI classes once per run (see create_run) and resolve
     # NODE_CLASS_ALIASES to the actual registered names.
@@ -4071,7 +4206,8 @@ def resume_run(user_id, dataset_id=None, run_id=None) -> dict:
                                                                 + _stack_trigs
                                                                 if _stack_trigs
                                                                 else getattr(cell_ds, 'trigger_word', None))),
-                                            available_classes=available_classes)
+                                            available_classes=available_classes,
+                                            ideogram_options=getattr(img, 'ideogram_options', None))
             if cell_family in MANAGED_IMAGE_FAMILIES:
                 preflight_family(cell_family, [workflow])
             job_id = _enqueue_cell(user_id, img.dataset_id, workflow, prompt,
@@ -4187,6 +4323,38 @@ def _finish_test_image(img, dst):
                          getattr(img, 'id', None))
 
 
+def _keep_ideogram_caption(img, job_id):
+    """Keep on an Ideogram 4.6 row the caption its magic prompt really wrote.
+
+    Read from the finished job's ComfyUI history (the PreviewAny the graph adds).
+    The result tile shows it, and a replay of the same request samples it as is
+    (ideogram_studio.replay_caption). Best effort: a missing history only means the
+    replay runs the magic prompt again; a replayed caption is already on the row."""
+    if not getattr(img, 'ideogram_options', None):
+        return
+    from . import ideogram_studio as ideo
+    try:
+        options = ideo.read_options(img.ideogram_options)
+        if not options or not options.get('magic_prompt'):
+            return
+        queue_row = ImageGenerationQueue.query.filter_by(job_id=job_id).first()
+        prompt_id = getattr(queue_row, 'comfyui_prompt_id', None)
+        if not prompt_id:
+            return
+        from ..utils.comfyui import get_comfyui_history_probe
+        history = getattr(get_comfyui_history_probe(prompt_id), 'history', None) or {}
+        caption = ideo.caption_from_history(history.get(prompt_id))
+        if not caption:
+            return
+        width, height = _aspect_dims(img.aspect, 'ideogram46', img.resolution_tier,
+                                     img.resolution_multiplier)
+        options['caption'] = caption
+        options['caption_for'] = ideo.fingerprint(options, img.prompt, img.seed, width, height)
+        img.ideogram_options = json.dumps(options)
+    except Exception:
+        logger.warning('lora-test link: could not keep the Ideogram caption of row %s', img.id, exc_info=True)
+
+
 def link_completed_test_image(job_id, filename, failed=False, reason=None):
     """Attach a finished studio job to its LoraTestImage row.
 
@@ -4257,6 +4425,7 @@ def link_completed_test_image(job_id, filename, failed=False, reason=None):
         # finish). Off by default; see _finish_test_image for which rows get what.
         if img.status == 'done':
             _finish_test_image(img, dst)
+            _keep_ideogram_caption(img, job_id)
     db.session.commit()
 
 
@@ -5306,7 +5475,7 @@ def studio_payload(user_id, dataset_id, family=None) -> dict | None:
         'base_note': base_note,
         'aspects': list(TEST_ASPECTS.keys()),
         'default_aspect': DEFAULT_ASPECT,
-        'cfg_choices': [1.0] if eff == 'flux2klein' else CFG_CHOICES,
+        'cfg_choices': [1.0] if eff in ('flux2klein', 'ideogram46') else CFG_CHOICES,
         'default_cfg': default_cfg,
         'steps_choices': STEPS_CHOICES, 'default_steps': default_steps,
         # Per-BASE-MODEL cfg/steps, keyed by the same `value` as `z_models` (bobba84,

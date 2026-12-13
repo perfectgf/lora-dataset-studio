@@ -11,7 +11,9 @@ https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_qwen_i
 """
 from __future__ import annotations
 
+import json
 import math
+import re
 
 
 def _asset(kind, filename, repo_id, repo_file=None, *, alternatives=(), label=None):
@@ -74,6 +76,28 @@ ASSET_SPECS = {
                       'Comfy-Org/Qwen-Image-2.1',
                       'vae/qwen_image_2.1_vae_bf16.safetensors', label='Qwen-Image 2.1 RGBA VAE'),
     },
+    # Ideogram 4.6 Dev, the files of ComfyUI's two official templates
+    # (image_ideogram_4_6_text_to_image / image_ideogram_4_6_image_edit): the INT8
+    # build for a 24 GB card. Its two own files sit in a gated repository (accept
+    # the licence once, then the user's HF_TOKEN). The text encoder is the very file
+    # Qwen-Image 2.1 loads and the VAE the one MOSS-Image loads: an installed copy is
+    # reused, never fetched twice. The BF16 pair is optional (ideogram_studio).
+    'ideogram46': {
+        'diffusion_model': _asset('diffusion_models', 'ideogram_4.6_int8_convrot.safetensors',
+                                 'ideogram-ai/Ideogram-4.6-dev-Comfy',
+                                 'diffusion_models/ideogram_4.6_int8_convrot.safetensors',
+                                 alternatives=('ideogram_4.6_bf16.safetensors',),
+                                 label='Ideogram 4.6 INT8'),
+        'text_encoder': _asset('text_encoders', 'qwen3vl_8b_int8_convrot.safetensors',
+                              'Comfy-Org/Qwen3-VL', 'text_encoders/qwen3vl_8b_int8_convrot.safetensors',
+                              label='Qwen3-VL 8B INT8'),
+        'magic_prompt': _asset('loras', 'qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors',
+                              'ideogram-ai/Ideogram-4.6-dev-Comfy',
+                              'loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors',
+                              label='Ideogram 4.6 magic prompt adapter'),
+        'vae': _asset('vae', 'flux2-vae.safetensors', 'Comfy-Org/MOSS-Image',
+                      'vae/flux2-vae.safetensors', label='FLUX.2 VAE'),
+    },
 }
 
 # Remote sizes from the publishers' Hugging Face tree API. These prevent the
@@ -86,17 +110,27 @@ _ASSET_BYTES = {
               'vae': 253806246},
     'qwenimage21': {'diffusion_model': 7256783064, 'text_encoder': 9350798360,
                     'vae': 675509688},
+    'ideogram46': {'diffusion_model': 9588217306, 'text_encoder': 9350798360,
+                   'magic_prompt': 840052936, 'vae': 336211292},
 }
 for _fam, _slots in _ASSET_BYTES.items():
     for _slot, _size in _slots.items():
         ASSET_SPECS[_fam][_slot]['size_bytes'] = _size
         ASSET_SPECS[_fam][_slot]['min_free_gb'] = math.ceil(_size / 1024**3) + 1
+for _slot in ('diffusion_model', 'magic_prompt'):
+    # Its own gated files, at their exact published sizes: a refused or truncated
+    # download never takes the file's place. The shared text encoder and VAE keep the
+    # expectations of the families that already write those very paths.
+    ASSET_SPECS['ideogram46'][_slot]['gated'] = True
+    ASSET_SPECS['ideogram46'][_slot]['expected_bytes'] = ASSET_SPECS['ideogram46'][_slot]['size_bytes']
 
 DEFAULTS = {
     'moss': {'steps': 50, 'cfg': 3.0, 'sampler': 'euler', 'scheduler': 'sgm_uniform'},
     'flux': {'steps': 20, 'cfg': 3.5, 'sampler': 'euler', 'scheduler': 'simple'},
     'anima': {'steps': 30, 'cfg': 4.0, 'sampler': 'euler', 'scheduler': 'simple'},
     'qwenimage21': {'steps': 25, 'cfg': 1.0, 'sampler': 'euler', 'scheduler': 'simple'},
+    # The official 4.6 profile; BasicGuider has no CFG, 1.0 only fills the shared column.
+    'ideogram46': {'steps': 12, 'cfg': 1.0, 'sampler': 'euler', 'scheduler': 'simple'},
 }
 
 # MOSS-Image extrapolates "from 0.25M (512×512) to 4M (2K)" pixels (OpenMOSS user guide):
@@ -113,7 +147,20 @@ REQUIRED_NODES = {
              'ModelSamplingFlux', 'EmptySD3LatentImage'),
     'anima': (*_COMMON_NODES, 'CLIPLoader', 'CLIPTextEncode', 'EmptyLatentImage'),
     'qwenimage21': (*_COMMON_NODES, 'CLIPLoader', 'TextEncodeQwenImage21', 'EmptyLatentImage'),
+    # Built-in ComfyUI nodes; Ideogram46MagicPrompt, Ideogram46Snapback and the
+    # scheduler's `alpha` input arrived in ComfyUI 0.48.0.
+    'ideogram46': ('UNETLoader', 'CLIPLoader', 'VAELoader', 'LoraLoader', 'Ideogram46MagicPrompt',
+                   'PreviewAny', 'CLIPTextEncode', 'KSamplerSelect', 'RandomNoise', 'BasicGuider',
+                   'Ideogram4Scheduler', 'EmptyFlux2LatentImage', 'SamplerCustomAdvanced',
+                   'VAEDecode', 'SaveImage', 'LoadImage', 'LoadImageMask', 'ReferenceMultiLatent',
+                   'Ideogram46Snapback', 'LoraLoaderModelOnly', 'RegexReplace', 'VAEEncode',
+                   'SetLatentNoiseMask', 'SplitSigmasDenoise', 'ImageScale', 'GrowMask', 'ImageBlur',
+                   'MaskComposite', 'ImageCompositeMasked'),
 }
+# What the preflight reports when ComfyUI has Ideogram4Scheduler without the `alpha`
+# input of the 4.6 profile (ComfyUI before 0.48.0): an update, like a missing built-in node.
+IDEOGRAM_SCHEDULER_ALPHA = 'Ideogram4Scheduler alpha input (ComfyUI 0.48.0 or newer)'
+IDEOGRAM_MIN_COMFYUI = '0.48.0'
 
 
 def _family(family):
@@ -307,3 +354,267 @@ def build_trained_image_workflow(
         if missing:
             raise ValueError('Update ComfyUI: missing generation nodes: ' + ', '.join(missing))
     return workflow
+
+
+# --- Ideogram 4.6 -------------------------------------------------------------
+# The graphs of ComfyUI's two official templates (Comfy-Org/workflow_templates,
+# image_ideogram_4_6_text_to_image.json and image_ideogram_4_6_image_edit.json),
+# written in API format with LDS's sizes and files:
+#   * the Qwen3-VL text encoder WITHOUT a LoRA encodes the caption; the magic prompt
+#     LoRA (strength_model 0, strength_clip 1) only feeds Ideogram46MagicPrompt;
+#   * no CFG and no negative: BasicGuider, euler, Ideogram4Scheduler (12 steps,
+#     mu 1.25, std 2.25, alpha 0.25) and SamplerCustomAdvanced;
+#   * an edit passes the source, then the references, in the same order to
+#     ReferenceMultiLatent (with its VAE: without one, references are ignored in
+#     silence) and to the magic prompt; Ideogram46Snapback gets the source alone.
+# LDS sizes every picture on the 32-pixel grid itself (Lanczos) before it reaches
+# ComfyUI, which the edit template asks for ("Resize every image to the 32 pixel grid
+# first"), so ReferenceMultiLatent keeps those sizes and the Snapback compares a
+# result drawn on the grid of its own reference.
+IDEOGRAM_FAMILY = 'ideogram46'
+IDEOGRAM_CAPTION_NODE = 'ideogram_caption'
+IDEOGRAM_TIER_PIXELS = {'fast': 1 * 1024**2, 'standard': 2 * 1024**2,
+                        'hq': 3 * 1024**2, 'max': 4 * 1024**2}
+# The scheduler's and the latent's own bounds (Ideogram4Scheduler: 256 to 8192).
+IDEOGRAM_MAX_SIDE = 8192
+IDEOGRAM_MIN_SCHEDULER_SIDE = 256
+
+
+def _ideogram_ratio(aspect):
+    """(w, h) of a Studio format written 'W:H'; square for anything else."""
+    match = re.fullmatch(r'(\d{1,3}):(\d{1,3})', str(aspect or ''))
+    if match and int(match[1]) and int(match[2]):
+        return int(match[1]), int(match[2])
+    return 1, 1
+
+
+def ideogram_dims(aspect='1:1', tier='standard', multiplier=1.0):
+    """A text-to-image canvas: the Studio ratio at the tier's megapixels (1 MP =
+    1024², like ComfyUI's Resolution Selector), on the nearest 32-pixel multiple."""
+    from .resolution import clamp_multiplier
+    rw, rh = _ideogram_ratio(aspect)
+    pixels = (IDEOGRAM_TIER_PIXELS.get(tier, IDEOGRAM_TIER_PIXELS['standard'])
+              * clamp_multiplier(multiplier) ** 2)
+    height = math.sqrt(pixels * rh / rw)
+    width = height * rw / rh
+    # Rounded exactly as Resolution Selector rounds (Python's round, like the template).
+    return tuple(min(IDEOGRAM_MAX_SIDE, max(32, round(v / 32) * 32)) for v in (width, height))
+
+
+def ideogram_grid_size(width, height, megapixels=None):
+    """The size a picture takes on the 32-pixel grid: its own size floored to the
+    grid ('keep resolution', which Ideogram46Snapback resizes back to the source),
+    or `megapixels` with its proportions (ReferenceMultiLatent's 'resize')."""
+    if width <= 0 or height <= 0:
+        raise ValueError('Ideogram 4.6 picture has no size')
+    if megapixels is not None:
+        scale = math.sqrt(float(megapixels) * 1024 * 1024 / (width * height))
+        width, height = width * scale, height * scale
+        cap = min(1.0, IDEOGRAM_MAX_SIDE / width, IDEOGRAM_MAX_SIDE / height)
+        return tuple(max(32, int(math.floor(v * cap / 32 + 0.5)) * 32) for v in (width, height))
+    return tuple(min(IDEOGRAM_MAX_SIDE // 32 * 32, max(32, int(v) // 32 * 32)) for v in (width, height))
+
+
+def _ideogram_inpaint(graph, edited, edited_name, source_name, source_size, sampled_size):
+    """Paste an inpaint's render on its source, through the mask, with a fade inside it.
+
+    The sampler already held the source's latents outside the mask (SetLatentNoiseMask,
+    so KSamplerX0Inpaint puts the noised source back there after every step), with the
+    clean source as the model's reference. The decoded picture, scaled to the source's
+    size, goes back through the mask eroded then blurred and multiplied by the mask
+    itself: exactly 0 outside it, so every pixel there keeps the source's value, and a
+    soft edge inside it. Returns the link to save."""
+    destination = edited
+    if source_name and str(source_name) != str(edited_name):
+        graph['inpaint_source'] = {'class_type': 'LoadImage', 'inputs': {'image': str(source_name)}}
+        destination = ['inpaint_source', 0]
+    width, height = (int(side) for side in source_size)
+    render = ['decode', 0]
+    if (width, height) != tuple(int(side) for side in sampled_size):
+        graph['inpaint_scale'] = {'class_type': 'ImageScale', 'inputs': {
+            'image': render, 'upscale_method': 'lanczos', 'width': width, 'height': height,
+            'crop': 'disabled'}}
+        render = ['inpaint_scale', 0]
+    fade = max(2, min(31, round(min(width, height) / 128)))
+    graph['inpaint_inner'] = {'class_type': 'GrowMask', 'inputs': {
+        'mask': ['inpaint_mask', 0], 'expand': -fade, 'tapered_corners': True}}
+    graph['inpaint_soft'] = {'class_type': 'ImageBlur', 'inputs': {
+        'image': ['inpaint_inner', 0], 'blur_radius': fade, 'sigma': min(10.0, max(0.1, fade / 2))}}
+    graph['inpaint_alpha'] = {'class_type': 'MaskComposite', 'inputs': {
+        'destination': ['inpaint_soft', 0], 'source': ['inpaint_mask', 0], 'x': 0, 'y': 0,
+        'operation': 'multiply'}}
+    graph['inpaint_paste'] = {'class_type': 'ImageCompositeMasked', 'inputs': {
+        'destination': destination, 'source': render, 'x': 0, 'y': 0, 'resize_source': False,
+        'mask': ['inpaint_alpha', 0]}}
+    return ['inpaint_paste', 0]
+
+
+def ideogram_trigger_guard(trigger):
+    """(pattern, replacement) that put `trigger` in a caption that lacks it.
+
+    Read with re.sub(pattern, replacement, caption, count=1, flags=re.IGNORECASE),
+    as ComfyUI's RegexReplace node reads them. A caption already holding the trigger
+    as a whole word stays as it is. Otherwise the trigger opens the caption's
+    high-level description (or instruction, for an edit) inside the magic prompt's
+    JSON, or the whole text when there is no such field."""
+    word = r'(?<![0-9A-Za-z])' + re.escape(trigger) + r'(?![0-9A-Za-z])'
+    pattern = (r'^(?![\s\S]*?' + word + r')'
+               r'((?:[\s\S]*?"high_level_(?:description|instruction)"\s*:\s*")?)')
+    spelled = json.dumps(trigger, ensure_ascii=False)[1:-1].replace('\\', '\\\\')
+    return pattern, r'\g<1>' + spelled + ', '
+
+
+def ensure_ideogram_triggers(caption, triggers):
+    """`caption` with every trigger in it, as the graph's RegexReplace nodes make it."""
+    text = str(caption)
+    for trigger in reversed(list(triggers or ())):
+        pattern, replacement = ideogram_trigger_guard(trigger)
+        text = re.sub(pattern, replacement, text, count=1, flags=re.IGNORECASE)
+    return text
+
+
+def build_ideogram46_workflow(*, assets, prompt, seed, width, height, options,
+                              images=(), snapback_reference=None, mask=None,
+                              caption=None, loras=(), allowed_loras=(), triggers=(), source_size=None,
+                              filename_prefix='LDS'):
+    """One Ideogram 4.6 cell, text to image or image edit.
+
+    `assets` holds the server-resolved file names (diffusion_model, text_encoder,
+    magic_prompt, vae). `options` is ideogram_studio.normalize_options(). `images`
+    are staged ComfyUI input names already on the 32-pixel grid, the picture being
+    edited first; `snapback_reference` is the staged source the Snapback restores
+    from, `mask` a staged white-on-black picture of the areas that always keep the
+    edit. `caption` replays the caption a finished picture used: the magic prompt
+    does not run again and that exact text is sampled.
+    `loras` ([{filename, strength}], each in `allowed_loras`) load on the diffusion
+    model in order, after the build (LoraLoaderModelOnly); the magic prompt adapter
+    stays alone on the text encoder branch. An inpaint (an edit with Inpaint on and
+    a `mask`, staged `source_size` big like `snapback_reference`) is described at
+    _ideogram_inpaint. `triggers` are the LoRA trigger words
+    the prompt carries: one RegexReplace per trigger puts back in the caption every
+    trigger the magic prompt dropped, before it is shown, kept and encoded.
+    (width, height) is the sampled size: the canvas, or the edit's grid size."""
+    unet = _safe_name(assets.get('diffusion_model'), 'Ideogram 4.6 model')
+    text_encoder = _safe_name(assets.get('text_encoder'), 'Ideogram 4.6 text encoder')
+    vae = _safe_name(assets.get('vae'), 'Ideogram 4.6 VAE')
+    edit = options['mode'] == 'edit'
+    if edit and not images:
+        raise ValueError('Import the image to edit')
+    width, height = int(width), int(height)
+    seed = int(seed) % 2**64
+    if not isinstance(loras, (list, tuple)):
+        raise ValueError('LoRAs must be a list')
+    triggers = [str(t).strip() for t in (triggers or ()) if str(t or '').strip()]
+    graph = {
+        'unet': {'class_type': 'UNETLoader', 'inputs': {'unet_name': unet, 'weight_dtype': 'default'}},
+        'clip': {'class_type': 'CLIPLoader', 'inputs': {
+            'clip_name': text_encoder, 'type': 'ideogram4', 'device': 'default'}},
+        'vae': {'class_type': 'VAELoader', 'inputs': {'vae_name': vae}},
+    }
+    model = ['unet', 0]
+    for index, item in enumerate(loras):
+        if not isinstance(item, dict):
+            raise ValueError('Invalid LoRA selection')
+        name = _safe_name(item.get('filename'), 'LoRA')
+        if name not in (allowed_loras or ()):
+            raise ValueError('Unknown LoRA for Ideogram 4.6')
+        key = f'lora_{index}'
+        graph[key] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {
+            'model': model, 'lora_name': name,
+            'strength_model': _number(item.get('strength'), 1.0, -2.0, 6.0, 'LoRA strength')}}
+        model = [key, 0]
+    pictures = []
+    for index, name in enumerate(images if edit else ()):
+        key = f'image_{index + 1}'
+        graph[key] = {'class_type': 'LoadImage', 'inputs': {'image': str(name)}}
+        pictures.append([key, 0])
+    if caption is not None:
+        text = ensure_ideogram_triggers(caption, triggers)
+    elif options['magic_prompt']:
+        graph['magic_prompt_lora'] = {'class_type': 'LoraLoader', 'inputs': {
+            'model': ['unet', 0], 'clip': ['clip', 0],
+            'lora_name': _safe_name(assets.get('magic_prompt'), 'Ideogram 4.6 magic prompt adapter'),
+            'strength_model': 0.0, 'strength_clip': 1.0}}
+        rewrite = {'clip': ['magic_prompt_lora', 1], 'prompt': str(prompt or ''),
+                   'width': width, 'height': height,
+                   'seed': (seed if options.get('mp_seed') is None else int(options['mp_seed'])) % 2**64,
+                   'max_length': options['max_length'], 'temperature': options['temperature'],
+                   'top_k': options['top_k'], 'top_p': options['top_p']}
+        for index, link in enumerate(pictures, 1):
+            rewrite[f'images.image{index}'] = link
+        graph['magic_prompt'] = {'class_type': 'Ideogram46MagicPrompt', 'inputs': rewrite}
+        written = ['magic_prompt', 0]
+        # Last trigger first: each one opens the description, so they read in order.
+        for index, trigger in enumerate(reversed(triggers)):
+            pattern, replacement = ideogram_trigger_guard(trigger)
+            key = f'magic_prompt_trigger_{index}'
+            graph[key] = {'class_type': 'RegexReplace', 'inputs': {
+                'string': written, 'regex_pattern': pattern, 'replace': replacement,
+                'case_insensitive': True, 'multiline': False, 'dotall': False, 'count': 1}}
+            written = [key, 0]
+        # The caption the model really reads, kept by the Studio when the job finishes.
+        graph[IDEOGRAM_CAPTION_NODE] = {'class_type': 'PreviewAny', 'inputs': {'source': written}}
+        text = [IDEOGRAM_CAPTION_NODE, 0]
+    else:
+        text = str(prompt or '')
+    graph['encode'] = {'class_type': 'CLIPTextEncode', 'inputs': {'text': text, 'clip': ['clip', 0]}}
+    conditioning, latent = ['encode', 0], None
+    if edit:
+        reference = {'positive': ['encode', 0], 'vae': ['vae', 0], 'resolution': 'keep resolution'}
+        for index, link in enumerate(pictures):
+            reference[f'images.image{index}'] = link
+        graph['reference'] = {'class_type': 'ReferenceMultiLatent', 'inputs': reference}
+        conditioning, latent = ['reference', 0], ['reference', 2]
+    else:
+        graph['latent'] = {'class_type': 'EmptyFlux2LatentImage', 'inputs': {
+            'width': width, 'height': height, 'batch_size': 1}}
+        latent = ['latent', 0]
+    inpaint = bool(edit and mask and options.get('inpaint'))
+    if inpaint:
+        # The source's own latents, held outside the mask at every step.
+        graph['inpaint_encode'] = {'class_type': 'VAEEncode', 'inputs': {'pixels': pictures[0], 'vae': ['vae', 0]}}
+        graph['inpaint_mask'] = {'class_type': 'LoadImageMask', 'inputs': {'image': str(mask), 'channel': 'red'}}
+        graph['inpaint_latent'] = {'class_type': 'SetLatentNoiseMask', 'inputs': {
+            'samples': ['inpaint_encode', 0], 'mask': ['inpaint_mask', 0]}}
+        latent = ['inpaint_latent', 0]
+    graph['guider'] = {'class_type': 'BasicGuider', 'inputs': {'model': model, 'conditioning': conditioning}}
+    graph['sampler'] = {'class_type': 'KSamplerSelect', 'inputs': {'sampler_name': options['sampler']}}
+    graph['noise'] = {'class_type': 'RandomNoise', 'inputs': {'noise_seed': seed}}
+    graph['sigmas'] = {'class_type': 'Ideogram4Scheduler', 'inputs': {
+        'steps': options['steps'],
+        'width': min(IDEOGRAM_MAX_SIDE, max(IDEOGRAM_MIN_SCHEDULER_SIDE, width)),
+        'height': min(IDEOGRAM_MAX_SIDE, max(IDEOGRAM_MIN_SCHEDULER_SIDE, height)),
+        'mu': options['mu'], 'std': options['std'], 'alpha': options['alpha']}}
+    sigmas = ['sigmas', 0]
+    if inpaint:
+        # Force = the share of the schedule that runs, from the source noised to its
+        # first step; at least one step always runs.
+        steps = options['steps']
+        force = options['denoise'] if round(steps * options['denoise']) >= 1 else 1.0 / steps
+        graph['inpaint_sigmas'] = {'class_type': 'SplitSigmasDenoise', 'inputs': {
+            'sigmas': ['sigmas', 0], 'denoise': force}}
+        sigmas = ['inpaint_sigmas', 1]
+    graph['sample'] = {'class_type': 'SamplerCustomAdvanced', 'inputs': {
+        'noise': ['noise', 0], 'guider': ['guider', 0], 'sampler': ['sampler', 0],
+        'sigmas': sigmas, 'latent_image': latent}}
+    graph['decode'] = {'class_type': 'VAEDecode', 'inputs': {'samples': ['sample', 0], 'vae': ['vae', 0]}}
+    final = ['decode', 0]
+    if inpaint:
+        final = _ideogram_inpaint(graph, pictures[0], images[0], snapback_reference,
+                                  source_size or (width, height), (width, height))
+    elif edit and options['snapback']:
+        source = pictures[0]
+        if snapback_reference and str(snapback_reference) != str(images[0]):
+            graph['snapback_source'] = {'class_type': 'LoadImage', 'inputs': {'image': str(snapback_reference)}}
+            source = ['snapback_source', 0]
+        snap = {'image': ['decode', 0], 'reference': source,
+                'change_threshold': options['change_threshold'], 'blur': options['blur'],
+                'feather': options['feather'], 'shade_match': options['shade_match']}
+        if mask:
+            graph['snapback_mask'] = {'class_type': 'LoadImageMask', 'inputs': {
+                'image': str(mask), 'channel': 'red'}}
+            snap['mask'] = ['snapback_mask', 0]
+        graph['snapback'] = {'class_type': 'Ideogram46Snapback', 'inputs': snap}
+        final = ['snapback', 0]
+    graph['save'] = {'class_type': 'SaveImage', 'inputs': {'images': final, 'filename_prefix': filename_prefix}}
+    return graph

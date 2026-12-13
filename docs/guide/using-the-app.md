@@ -150,6 +150,28 @@ Euler / sgm_uniform, shift 5 and negative-branch skipping at layer 22.
 This integration generates images from text; MOSS LoRA testing and photo editing
 are not exposed.
 
+## Image formats in the Test Studio
+
+The Studio renders 14 image formats. The usual five (9:16, 3:4, 1:1, 4:3, 16:9)
+are one click away; **More formats** lists 9:20, 10:16, 2:3, 4:5, 5:4, 3:2,
+16:10, 2:1 and 21:9. In a single-dataset test, every format is also a format
+axis. Each model family gets sizes it can render: SDXL keeps its long side near
+1024 px (times the resolution multiplier), Qwen-Image 2.1 stays on its 32-pixel
+grid and MOSS-Image stops at 4 MP. The **Resolution** chips show the exact size
+that will be generated.
+
+## Reuse the prompt of an image
+
+To reuse the prompt of a picture, drop it on the Test Studio prompt field. It can
+be a Studio result dragged from the page, an image from the LDS output folders, a
+PNG made by ComfyUI, A1111 or Forge (A1111/Forge JPEG and WebP files work too),
+or a PNG from another tool that writes a plain `prompt` text. An LDS image gives
+back the prompt typed in the Studio, without the trigger word; a ComfyUI image
+gives the text that feeds its sampler's positive input. The new prompt replaces
+the field at once and **Undo** beside the label brings your text back. When the
+image carries no prompt, a short note says so and your prompt stays as it was.
+The image is read on your machine only.
+
 ## The generation queue
 
 Everything that renders locally goes through one queue: your ComfyUI runs a
@@ -269,6 +291,106 @@ It does not read, change or execute any `.bat` file; your existing launcher and
 its settings stay untouched. Once ComfyUI is responding, **Cancel** the paused
 batch and resume it from Studio. That makes the next prompt an explicit choice,
 never an automatic continuation.
+
+## Generate and edit with Ideogram 4.6
+
+In the LDS Studio, choose the **Ideogram 4.6** model family. It runs Ideogram's open 4.6 Dev weights locally
+in ComfyUI. It is built for type-heavy images whose words must be spelled
+correctly, and for edits that change one thing in a picture and leave the rest.
+
+The **Image workspace** offers **Text to image** and **Edit image**. For text,
+put the words to print in quotes, say where they sit, and give hex codes
+instead of color names; two to four large words over a short line work best.
+
+**Magic prompt** is on by default, as in ComfyUI's official templates: the
+Qwen3-VL 8B text encoder, with Ideogram's magic prompt adapter, rewrites your
+prompt into the JSON caption Ideogram 4.6 was trained on. **As typed** samples
+your text exactly, for a literal copy, hex codes or a JSON caption you wrote.
+Each result shows the caption it was sampled from under **Caption used**, with
+**Copy caption**: paste it with As typed to sample the same caption again. The
+rewriter samples too, so the same seed alone does not bring back the same
+picture. **Magic prompt settings** sets its seed (empty follows the image's
+seed), temperature (0 is greedy), top K, top P and maximum length.
+
+**Sampling** starts on the official 4.6 profile: 12 steps, euler, mu 1.25,
+std 2.25 and alpha 0.25, with no CFG and no negative prompt. The seed and the
+number of images come from the launch controls. **Format** sets the Text to
+image size: 1, 2, 3 or 4 MP on a 32-pixel grid. 2 MP is the official size;
+4 MP still keeps type crisp and takes longer.
+
+**Base model** chooses the build: **INT8** fits a 24 GB card, **BF16** suits an
+80 GB card. Only installed builds are listed. The BF16 build is an optional
+download of two files from the workspace's **Model build** section; its
+diffusion model and text encoder always switch together.
+
+The first time, **Prepare Ideogram 4.6 for generation** downloads the missing
+files. The diffusion model and the magic prompt adapter come from Ideogram's
+gated Hugging Face repository: open it once, accept the terms, and set your
+`HF_TOKEN` in Settings → API keys. The Qwen3-VL 8B text encoder of Qwen-Image
+2.1 and the FLUX.2 VAE of MOSS-Image are reused when they are already
+installed. Ideogram 4.6 needs ComfyUI 0.48.0 or newer: the panel names a
+missing node, or the scheduler's missing `alpha` input, until ComfyUI is
+updated. The weights are released under the
+[Ideogram 4.6 non-commercial license](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL).
+
+## Edit with Ideogram 4.6: references, snapback and mask
+
+In **Edit image**, import the picture to edit, drop it on the workspace, or
+pick it **From Gallery**. Add reference images after it and reorder them with
+the arrows; the first image is always the one being edited. The magic prompt
+reads every image, and the model uses them all as references in that order.
+Describe the change, not the whole picture, and say what must not move. One
+change per run works better than three.
+
+**Reference size** keeps each image's size, the official choice, or resizes
+every image to the megapixels you set, keeping its proportions. Images go on
+the 32-pixel grid the model needs. The result follows the image being edited:
+its own size with Keep size, the size you set with Resize. Format does not
+apply to edits.
+
+**Snapback** compares the edit with the original and restores every pixel
+that did not really change, so skin, hair and background stay as they were.
+A pixel counts as changed when its blurred mean color moves by at least the
+**change threshold** (15 of 255); **blur** smooths that comparison, **feather**
+blends the changed areas into the original over that many pixels, and
+**shade match** adjusts the edit's colors to the original around the change.
+Switch Snapback off to keep the whole new render. To change one area only,
+paint a mask: see [Inpaint with Ideogram 4.6](#inpaint-with-ideogram-4-6).
+
+## Inpaint with Ideogram 4.6
+
+In **Edit image**, **Paint mask** opens the repair brush on the image to edit.
+Paint the area to change and describe what goes there. **Inpaint** is on as
+soon as a mask is painted: only the painted area is regenerated, and every
+pixel outside it comes back exactly as it was in the image you imported. The
+model still sees the whole picture, so the new area matches its light,
+perspective and colors, and a short fade inside the mask hides the seam.
+
+**Force** starts at 1: the area is drawn anew from its surroundings, which is
+what adding a new object needs. Lower it to keep the area closer to what it
+was: its layout and colors stay and only details move, and at mid values a
+plain area such as a sky can come back almost unchanged. Snapback is not
+needed while Inpaint is on, since nothing outside the mask moves.
+
+Choose **Snapback mask** instead to edit the whole picture as before, with
+the painted areas always keeping the edit. **Clear** removes the mask.
+
+## Use LoRAs with Ideogram 4.6
+
+Ideogram 4.6 loads LoRAs made for Ideogram 4 (Civitai lists them under the
+**Ideogram 4.0** base model; Ideogram 4.6 keeps its layer names). Put them in
+ComfyUI's `models/loras/ideogram46` folder: the **LoRAs** section under the
+Ideogram workspace lists them, in Text to image and Edit image alike. Tick a
+LoRA to apply it to every image at its strength, or tick ⚖ to render each
+image with and without it.
+
+A LoRA you test as a checkpoint works as in the other families: several
+checkpoints, strength ladders and blends. Its trigger words go in front of
+your prompt, and when the magic prompt rewrites the prompt, LDS puts back in
+the caption every trigger the rewrite dropped, so the LoRA still reads its
+words. A file that reads as another family is labeled, never refused:
+ComfyUI decides what loads. The magic prompt adapter itself stays on the text
+encoder and is never stacked with your LoRAs.
 
 ## Concept datasets (an object or action, not a person)
 
@@ -2131,6 +2253,18 @@ area:
   Right for jewelry, glasses, straps — anything a rectangle would only enclose
   by taking a lot of its surroundings with it. Pixels you did not paint are
   copied from your file either way.
+
+**Selection tools beside the brush.** In 🖌 Brush mode, four shapes fill the
+area in one gesture: the **lasso** (trace around it; it closes when you let go),
+the **polygonal lasso** (click each corner, then click the first point,
+double-click or press Enter to close it), the **rectangle** and the **ellipse**
+(drag; hold Shift for a square or a circle). With **⌫ Erase** on, a shape
+removes from the area instead. What leaves is the same mask as a painted one.
+The Photoshop shortcuts work in Brush mode: **B** brush, **L** lasso,
+**Shift+L** polygonal lasso, **M** rectangle, **Shift+M** ellipse, **E**
+eraser, **[** and **]** brush size. **Esc** drops a polygon you are drawing;
+with nothing in progress it closes the dialog. Keys typed in the description
+field stay in the field.
 
 Both work under a finger, so this is usable from a phone. The brush was
 contributed by OneCodingDude on GitHub.

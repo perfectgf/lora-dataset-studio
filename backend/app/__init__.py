@@ -387,6 +387,7 @@ _SCHEMA_ADDITIONS = (
     # see services/cloud_run_dataset.table_of, the only reader of this value.
     ('cloud_training_run', 'dataset_table', 'VARCHAR(32)'),
     ('lora_test_image', 'error', 'TEXT'),
+    ('lora_test_image', 'ideogram_options', 'TEXT'),
     ('lora_test_image', 'resolution_multiplier', 'REAL'),
     ('lora_test_image', 'sampler_preset', 'VARCHAR(24)'),
     # Per-run Krea hi-res fix and app-side finishing (models.LoraTestImage).

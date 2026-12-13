@@ -11,7 +11,7 @@ never goes dark.
 """
 import base64
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 
 from ..config import LOCAL_USER
 from ..gpu_window import gpu_exclusive_vision_window
@@ -25,6 +25,51 @@ from ._common import (_map_error, _require_comfyui, _require_no_stalled_comfyui,
                       _studio_arch_mismatch_response, _studio_missing_response)
 
 bp = Blueprint('studio', __name__, url_prefix='/api/studio')
+
+
+@bp.get('/ideogram/options')
+def ideogram_options():
+    from ..services import ideogram_studio
+    try:
+        return jsonify(ideogram_studio.capabilities())
+    except Exception as exc:
+        return _map_error(exc)
+
+
+@bp.post('/pictures')
+def studio_picture_import():
+    """Store a picture a Studio workspace edits or reads as a reference."""
+    from ..services import studio_pictures
+    try:
+        image = request.files.get('image')
+        if image is None:
+            raise ValueError('Choose an image to import')
+        result = studio_pictures.import_picture(LOCAL_USER, image.read(studio_pictures.MAX_UPLOAD_BYTES + 1))
+    except Exception as exc:
+        return _map_error(exc)
+    return jsonify(result), 201
+
+
+@bp.get('/pictures/<picture_id>')
+def studio_picture(picture_id):
+    from ..services import studio_pictures
+    try:
+        path = studio_pictures.reference_path(LOCAL_USER, picture_id)
+    except Exception as exc:
+        return _map_error(exc)
+    return send_file(path, mimetype='image/png', conditional=True, max_age=86400)
+
+
+@bp.get('/picture-gallery')
+def studio_picture_gallery():
+    from ..services import studio_pictures
+    try:
+        result = studio_pictures.picture_gallery(
+            LOCAL_USER, lora=request.args.get('lora', ''),
+            before_id=request.args.get('before_id', type=int), limit=request.args.get('limit', 40, type=int))
+    except Exception as exc:
+        return _map_error(exc)
+    return jsonify(result)
 
 
 @bp.get('/families')
@@ -108,6 +153,9 @@ def studio_base_models():
         return jsonify({'error': str(lts._no_generation_lane(kind))}), 400
     axes = _family_axes(kind)
     capabilities = {'generation_capabilities': lts.generation_capabilities(kind)}
+    if kind == 'ideogram46':
+        # Its LoRA pool, for the always-on stack of a base-model run (no dataset payload).
+        capabilities['permanent_loras'] = lts.permanent_lora_candidates(kind)
     if kind == 'sdxl':
         models = lts.list_sdxl_base_models()
         return jsonify({**capabilities, 'models': models, 'axes': axes,
@@ -137,7 +185,9 @@ def studio_base_models():
             defaults[''] = base_defaults
         return jsonify({**capabilities, 'models': out, 'axes': axes, 'base_note': entry['note'],
                         'model_defaults': defaults})
-    out = [{'filename': m or '', 'label': lts._basename(m) if m else 'Default model'}
+    from ..services.ideogram_studio import build_label
+    out = [{'filename': m or '', 'label': (kind == 'ideogram46' and build_label(m))
+            or (lts._basename(m) if m else 'Default model')}
            for m in lts.family_base_models(kind)]
     if kind in lts.MANAGED_IMAGE_FAMILIES:
         from ..services.trained_image_models import generation_readiness
@@ -312,6 +362,37 @@ def studio_describe_image():
     except Exception as e:
         return _map_error(e)
     return jsonify({'ok': True, 'prompt': prompt})
+
+
+@bp.post('/image-prompt')
+def studio_image_prompt():
+    """The prompt that made a dropped image (services/image_prompt.py), read locally.
+
+    Multipart `image`: a file from disk, whose name may match an LDS generation.
+    JSON `{dataset_id, filename}`: a Studio image dragged from this page.
+    200 with `prompt: null` when the image carries no prompt · 400 = nothing usable
+    attached · 404 = unknown dataset."""
+    from werkzeug.utils import safe_join
+    from ..services import image_prompt
+    from ..services.dataset_storage import dataset_path
+    upload = request.files.get('image')
+    if upload is not None:
+        data = upload.read()
+        if not data:
+            return jsonify({'error': 'no image provided'}), 400
+        return jsonify(image_prompt.prompt_for_upload(upload.filename, data))
+    d = request.get_json(silent=True) or {}
+    filename = d.get('filename')
+    try:
+        dataset_id = int(d.get('dataset_id'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'no image provided'}), 400
+    if not isinstance(filename, str) or not filename or '/' in filename or '\\' in filename:
+        return jsonify({'error': 'invalid filename'}), 400
+    if not fds.get_dataset(LOCAL_USER, dataset_id):
+        return jsonify({'error': 'not found'}), 404
+    path = safe_join(str(dataset_path(dataset_id)), filename)
+    return jsonify(image_prompt.prompt_for_dataset_file(dataset_id, filename, path))
 
 
 @bp.post('/enhance-prompt')

@@ -873,6 +873,9 @@ class LoraTestImage(db.Model):
     # their rows and read NULL everywhere (see _SCHEMA_ADDITIONS).
     parent_image_id = db.Column(Integer, nullable=True, index=True)
     derivation_kind = db.Column(String(32), nullable=True)
+    # Ideogram 4.6 options (mode, magic prompt, sampling, pictures, Snapback) and the
+    # caption the finished picture sampled, as JSON (ideogram_studio); replays read it.
+    ideogram_options = db.Column(Text, nullable=True)
     # ✨ The knobs the improve pass ACTUALLY ran with, as JSON — written by
     # improve_canvas_image from the very dict handed to the engine, so what is
     # stored can never drift from what executed. Klein only (a restoration

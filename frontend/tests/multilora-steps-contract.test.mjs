@@ -39,8 +39,10 @@ test('the multi-LoRA panel really mounts the pickers — the same component', ()
   // so the three surfaces cannot end up with three different steps ladders.
   assert.match(COMPARISON, /import AxisPickers from '\.\/AxisPickers'/)
   assert.match(COMPARISON, /axisSlot=\{axes \? \(/)
-  assert.match(COMPARISON, /stepsChoices=\{axes\.steps_choices\}/)
-  assert.match(COMPARISON, /cfgChoices=\{axes\.cfg_choices\}/)
+  // Ideogram 4.6 is offered neither ladder: its steps come from its workspace
+  // options (the `runType === 'ideogram46'` line of the request body).
+  assert.match(COMPARISON, /stepsChoices=\{runType === 'ideogram46' \? null : axes\.steps_choices\}/)
+  assert.match(COMPARISON, /cfgChoices=\{runType === 'ideogram46' \? null : axes\.cfg_choices\}/)
   assert.match(SETUP, /\{axisSlot\}/)
 })
 

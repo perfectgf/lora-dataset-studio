@@ -46,6 +46,7 @@ const NO_LORAS = [];
 export default function ComparisonStudio({ selection, baseOnly = false, baseModels = [], axes = null,
   modelDefaults = null, runType = 'zimage', baseNote = null,
   generationCapabilities = null, generationReadiness = null, defaultModel = null, settingsError = null,
+  permanentLoras = null,
   onRefreshModels = null, initialBase = null }) {
   const toast = useToast();
 
@@ -155,6 +156,8 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
   // GLOBAL generation settings, matching Generate, come from StudioGenerationSettings as a
   // snake_case object ready to merge into POST /run (see launch()).
   const [genSettings, setGenSettings] = useState({});
+  // A workspace's blocking problem (Ideogram 4.6: Edit image without its image).
+  const [generationProblem, setGenerationProblem] = useState('');
   const toggleStrength = (s) =>
     setStrengths((cur) => (cur.includes(s) ? cur.filter((v) => v !== s) : [...cur, s].sort((a, b) => a - b)));
 
@@ -212,7 +215,7 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
 
   const combine = !baseOnly && mode === 'combine';
   const combineBlocked = combine ? combineBlocker(selection) : null;
-  const launchBlocked = settingsError || generationReadiness?.config_error || modelError
+  const launchBlocked = settingsError || generationProblem || generationReadiness?.config_error || modelError
     || (generationReadiness?.models_ready === false ? 'Download the required model files to continue.' : null)
     || (generationReadiness?.missing_nodes?.length ? 'Repair the missing ComfyUI nodes to continue.' : null)
     || combineBlocked
@@ -275,6 +278,8 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
         // settings. The route and engine already supported these axes; the missing pieces were the
         // request body and panel controls.
         ...axisPayload({ cfgs: effectiveCfgs, steps: effectiveSteps, steps2: effectiveSteps2 }),
+        // Ideogram 4.6 owns its steps in its workspace (BasicGuider has no CFG).
+        ...(runType === 'ideogram46' ? { steps: [genSettings.ideogram_options?.steps ?? 12] } : {}),
       };
       if (prompt.trim()) body.prompt = prompt.trim();
       // Prompt-batch axis: with nothing checked, omit the key so the request body stays
@@ -406,10 +411,10 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
               <AxisPickers
                 zModels={null} effectiveModels={[]} onToggleModel={() => {}}
                 aspects={null} effectiveAspects={[]} onToggleAspect={() => {}}
-                cfgChoices={axes.cfg_choices} effectiveCfgs={effectiveCfgs}
+                cfgChoices={runType === 'ideogram46' ? null : axes.cfg_choices} effectiveCfgs={effectiveCfgs}
                 onToggleCfg={(v) => setSelCfgs((cur) => toggleAxisValue(effectiveAxis(cur, defaultCfg), v))}
                 defaultCfg={defaultCfg}
-                stepsChoices={axes.steps_choices} effectiveSteps={effectiveSteps}
+                stepsChoices={runType === 'ideogram46' ? null : axes.steps_choices} effectiveSteps={effectiveSteps}
                 onToggleStep={(v) => setSelSteps((cur) => toggleAxisValue(effectiveAxis(cur, defaultSteps), v))}
                 defaultSteps={defaultSteps}
                 steps2Choices={axes.steps2_choices} effectiveSteps2={effectiveSteps2}
@@ -431,9 +436,10 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
           capabilities={generationCapabilities}
           cfgs={effectiveCfgs}
           storagePrefix={`${baseOnly ? 'studioGenBase' : 'studioGenComp'}_${runType}`}
-          permanentLoras={baseOnly ? NO_LORAS : null}
+          permanentLoras={runType === 'ideogram46' ? (permanentLoras || NO_LORAS) : baseOnly ? NO_LORAS : null}
           aspectPicker
           onChange={setGenSettings}
+          onValidityChange={setGenerationProblem}
         />
         {/*
          * A stack has only one tested LoRA, making a one-row LoRA ranking uninformative. Show its

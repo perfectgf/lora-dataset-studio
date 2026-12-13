@@ -1,4 +1,5 @@
 // react-frontend/src/components/dataset/studio/ResultTile.jsx
+import { useState } from 'react';
 /**
  * One image/vote tile for a single generation seed. Batch seeds appear side by side in a cell.
  * Extracted unchanged from old LoraTestStudio renderTile. Parent ResultCell assigns key={cell.id}
@@ -104,6 +105,9 @@ export default function ResultTile({ cell, row, strength, variant, datasetId, on
           {cell.combined_loras.map((e) => ` × ${e.weight}`).join('')}
         </span>
       )}
+      {typeof cell.ideogram_options?.caption === 'string' && cell.ideogram_options.caption.trim() && (
+        <IdeogramCaption caption={cell.ideogram_options.caption} />
+      )}
       {/* Votes only make sense for a finished image — a failed/pending/stopped tile
           has nothing to judge and must not pollute the ranking (P0-b). */}
       {cell.status === 'done' && (
@@ -119,5 +123,24 @@ export default function ResultTile({ cell, row, strength, variant, datasetId, on
         </div>
       )}
     </div>
+  );
+}
+
+/** The JSON caption an Ideogram 4.6 image was really sampled from: it is what replays it. */
+function IdeogramCaption({ caption }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(caption);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* clipboard unavailable: the text stays selectable */ }
+  };
+  return (
+    <details className="w-full text-[0.5625rem] text-content-muted" data-help="studio.ideogram_magic_prompt">
+      <summary className="cursor-pointer">Caption used</summary>
+      <p className="mt-0.5 max-h-24 overflow-y-auto whitespace-pre-wrap break-words select-text">{caption}</p>
+      <button type="button" onClick={copy} className="mt-0.5 underline">{copied ? 'Copied' : 'Copy caption'}</button>
+    </details>
   );
 }

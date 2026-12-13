@@ -17,6 +17,7 @@ import ResolutionSelector from '../../shared/ResolutionSelector';
 import LockableSlider from '../../shared/LockableSlider';
 import ZImageLoraConfig from '../../shared/ZImageLoraConfig';
 import StudioSection from './StudioSection';
+import IdeogramControls from './IdeogramControls';
 import { MemberOptions } from '../../patreon/MemberPreviews.jsx';
 import { showsNegativePrompt } from '../../../utils/studioFamilySettings';
 import {
@@ -54,22 +55,40 @@ const resolveKreaWeightDtype = (versionedValue, legacyValue) => (
 // KREA_WEIGHT_DTYPE_HELPERS_END
 //
 // Studio aspects mirror backend TEST_ASPECTS, with the ratio name ResolutionSelector needs to
-// display ACTUAL generated dimensions.
+// display ACTUAL generated dimensions. The five usual formats stay one click away; `more` ones sit
+// in the More menu (progressive disclosure: 14 choices are too many for one row of buttons).
 const STUDIO_ASPECTS = [
+  { key: '9:20', label: 'Phone', ratio: 'phone', more: true },
   { key: '9:16', label: 'Tall', ratio: 'tall' },
+  { key: '10:16', label: 'Tablet', ratio: 'screentall', more: true },
+  { key: '2:3', label: 'Photo', ratio: 'phototall', more: true },
   { key: '3:4', label: 'Portrait', ratio: 'portrait' },
+  { key: '4:5', label: 'Social', ratio: 'classictall', more: true },
   { key: '1:1', label: 'Square', ratio: 'square' },
+  { key: '5:4', label: 'Classic', ratio: 'classic', more: true },
   { key: '4:3', label: 'Landscape', ratio: 'landscape' },
+  { key: '3:2', label: 'Photo', ratio: 'photo', more: true },
+  { key: '16:10', label: 'Laptop', ratio: 'screen', more: true },
   { key: '16:9', label: 'Wide', ratio: 'widescreen' },
+  { key: '2:1', label: 'Panorama', ratio: 'panorama', more: true },
+  { key: '21:9', label: 'Cinema', ratio: 'ultrawide', more: true },
 ];
+const MORE_ASPECTS = STUDIO_ASPECTS.filter((a) => a.more);
+const isPortrait = (a) => { const [w, h] = a.key.split(':').map(Number); return w < h; };
 
 const basename = (p) => String(p || '').split(/[\\/]/).pop();
 
-export default function StudioGenerationSettings({ family = 'zimage', capabilities = null, cfgs = null, storagePrefix = 'studioGen', permanentLoras = null, aspectPicker = false, onChange }) {
+export default function StudioGenerationSettings({ family = 'zimage', capabilities = null, cfgs = null, storagePrefix = 'studioGen', permanentLoras = null, aspectPicker = false, onChange, onValidityChange }) {
   // `cfgs` = the CFG values the run will use: Krea's negative only acts above CFG 1.
   const hasNegative = showsNegativePrompt(capabilities, family, cfgs);
   const isSdxl = family === 'sdxl';
   const isKrea = family === 'krea';
+  // Ideogram 4.6: its workspace owns the whole recipe; the server says it can run.
+  const isIdeogram = family === 'ideogram46' && !!capabilities?.ideogram;
+  const [ideogramState, setIdeogramState] = useState(null);
+  const ideogramEdit = isIdeogram && ideogramState?.mode === 'edit';
+  const problem = (isIdeogram && ideogramState?.problem) || '';
+  useEffect(() => { onValidityChange?.(problem); }, [problem, onValidityChange]);
 
   // Namespaced localStorage helpers provide lazy initialization and VALUE persistence.
   // LockableSlider persists only its lock, so values are handled here.
@@ -156,6 +175,12 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
   // config.krea_loras. Exclude lora_* trained characters because they are a test AXIS, mirroring
   // backend permanent_lora_candidates.
   const permCandidates = useMemo(() => {
+    // Ideogram 4.6's LoRAs come from its own pool (loras/ideogram46) in either payload.
+    if (isIdeogram) {
+      return (permanentLoras || []).map((l) => ({
+        filename: l.filename, displayName: l.displayName || l.label || basename(l.filename), triggerWord: l.triggerWord,
+      }));
+    }
     if (!isKrea) return [];
     if (permanentLoras != null) {
       return permanentLoras.map((l) => ({
@@ -165,7 +190,7 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
     return (config?.krea_loras || [])
       .filter((l) => !basename(l.filename).toLowerCase().startsWith('lora_'))
       .map((l) => ({ filename: l.filename, displayName: l.displayName || basename(l.filename), triggerWord: l.triggerWord }));
-  }, [isKrea, permanentLoras, config]);
+  }, [isKrea, isIdeogram, permanentLoras, config]);
 
   // Emit normalized snake_case /run settings, OMITTING empty values to preserve backend defaults.
   // onChange should be stable, such as parent setState, to avoid loops; include it in dependencies
@@ -204,13 +229,40 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
       if (alwaysOn.length) s.permanent_loras = alwaysOn;
       if (batched.length) s.batch_loras = batched;
     }
+    if (isIdeogram) {
+      // Same always-on stack as Krea: every cell, or a with/without axis when batched.
+      const alwaysOn = permStack.filter((e) => !e.batch).map(({ filename, strength }) => ({ filename, strength }));
+      const batched = permStack.filter((e) => e.batch).map(({ filename, strength }) => ({ filename, strength }));
+      if (alwaysOn.length) s.permanent_loras = alwaysOn;
+      if (batched.length) s.batch_loras = batched;
+    }
+    if (isIdeogram && ideogramState) {
+      const { problem: _problem, ...ideogramOptions } = ideogramState;
+      s.ideogram_options = ideogramOptions;
+      s.steps = [ideogramOptions.steps];
+    }
     onChange?.(s);
-  }, [hasNegative, isSdxl, isKrea, resolutionTier, resolutionMultiplier, aspectPicker, aspect, negative, detailAmount, sampler, scheduler,
+  }, [hasNegative, isSdxl, isKrea, isIdeogram, ideogramState, resolutionTier, resolutionMultiplier, aspectPicker, aspect, negative, detailAmount, sampler, scheduler,
       weightDtype, permStack, onChange,
       hiresScale, hiresDenoise, hiresDefaults, finishSharpen, finishGrain]);
 
   return (
     <div className="flex flex-col gap-2">
+      {isIdeogram && <IdeogramControls storageKey={k('ideogram_workspace')} onChange={setIdeogramState} />}
+      {isIdeogram && (
+        <StudioSection title="LoRAs" storageKey={k('sec_ideogram_loras')} anchorId="st-ideogram-loras">
+          <div data-help="studio.ideogram_loras">
+            <ZImageLoraConfig
+              loras={permCandidates}
+              onChange={setPermStack}
+              storageKey={k('perm')}
+              label="Ideogram 4.6 LoRAs (every image · ⚖ batch = tested as an axis)"
+              emptyHint="Put Ideogram 4 LoRAs (.safetensors) in ComfyUI's models/loras/ideogram46 folder."
+              batchToggle
+            />
+          </div>
+        </StudioSection>
+      )}
       {/*
        * FORMAT for all families: run SIZE, plus comparison's RATIO. Full Studio keeps ratio as an
        * AxisPickers test axis, so no picker here.
@@ -220,7 +272,7 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
           <>
             <span className="text-content-muted text-[0.625rem] uppercase">Aspect ratio</span>
             <div className="grid grid-cols-5 gap-1.5">
-              {STUDIO_ASPECTS.map((a) => (
+              {STUDIO_ASPECTS.filter((a) => !a.more).map((a) => (
                 <button key={a.key} type="button" onClick={() => setAspect(a.key)}
                   aria-pressed={aspect === a.key}
                   className={`flex flex-col items-center gap-0.5 py-1.5 px-1 rounded-[10px] border transition-all duration-150 ${aspect === a.key
@@ -231,6 +283,24 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
                 </button>
               ))}
             </div>
+            <select value={MORE_ASPECTS.some((a) => a.key === aspect) ? aspect : ''}
+              onChange={(e) => e.target.value && setAspect(e.target.value)}
+              aria-label="More aspect ratios"
+              className={`w-full bg-app/60 border rounded-md px-2 py-1.5 text-[0.8125rem] focus:border-primary focus:outline-none ${MORE_ASPECTS.some((a) => a.key === aspect)
+                ? 'border-primary/70 bg-primary/15 text-white'
+                : 'border-border text-content-muted'}`}>
+              <option value="" disabled hidden>More formats ({MORE_ASPECTS.length})…</option>
+              <optgroup label="Portrait">
+                {MORE_ASPECTS.filter(isPortrait).map((a) => (
+                  <option key={a.key} value={a.key}>{a.key} · {a.label}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Landscape">
+                {MORE_ASPECTS.filter((a) => !isPortrait(a)).map((a) => (
+                  <option key={a.key} value={a.key}>{a.key} · {a.label}</option>
+                ))}
+              </optgroup>
+            </select>
           </>
         )}
         <span className="text-content-muted text-[0.625rem] uppercase">Resolution</span>
@@ -239,10 +309,15 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
             ? (STUDIO_ASPECTS.find((a) => a.key === aspect)?.ratio || 'square')
             : 'square'}
           maxLongSide={family === 'sdxl' ? 1024 : undefined}
-          maxPixels={capabilities?.max_pixels}
+          maxPixels={capabilities?.max_pixels} family={family}
+          multiple={capabilities?.size_multiple}
           multiplier={resolutionMultiplier} onMultiplierChange={setResolutionMultiplier} />
         <span className="normal-case tracking-normal text-[0.625rem] text-content-muted/70 -mt-0.5">
-          {aspectPicker
+          {family === 'ideogram46'
+            ? `Ideogram 4.6 size: 1, 2 (official), 3 or 4 MP on a 32-pixel grid; 4 MP still keeps type crisp. ${ideogramEdit
+              ? 'Edit image does not use this size: the result keeps the size of the image to edit, or the Resize size set in the workspace.'
+              : 'The ratio sets the proportions.'}`
+            : aspectPicker
             ? 'Output size — the ratio above sets the proportions. Standard ≈ 1 MP.'
             : 'Output size (the aspect axis sets the proportions). Standard ≈ 1 MP.'}
         </span>

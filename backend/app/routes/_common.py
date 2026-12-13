@@ -176,7 +176,8 @@ def _require_no_stalled_comfyui():
 
 _STUDIO_FAMILY_LABELS = {'zimage': 'Z-Image', 'sdxl': 'SDXL', 'krea': 'Krea 2 Turbo',
                          'flux': 'FLUX.1', 'flux2klein': 'FLUX.2 Klein',
-                         'anima': 'Anima', 'qwenimage21': 'Qwen-Image 2.1'}
+                         'anima': 'Anima', 'qwenimage21': 'Qwen-Image 2.1',
+                         'ideogram46': 'Ideogram 4.6'}
 
 
 _UNREADABLE_NODE = ('This happens when a model folder is moved or deleted while ComfyUI is '
@@ -257,8 +258,11 @@ def _studio_missing_response(e):
         unreadable = [name for name in e.missing_nodes if node_description_fails(name)]
         absent = [name for name in e.missing_nodes if name not in unreadable]
         node_packs = studio_missing_node_hints(absent)
-        core = set().union(*REQUIRED_NODES.values()) | {'EmptyFlux2LatentImage'}
+        from ..utils.trained_image_workflows import IDEOGRAM_MIN_COMFYUI, IDEOGRAM_SCHEDULER_ALPHA
+        core = set().union(*REQUIRED_NODES.values()) | {'EmptyFlux2LatentImage', IDEOGRAM_SCHEDULER_ALPHA}
         native_missing = [name for name in absent if name in core]
+        if native_missing and e.family == 'ideogram46':
+            msg += f'Ideogram 4.6 needs ComfyUI {IDEOGRAM_MIN_COMFYUI} or newer. '
         if unreadable:
             msg += (f"ComfyUI has {', '.join(unreadable)} but cannot describe "
                     f"{'it' if len(unreadable) == 1 else 'them'}. {_UNREADABLE_NODE} ")
