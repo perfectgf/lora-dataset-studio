@@ -1,6 +1,6 @@
 /**
- * The Ideogram 4.6 snapback mask: paint, on the image being edited, the areas that must
- * always keep the edit. It is the ✦ Repair brush (InpaintBrushEditor), with the same
+ * The Ideogram 4.6 edit mask: paint, on the image being edited, the area to change (the
+ * area to inpaint, or the areas the Snapback always keeps edited). It is the ✦ Repair brush (InpaintBrushEditor), with the same
  * size, erase and clear controls; the painted canvas leaves as a hard white-on-black PNG
  * at the picture's own size (maskPngFromCanvas), stored like the workspace's images.
  */
@@ -29,7 +29,7 @@ export default function IdeogramMaskDialog({ src, onClose, onSaved }) {
   const save = async () => {
     if (busy) return;
     const mask = maskPngFromCanvas(canvasRef.current);
-    if (!mask) { setError('Paint the areas that must keep the edit first.'); return; }
+    if (!mask) { setError('Paint the area to change first.'); return; }
     setBusy(true); setError('');
     try {
       const blob = pngBlob(mask);
@@ -47,11 +47,11 @@ export default function IdeogramMaskDialog({ src, onClose, onSaved }) {
   // Portaled: the Studio's sticky, scrollable aside would clip it and cap its z-index.
   return createPortal(
     <div className="fixed inset-0 z-[9998] flex flex-col bg-black p-3 sm:p-4" role="dialog" aria-modal="true"
-      aria-label="Paint the snapback mask" ref={dialogRef} onClick={(e) => e.stopPropagation()}>
+      aria-label="Paint the edit mask" ref={dialogRef} onClick={(e) => e.stopPropagation()}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold text-white">Snapback mask</span>
+        <span className="text-sm font-semibold text-white">Edit mask</span>
         <span className="text-[0.6875rem] text-white/60">
-          Paint the areas that must always keep the edit. Snapback restores the rest when it did not change.
+          Paint the area to change. With Inpaint, every pixel outside it stays exactly as it was.
         </span>
         <button type="button" onClick={onClose} disabled={busy} aria-label="Close"
           className="ml-auto h-8 w-8 rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-40">×</button>

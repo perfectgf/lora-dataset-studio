@@ -64,3 +64,9 @@
 .ideogram-mask button:hover:not(:disabled) { background: rgb(var(--surface-raised)); }
 .ideogram-first-hint { margin-top: 0; }
 .ideogram-license { display: inline-block; margin-top: 10px; font-size: 10px; color: rgb(var(--content-muted)); text-decoration: underline; }
+.ideogram-mask-use { margin-top: 10px; }
+.ideogram-force { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; font-size: 11px; font-weight: 550; color: rgb(var(--content)); }
+.ideogram-force > span small { display: block; font-size: 9px; font-weight: 400; color: rgb(var(--content-muted)); }
+.ideogram-force-row { display: flex; align-items: center; gap: 10px; }
+.ideogram-force-row input { flex: 1; accent-color: rgb(var(--accent)); }
+.ideogram-force-row output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: rgb(var(--content-muted)); }

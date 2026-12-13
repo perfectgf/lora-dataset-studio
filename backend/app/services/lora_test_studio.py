@@ -1813,6 +1813,7 @@ def _ideogram_cell_workflow(user_id, z_model, prompt, seed, width, height, value
         assets=resolve_family_assets('ideogram46', z_model or None), prompt=prompt, seed=seed,
         width=width, height=height, options=options, images=staged.get('images', ()),
         snapback_reference=staged.get('snapback_reference'), mask=staged.get('mask'),
+        source_size=staged.get('source_size'),
         caption=ideo.replay_caption(options, typed_prompt, seed, width, height),
         loras=loras, allowed_loras=allowed_loras, triggers=triggers,
         filename_prefix=filename_prefix)

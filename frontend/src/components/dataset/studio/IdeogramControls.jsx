@@ -222,31 +222,50 @@ export default function IdeogramControls({ storageKey, onChange }) {
       </div>}
     </div>}
 
-    {edit && <div className="ideo-profile-section" data-help="studio.ideogram_snapback">
+    {edit && <div className="ideo-profile-section" data-help="studio.ideogram_mask">
+      <div className="ideo-section-heading"><span>Mask</span><span>{!state.mask ? 'None'
+        : state.inpaint ? `Inpaint · force ${state.denoise}` : 'Snapback mask'}</span></div>
+      <div className="ideogram-mask">
+        <span>{!state.mask ? 'Optional: paint the area to change.'
+          : state.inpaint ? 'Only the painted area changes; every pixel outside it stays exactly as it was.'
+            : 'The whole picture is edited; painted areas always keep the edit.'}</span>
+        <div>
+          <button type="button" disabled={!source || uploading} onClick={() => setMaskOpen(true)}><Brush size={14} aria-hidden="true" />{state.mask ? 'Repaint mask' : 'Paint mask'}</button>
+          {state.mask && <button type="button" onClick={() => set({ mask: null })}><X size={14} aria-hidden="true" />Clear</button>}
+        </div>
+      </div>
+      {state.mask && <>
+        <div className="ideo-profile-switch ideogram-mask-use" role="group" aria-label="Ideogram 4.6 mask use" data-help="studio.ideogram_inpaint">
+          <button type="button" aria-pressed={state.inpaint} onClick={() => set({ inpaint: true })}><span>Inpaint</span><small>Regenerate the painted area only</small></button>
+          <button type="button" aria-pressed={!state.inpaint} onClick={() => set({ inpaint: false })}><span>Snapback mask</span><small>Edit everything, keep the edit there</small></button>
+        </div>
+        {state.inpaint && <label className="ideogram-force" data-help="studio.ideogram_inpaint">
+          <span>Force<small>1 draws the area anew from its surroundings; lower keeps its layout and changes the details</small></span>
+          <span className="ideogram-force-row">
+            <input type="range" min="0.05" max="1" step="0.05" value={state.denoise}
+              aria-label="Ideogram 4.6 inpaint force" onChange={(e) => set({ denoise: Number(e.target.value) })} />
+            <output>{Number(state.denoise).toFixed(2)}</output>
+          </span>
+        </label>}
+      </>}
+    </div>}
+
+    {edit && !(state.mask && state.inpaint) && <div className="ideo-profile-section" data-help="studio.ideogram_snapback">
       <div className="ideo-section-heading"><span>Snapback</span><span>{state.snapback ? 'On' : 'Off'}</span></div>
       <div className="ideo-profile-switch" role="group" aria-label="Ideogram 4.6 snapback">
         <button type="button" aria-pressed={state.snapback} onClick={() => set({ snapback: true })}><span>On</span><small>Restores untouched pixels</small></button>
         <button type="button" aria-pressed={!state.snapback} onClick={() => set({ snapback: false })}><span>Off</span><small>Keeps the whole new render</small></button>
       </div>
-      {state.snapback && <>
-        <div className="ideogram-fields">
-          {field('change_threshold', 'Change threshold', 0.5, '0–255')}
-          {field('blur', 'Blur', 0.5)}
-          {field('feather', 'Feather', 1, 'pixels')}
-          <label className="ideogram-field ideogram-check">
-            <input type="checkbox" checked={state.shade_match} aria-label="Ideogram 4.6 shade match"
-              onChange={(e) => set({ shade_match: e.target.checked })} />
-            <span>Shade match<small>Match the colors around the change</small></span>
-          </label>
-        </div>
-        <div className="ideogram-mask" data-help="studio.ideogram_mask">
-          <span>{state.mask ? 'Mask painted: those areas always keep the edit.' : 'Optional mask: areas that always keep the edit.'}</span>
-          <div>
-            <button type="button" disabled={!source || uploading} onClick={() => setMaskOpen(true)}><Brush size={14} aria-hidden="true" />{state.mask ? 'Repaint mask' : 'Paint mask'}</button>
-            {state.mask && <button type="button" onClick={() => set({ mask: null })}><X size={14} aria-hidden="true" />Clear</button>}
-          </div>
-        </div>
-      </>}
+      {state.snapback && <div className="ideogram-fields">
+        {field('change_threshold', 'Change threshold', 0.5, '0–255')}
+        {field('blur', 'Blur', 0.5)}
+        {field('feather', 'Feather', 1, 'pixels')}
+        <label className="ideogram-field ideogram-check">
+          <input type="checkbox" checked={state.shade_match} aria-label="Ideogram 4.6 shade match"
+            onChange={(e) => set({ shade_match: e.target.checked })} />
+          <span>Shade match<small>Match the colors around the change</small></span>
+        </label>
+      </div>}
     </div>}
 
     <div className="ideo-profile-section" data-help="studio.ideogram_builds">

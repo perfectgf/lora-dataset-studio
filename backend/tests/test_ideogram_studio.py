@@ -13,7 +13,8 @@ ASSETS = {slot: spec['filename'] for slot, spec in ASSET_SPECS['ideogram46'].ite
 def build(mode='t2i', **overrides):
     images = overrides.pop('images', ('lds_src.png', 'lds_ref_a.png', 'lds_ref_b.png') if mode == 'edit' else ())
     kwargs = {'snapback_reference': overrides.pop('snapback_reference', 'lds_src_original.png'),
-              'mask': overrides.pop('mask', None), 'caption': overrides.pop('caption', None)}
+              'mask': overrides.pop('mask', None), 'caption': overrides.pop('caption', None),
+              'source_size': overrides.pop('source_size', None)}
     value = {'mode': mode, **overrides}
     if mode == 'edit':
         value.setdefault('references', [{'id': c * 64} for c in 'abc'[:len(images)]])
@@ -85,7 +86,7 @@ def test_magic_prompt_off_samples_the_text_as_typed_and_a_replay_samples_its_cap
 
 
 def test_image_edit_matches_the_official_template():
-    graph = build('edit', mask='lds_mask.png')
+    graph = build('edit', mask='lds_mask.png', inpaint=False)
     assert_links_resolve(graph)
     assert {node['class_type'] for node in graph.values()} <= set(REQUIRED_NODES['ideogram46'])
     loads = ['image_1', 'image_2', 'image_3']
@@ -257,3 +258,53 @@ def test_an_ideogram_lora_reads_as_ideogram_never_as_z_image(monkeypatch, tmp_pa
     monkeypatch.setattr(lt, '_loras_root', lambda: str(tmp_path))
     monkeypatch.setattr(comfy_model_paths, 'search_roots', lambda kind: [])
     assert lt._lora_family_dirs('ideogram46') == [str(tmp_path / 'ideogram46')]
+
+
+def test_an_inpaint_regenerates_the_mask_from_the_noised_source_and_pastes_it_back():
+    graph = build('edit', mask='lds_mask_1000x1500.png', snapback_reference='lds_src_original.png',
+                  source_size=(1000, 1500), denoise=0.6)
+    assert_links_resolve(graph)
+    assert {node['class_type'] for node in graph.values()} <= set(REQUIRED_NODES['ideogram46'])
+    # The source stays the model's reference, with its VAE.
+    assert graph['reference']['inputs']['vae'] == ['vae', 0]
+    assert graph['guider']['inputs']['conditioning'] == ['reference', 0]
+    # Its own latents start the sampling and are held outside the mask.
+    assert graph['inpaint_encode']['inputs'] == {'pixels': ['image_1', 0], 'vae': ['vae', 0]}
+    assert graph['inpaint_mask']['inputs'] == {'image': 'lds_mask_1000x1500.png', 'channel': 'red'}
+    assert graph['inpaint_latent']['inputs'] == {'samples': ['inpaint_encode', 0], 'mask': ['inpaint_mask', 0]}
+    assert graph['sample']['inputs']['latent_image'] == ['inpaint_latent', 0]
+    # Force = the low part of the 4.6 schedule.
+    assert graph['inpaint_sigmas']['inputs'] == {'sigmas': ['sigmas', 0], 'denoise': 0.6}
+    assert graph['sample']['inputs']['sigmas'] == ['inpaint_sigmas', 1]
+    # Pasted at the source's size on the source, through the mask times its soft inner edge.
+    assert graph['inpaint_source']['inputs']['image'] == 'lds_src_original.png'
+    assert graph['inpaint_scale']['inputs'] | {} == {'image': ['decode', 0], 'upscale_method': 'lanczos',
+                                                     'width': 1000, 'height': 1500, 'crop': 'disabled'}
+    assert graph['inpaint_alpha']['inputs']['operation'] == 'multiply'
+    assert graph['inpaint_alpha']['inputs']['source'] == ['inpaint_mask', 0]
+    paste = graph['inpaint_paste']['inputs']
+    assert (paste['destination'], paste['source'], paste['mask']) == (
+        ['inpaint_source', 0], ['inpaint_scale', 0], ['inpaint_alpha', 0])
+    assert graph['save']['inputs']['images'] == ['inpaint_paste', 0]
+    assert not by_class(graph, 'Ideogram46Snapback')
+
+
+def test_inpaint_defaults_force_floor_and_the_replays_of_earlier_edits():
+    defaults = ideo.normalize_options({'mode': 'edit', 'references': [{'id': 'a' * 64}], 'mask': {'id': 'b' * 64}})
+    assert (defaults['inpaint'], defaults['denoise']) == (True, 1.0) and ideo.inpaints(defaults)
+    full = build('edit', mask='m.png', source_size=(1152, 1728))
+    assert full['inpaint_sigmas']['inputs']['denoise'] == 1.0 and 'inpaint_scale' not in full
+    # At least one step always runs: 12 steps at force 0.02 would round to none.
+    assert build('edit', mask='m.png', denoise=0.02)['inpaint_sigmas']['inputs']['denoise'] == 1 / 12
+    # Without a mask an edit is the whole render with its Snapback; Inpaint off keeps the Snapback mask.
+    plain = build('edit')
+    assert not by_class(plain, 'SetLatentNoiseMask') and by_class(plain, 'Ideogram46Snapback')
+    off = build('edit', mask='m.png', inpaint=False)
+    assert not by_class(off, 'SetLatentNoiseMask') and off['snapback']['inputs']['mask'] == ['snapback_mask', 0]
+    # A copy stored before Inpaint existed replays its Snapback mask as it ran.
+    stored = {key: value for key, value in defaults.items() if key not in ('inpaint', 'denoise')}
+    assert ideo.normalize_options(stored)['inpaint'] is False
+    assert ideo.comparison_identity(stored) == ['ideogram', 'edit', True, ['a' * 64], 'b' * 64]
+    assert ideo.comparison_identity(defaults)[-2:] == ['inpaint', 1.0]
+    with pytest.raises(ValueError):
+        ideo.normalize_options({'denoise': 0})

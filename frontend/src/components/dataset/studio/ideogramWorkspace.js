@@ -1,12 +1,14 @@
 // The Ideogram 4.6 workspace's choices as saved in the browser, read back with the
 // official 4.6 profile as defaults (ComfyUI's Ideogram 4.6 templates): magic prompt on,
 // 12 Euler steps, mu 1.25, std 2.25, alpha 0.25, references kept at their size, and a
-// snapback pass at threshold 15, blur 8, feather 60 with shade match.
+// snapback pass at threshold 15, blur 8, feather 60 with shade match. A painted mask
+// inpaints by default: only that area is regenerated, from scratch at force 1.
 export const IDEOGRAM_DEFAULTS = Object.freeze({
   mode: 't2i', magic_prompt: true, mp_seed: null, temperature: 0.7, top_k: 20, top_p: 0.8,
   max_length: 8192, steps: 12, mu: 1.25, std: 2.25, alpha: 0.25, sampler: 'euler',
   reference_resolution: 'keep', reference_megapixels: 1.0,
   snapback: true, change_threshold: 15, blur: 8, feather: 60, shade_match: true,
+  inpaint: true, denoise: 1.0,
 });
 
 // Ranges of the ComfyUI nodes' own inputs (Ideogram46MagicPrompt, Ideogram4Scheduler,
@@ -16,6 +18,7 @@ export const IDEOGRAM_LIMITS = Object.freeze({
   max_images: 50, steps: [1, 200], mu: [-10, 10], std: [0.1, 5], alpha: [0, 2],
   temperature: [0, 2], top_k: [0, 1000], top_p: [0, 1], max_length: [1, 32768],
   change_threshold: [0, 255], blur: [0, 64], feather: [0, 512], reference_megapixels: [0.01, 16],
+  denoise: [0.01, 1],
 });
 
 const INTEGER_KEYS = new Set(['steps', 'top_k', 'max_length']);
@@ -67,10 +70,12 @@ export function readIdeogramWorkspace(saved) {
     change_threshold: number('change_threshold'), blur: number('blur'), feather: number('feather'),
     shade_match: flag('shade_match'),
     mask: imageRef(state.mask),
+    inpaint: flag('inpaint'), denoise: number('denoise'),
   };
 }
 
-/** The run's `ideogram_options`: Text to image sends no image, and only Edit a mask. */
+/** The run's `ideogram_options`: Text to image sends no image, and only Edit a mask
+ * (the area to inpaint, or the Snapback's areas that always keep the edit). */
 export function ideogramPayload(state) {
   const edit = state.mode === 'edit';
   return {
@@ -81,6 +86,7 @@ export function ideogramPayload(state) {
     reference_resolution: state.reference_resolution, reference_megapixels: state.reference_megapixels,
     snapback: !!state.snapback, change_threshold: state.change_threshold, blur: state.blur,
     feather: state.feather, shade_match: !!state.shade_match,
-    mask: edit && state.snapback && state.mask ? { id: state.mask.id } : null,
+    inpaint: !!state.inpaint, denoise: state.denoise,
+    mask: edit && state.mask && (state.inpaint || state.snapback) ? { id: state.mask.id } : null,
   };
 }

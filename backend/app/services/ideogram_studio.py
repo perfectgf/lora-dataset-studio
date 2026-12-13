@@ -35,6 +35,8 @@ DEFAULTS = {
     'steps': 12, 'mu': 1.25, 'std': 2.25, 'alpha': 0.25, 'sampler': 'euler',
     'reference_resolution': 'keep', 'reference_megapixels': 1.0,
     'snapback': True, 'change_threshold': 15.0, 'blur': 8.0, 'feather': 60.0, 'shade_match': True,
+    # With a painted mask: regenerate that area only, from scratch at force 1.0.
+    'inpaint': True, 'denoise': 1.0,
 }
 # The nodes' own bounds (Ideogram4Scheduler, Ideogram46MagicPrompt, Ideogram46Snapback,
 # ReferenceMultiLatent's megapixels).
@@ -43,6 +45,7 @@ LIMITS = {
     'steps': (1, 200), 'mu': (-10.0, 10.0), 'std': (0.1, 5.0), 'alpha': (0.0, 2.0),
     'reference_megapixels': (0.01, 16.0),
     'change_threshold': (0.0, 255.0), 'blur': (0.0, 64.0), 'feather': (0.0, 512.0),
+    'denoise': (0.01, 1.0),
 }
 _INTEGERS = {'top_k', 'max_length', 'steps'}
 SAMPLERS = ('euler', 'euler_ancestral', 'heun', 'dpmpp_2m', 'dpmpp_2m_sde', 'dpmpp_sde',
@@ -214,6 +217,11 @@ def normalize_options(value, user_id=None):
         'change_threshold': _number(get('change_threshold'), 'change_threshold'),
         'blur': _number(get('blur'), 'blur'), 'feather': _number(get('feather'), 'feather'),
         'shade_match': _flag(get('shade_match'), 'shade_match'), 'mask': None})
+    # A copy stored before Inpaint existed (it spells out 'snapback', not 'inpaint')
+    # replays as it ran: its painted mask fed the Snapback.
+    legacy = value.get('inpaint') is None and 'snapback' in value
+    options['inpaint'] = False if legacy else _flag(get('inpaint'), 'inpaint')
+    options['denoise'] = _number(get('denoise'), 'denoise')
     mask = value.get('mask')
     if mask is not None and mode == 'edit':
         options['mask'] = {'id': _picture_id(mask)}
@@ -236,8 +244,17 @@ def comparison_identity(value):
     options = read_options(value) or {}
     references = options.get('references') if isinstance(options.get('references'), list) else []
     mask = options.get('mask') if isinstance(options.get('mask'), dict) else {}
-    return ['ideogram', options.get('mode'), options.get('magic_prompt'),
-            [item.get('id') for item in references if isinstance(item, dict)], mask.get('id')]
+    identity = ['ideogram', options.get('mode'), options.get('magic_prompt'),
+                [item.get('id') for item in references if isinstance(item, dict)], mask.get('id')]
+    # Only an inpaint adds its force: every earlier key stays the same.
+    if inpaints(options):
+        identity += ['inpaint', options.get('denoise')]
+    return identity
+
+
+def inpaints(options):
+    """True when an edit regenerates its painted mask only (the rest stays as it was)."""
+    return bool(options.get('mode') == 'edit' and options.get('mask') and options.get('inpaint'))
 
 
 def magic_prompt_seed(options, seed):
@@ -283,7 +300,7 @@ def _user_key(user_id):
     return hashlib.sha256(str(user_id).encode()).hexdigest()[:12]
 
 
-def _stage(user_id, picture_id, size, input_dir, suffix):
+def _stage(user_id, picture_id, size, input_dir, suffix, resample=Image.Resampling.LANCZOS):
     """Stage one stored picture into ComfyUI's input folder at `size` (Lanczos)."""
     from ..utils.comfy_fs import stage_input_image
     from .studio_pictures import reference_path
@@ -293,7 +310,7 @@ def _stage(user_id, picture_id, size, input_dir, suffix):
         picture.load()
         if size is not None and picture.size != tuple(size):
             buffer = io.BytesIO()
-            picture.convert('RGB').resize(tuple(size), Image.Resampling.LANCZOS).save(buffer, 'PNG')
+            picture.convert('RGB').resize(tuple(size), resample).save(buffer, 'PNG')
             buffer.seek(0)
             return os.path.basename(stage_input_image(buffer, name, input_dir))
     return os.path.basename(stage_input_image(str(path), name, input_dir))
@@ -306,7 +323,10 @@ def staged_pictures(user_id, options):
     'keep', or `reference_megapixels` with its proportions with 'resize'. The
     Snapback restores from the original source with 'keep' (it resizes a result
     drawn on the floored grid back to the source), from the resized source with
-    'resize' (the result then has that size)."""
+    'resize' (the result then has that size).
+
+    An inpaint pastes its result on that same picture, `source_size` big, through
+    its mask staged at that size (nearest neighbour: it stays a hard mask)."""
     from .. import config as cfg
     from ..utils.comfy_fs import ensure_input_usable
     from .studio_pictures import reference_path
@@ -322,10 +342,19 @@ def staged_pictures(user_id, options):
             size = grid
     source = options['references'][0]['id']
     snapback = images[0] if megapixels is not None else _stage(user_id, source, None, input_dir, 'source')
-    mask = (_stage(user_id, options['mask']['id'], None, input_dir, 'mask')
-            if options['snapback'] and options.get('mask') else None)
+    if megapixels is not None:
+        source_size = size
+    else:
+        with Image.open(reference_path(user_id, source)) as picture:
+            source_size = picture.size
+    mask = None
+    if inpaints(options):
+        mask = _stage(user_id, options['mask']['id'], source_size, input_dir,
+                      f'mask_{source_size[0]}x{source_size[1]}', Image.Resampling.NEAREST)
+    elif options['snapback'] and options.get('mask'):
+        mask = _stage(user_id, options['mask']['id'], None, input_dir, 'mask')
     return {'images': images, 'snapback_reference': snapback, 'mask': mask,
-            'width': size[0], 'height': size[1]}
+            'source_size': tuple(source_size), 'width': size[0], 'height': size[1]}
 
 
 def scheduler_lacks_alpha():
