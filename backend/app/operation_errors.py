@@ -68,4 +68,3 @@ class LocalLlmUnavailable(RuntimeError):
         self.cause = cause if cause in self.CAUSES else 'failed'
         self.fix = fix if fix in self.FIXES else None
         self.usage_error_code, self.usage_error_reason = self._USAGE[self.cause]
-
