@@ -75,6 +75,15 @@ TRAINING_REFUSAL_REASONS = frozenset({
     'training_recipe_invalid', 'training_resume_unavailable', 'training_run_folder_locked',
     'training_start_failed',
 })
+# Why a local training process died, read off the end of its log by
+# services/training_crash.py. training_process_failed stays the answer when the
+# log proves no cause.
+TRAINING_CRASH_REASONS = frozenset({
+    'training_gpu_out_of_memory', 'training_ram_out_of_memory', 'training_disk_full',
+    'training_model_file_damaged', 'training_model_download_failed',
+    'training_model_access_denied', 'training_dependency_missing', 'training_gpu_error',
+    'training_process_killed',
+})
 ERROR_REASONS = frozenset({
     'none', 'unknown', 'training_already_running', 'caption_backend_unavailable',
     'gpu_busy', 'dataset_busy', 'bank_busy', 'ollama_fence_blocked',
@@ -82,7 +91,7 @@ ERROR_REASONS = frozenset({
     'bank_image_limit', 'training_process_failed', 'training_resume_failed',
     'studio_generation_failed', 'studio_result_save_failed', 'cloud_training_failed',
 }) | (IMPORT_REFUSAL_REASONS | STUDIO_FAILURE_REASONS | CLOUD_FAILURE_REASONS
-      | TRAINING_REFUSAL_REASONS)
+      | TRAINING_REFUSAL_REASONS | TRAINING_CRASH_REASONS)
 CONTEXT_VALUES = {
     'execution': frozenset({'local', 'cloud', 'unknown'}),
     'model_family': frozenset({'zimage', 'krea', 'flux2klein', 'sdxl', 'flux',

@@ -1707,6 +1707,21 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
         return (
         <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-200 text-[0.6875rem]">
           <div className="font-semibold">⚠ {view.title}</div>
+          {/* The cause read off the end of the log, in plain words with what to
+              do — out of GPU or system memory, a full disk, a model download, a
+              broken package, a CUDA fault, a killed process. Absent when a
+              verdict below explains the same failure in full. */}
+          {view.cause && (
+            <div className="mt-1.5 rounded border border-amber-400/40 bg-amber-500/10 p-2 text-amber-100">
+              <div className="font-semibold">{view.cause.title}</div>
+              <p className="m-0 mt-0.5 break-words text-amber-200/90">{view.cause.message}</p>
+              {view.cause.command && (
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-black/40 p-1.5 font-mono text-[0.625rem] text-amber-100">
+                  {view.cause.command}
+                </pre>
+              )}
+            </div>
+          )}
           {/* WHICH Python ai-toolkit was run with. A path that exists and runs but
               has no torch passes every folder check, so the run dies on
               "No module named 'torch'" with nothing pointing at the setting at
@@ -1794,7 +1809,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
               className="shrink-0 px-2 py-1 rounded-lg bg-red-500/20 border border-red-400/40 text-red-100 text-[0.6875rem] font-semibold">
               <FolderOpen aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Open run folder
             </button>
-            <span className="min-w-0 text-red-300/80">{view.note}</span>
+            {view.note && <span className="min-w-0 text-red-300/80">{view.note}</span>}
           </div>
           {view.causes && <div className="mt-1 text-red-300/80">{view.causes}</div>}
           {view.checkToolkit && (

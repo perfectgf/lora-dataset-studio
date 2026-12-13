@@ -62,17 +62,17 @@ export const MODULE_CAUSES =
 const MODULE_ERROR_RE = /ModuleNotFoundError|No module named/i;
 
 /** error = the `training_error` payload ({rc, log_tail, excerpt?, gpu_arch?,
- *  hf_gated?}).
- *  Returns {title, excerpt, tone, note, causes, gpuArch, hfGated} or null when
- *  there is nothing to show. `tone` is 'error' (this IS the cause) or 'neutral'
- *  (context only) — the caller styles on it. */
+ *  hf_gated?, cause?}).
+ *  Returns {title, excerpt, tone, note, causes, cause, gpuArch, hfGated} or null
+ *  when there is nothing to show. `tone` is 'error' (this IS the cause) or
+ *  'neutral' (context only) — the caller styles on it. */
 export function failureView(error) {
   if (!error) return null;
   const rc = error.rc;
   const title = `The last training run failed${rc != null ? ` (ai-toolkit exited ${rc})` : ''}`
     + ' — nothing is training now.';
   const excerpt = error.excerpt && typeof error.excerpt === 'object' ? error.excerpt : null;
-  // A payload without `excerpt` predates this feature (states live up to 1h):
+  // A payload without `excerpt` predates this feature (states live up to a week):
   // fall back to the tail, but keep it neutral rather than re-asserting the old
   // "the last lines are the cause" lie.
   const kind = excerpt ? excerpt.kind : 'legacy';
@@ -92,22 +92,32 @@ export function failureView(error) {
   // reads like a network fault and it is not one (GitHub #18, bobba84).
   const hfTransfer = error.hf_transfer && error.hf_transfer.message
     ? error.hf_transfer : null;
+  // The cause the backend read off the end of the log (training_crash.py): out
+  // of GPU or system memory, a full disk, a failed or damaged model download, a
+  // broken package, a CUDA fault, a killed process — a plain title and what to
+  // do. The generic first-run guesses sent an out-of-memory run to reinstall
+  // ai-toolkit. A richer verdict above explains the same failure in full.
+  const verdict = !!(gpu || gated || interpreter || hfTransfer);
+  const cause = error.cause && error.cause.title && error.cause.message ? error.cause : null;
   const moduleFailure = !!interpreter || MODULE_ERROR_RE.test(text);
   let causes = GENERIC_CAUSES;
   // A proven cause replaces the guesses.
-  if (gpu || gated || interpreter || hfTransfer) causes = '';
+  if (verdict || cause) causes = '';
   else if (moduleFailure) causes = MODULE_CAUSES;     // never the Hugging Face lead
+  const dependency = moduleFailure || cause?.reason === 'training_dependency_missing';
   return {
     title,
     excerpt: text,
     tone: isCause ? 'error' : 'neutral',
-    note: !text ? EMPTY_LOG_NOTE : (isCause ? FULL_LOG_NOTE : NO_ERROR_NOTE),
+    // An empty log is no longer a mystery once the exit code named the cause.
+    note: !text ? (cause ? '' : EMPTY_LOG_NOTE) : (isCause ? FULL_LOG_NOTE : NO_ERROR_NOTE),
     // A proven cause takes the place of the generic guesswork list.
     causes,
+    cause: verdict ? null : cause,
     gpuArch: gpu,
     hfGated: gated,
     interpreter,
     hfTransfer,
-    checkToolkit: !gpu && !gated && !interpreter && !hfTransfer && (!text || moduleFailure),
+    checkToolkit: !verdict && (cause ? dependency : (!text || moduleFailure)),
   };
 }
