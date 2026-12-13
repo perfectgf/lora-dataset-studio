@@ -13,7 +13,7 @@ from flask import current_app, has_app_context
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
-from .usage_statistics import finish_operation, operation_context
+from .usage_statistics import CLOUD_FAILURE_REASONS, finish_operation, operation_context
 
 _PENDING = 'lds_usage_committed_states'
 _EXTENSION = 'lds_usage_lifecycle'
@@ -24,6 +24,8 @@ _STUDIO_PHASES = {'pending': 'queued', 'processing': 'preparation',
 _CLOUD_PHASES = {'preparing': 'preparation', 'provisioning': 'provisioning',
                  'uploading': 'uploading', 'training': 'training',
                  'downloading': 'downloading', 'terminating': 'terminating'}
+# Key of the closed failure class the Cloud Training plugin stamps in train_params.
+_CLOUD_CAUSE = 'usage_failure_cause'
 
 
 def _object_json(value):
@@ -40,7 +42,7 @@ class LifecycleObserver:
         self._lock = threading.RLock()
         self._runs = OrderedDict()
 
-    def accept(self, kind, key, is_new, status, context, ticket, facts=None):
+    def accept(self, kind, key, is_new, status, context, ticket, facts=None, cause=None):
         lane = 'studio' if kind in {'queue', 'image'} else 'cloud'
         identity = (lane, key)
         with self._lock:
@@ -70,13 +72,14 @@ class LifecycleObserver:
                     receipt['context'] = context
                 return
             result = None
-            if status == 'cancelled' or (kind == 'cloud' and status == 'stopped'):
+            # A cloud stop carries a cause only when the user did not ask for it.
+            if status == 'cancelled' or (kind == 'cloud' and status == 'stopped' and not cause):
                 result = 'cancelled'
             elif kind == 'image' and status == 'done':
                 result = 'completed'
             elif kind == 'cloud' and status == 'done':
                 result = 'completed'
-            elif status in {'failed', 'error', 'error_pod_kept'}:
+            elif status in {'failed', 'error', 'error_pod_kept'} or (kind == 'cloud' and status == 'stopped'):
                 result = 'failed'
             if result is None:
                 return
@@ -86,7 +89,8 @@ class LifecycleObserver:
             code, reason = 'none', 'none'
             if result == 'failed':
                 code = 'operation_failed'
-                reason = ('cloud_training_failed' if lane == 'cloud' else
+                reason = ((cause if cause in CLOUD_FAILURE_REASONS else 'cloud_training_failed')
+                          if lane == 'cloud' else
                           studio_reason)
             feature, action = ('studio', 'generate') if lane == 'studio' else ('training', 'train_run')
             finish_operation(receipt['ticket'], feature, action, result, code, reason,
@@ -169,10 +173,17 @@ def _capture(session, _flush_context):
             if not is_new and not deleted and not state.attrs.status.history.has_changes():
                 continue
             status = 'deleted' if deleted else obj.status
+            cause = None
             if isinstance(obj, CloudTrainingRun):
                 kind, key = 'cloud', obj.id
                 params = _object_json(obj.train_params)
                 context = operation_context(execution='cloud', model_family=params.get('train_type'))
+                # Only a member of the closed set survives (see accept).
+                cause = params.get(_CLOUD_CAUSE) if isinstance(params.get(_CLOUD_CAUSE), str) else None
+                if status == 'stopped':
+                    # Only the user's Stop stamps stop_requested_at. Any other stop
+                    # (runtime cap, freeze or upload-stall watchdog) is a failure.
+                    cause = None if obj.stop_requested_at is not None else (cause or 'cloud_training_failed')
             elif isinstance(obj, ImageGenerationQueue):
                 metadata = _object_json(obj.job_metadata)
                 if metadata.get('is_lora_test') is not True:
@@ -187,7 +198,8 @@ def _capture(session, _flush_context):
             ticket = (observer.service, generation, time.monotonic()) if is_new and generation else None
             facts = (_studio_facts(session, obj, ImageGenerationQueue)
                      if kind != 'cloud' and status in {'failed', 'error'} else None)
-            pending.append((transaction, observer, (kind, key, is_new, status, context, ticket, facts)))
+            pending.append((transaction, observer,
+                            (kind, key, is_new, status, context, ticket, facts, cause)))
     except Exception:
         # Diagnostics must neither fail nor log the application's transaction.
         session.info.pop(_PENDING, None)

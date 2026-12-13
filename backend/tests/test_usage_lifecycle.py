@@ -1,4 +1,5 @@
 """Committed outcomes and consent boundaries, using real mapped transactions."""
+from datetime import datetime, timezone
 import json
 import uuid
 
@@ -75,6 +76,8 @@ def test_cloud_terminal_states(observed, terminal, result):
     run = cloud()
     run.status = 'training'
     db.session.commit()
+    if terminal == 'stopped':
+        run.stop_requested_at = datetime.now(timezone.utc).replace(tzinfo=None)  # the user's Stop
     run.status = terminal
     db.session.commit()
     assert len(outcomes(service, result)) == 1
@@ -276,3 +279,30 @@ def test_recorder_failure_cannot_break_the_business_commit(observed, monkeypatch
     monkeypatch.setattr(app.extensions['lds_usage_lifecycle'], 'accept', broken)
     run = cloud()
     assert db.session.get(CloudTrainingRun, run.id).status == 'preparing'
+
+
+def test_cloud_failure_class_is_forwarded_only_from_the_closed_set(observed):
+    _, service = observed
+    run = cloud(family='krea')
+    run.train_params = json.dumps({'train_type': 'krea', 'usage_failure_cause': 'cloud_out_of_memory'})
+    run.status = 'error'
+    db.session.commit()
+    other = cloud(family='krea')
+    other.train_params = json.dumps({'train_type': 'krea', 'usage_failure_cause': 'private-free-text'})
+    other.status = 'error'
+    db.session.commit()
+    reasons = sorted(row['error_reason'] for row in outcomes(service, 'failed'))
+    assert reasons == ['cloud_out_of_memory', 'cloud_training_failed']
+    assert 'private-' not in service.path.read_text(encoding='utf-8')
+
+
+def test_cloud_stop_nobody_asked_for_is_a_failure(observed):
+    _, service = observed
+    run = cloud()
+    run.status = 'training'
+    db.session.commit()
+    run.status = 'stopped'          # no stop_requested_at: a watchdog or the runtime cap
+    db.session.commit()
+    failed = outcomes(service, 'failed')
+    assert len(failed) == 1 and failed[0]['error_reason'] == 'cloud_training_failed'
+    assert not outcomes(service, 'cancelled')

@@ -51,13 +51,24 @@ IMPORT_REFUSAL_REASONS = frozenset({'import_file_unreadable', 'import_file_too_l
 # could not be reached, or restarted and lost the render.
 STUDIO_FAILURE_REASONS = frozenset({'studio_comfyui_restarted', 'studio_workflow_refused',
                                     'studio_comfyui_unreachable'})
+# Why a cloud training run failed (train_run, execution cloud). The Cloud Training
+# plugin classifies its own failure and stamps the class on the run, which
+# usage_lifecycle.py reads; a run without a class from this set stays
+# 'cloud_training_failed'. The run's error text never leaves the machine.
+CLOUD_FAILURE_REASONS = frozenset({
+    'cloud_no_offer', 'cloud_rental_refused', 'cloud_dataset_changed',
+    'cloud_local_disk_full', 'cloud_app_restarted', 'cloud_pod_boot_failed',
+    'cloud_pod_lost', 'cloud_upload_failed', 'cloud_base_access_denied',
+    'cloud_out_of_memory', 'cloud_pod_disk_full', 'cloud_no_progress',
+    'cloud_runtime_cap', 'cloud_trainer_error', 'cloud_checkpoint_download_failed',
+})
 ERROR_REASONS = frozenset({
     'none', 'unknown', 'training_already_running', 'caption_backend_unavailable',
     'gpu_busy', 'dataset_busy', 'bank_busy', 'ollama_fence_blocked',
     'bank_name_required', 'bank_folder_unavailable', 'bank_dataset_folder_conflict',
     'bank_image_limit', 'training_process_failed', 'training_resume_failed',
     'studio_generation_failed', 'studio_result_save_failed', 'cloud_training_failed',
-}) | IMPORT_REFUSAL_REASONS | STUDIO_FAILURE_REASONS
+}) | IMPORT_REFUSAL_REASONS | STUDIO_FAILURE_REASONS | CLOUD_FAILURE_REASONS
 CONTEXT_VALUES = {
     'execution': frozenset({'local', 'cloud', 'unknown'}),
     'model_family': frozenset({'zimage', 'krea', 'flux2klein', 'sdxl', 'flux',
