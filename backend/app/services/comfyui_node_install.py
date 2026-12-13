@@ -266,10 +266,15 @@ def _run(python, args):
 
 def _environment_root(python):
     """Where ComfyUI's Python installs packages: the portable's own folder, or
-    the root of the virtual environment (its pyvenv.cfg) holding that python,
-    as on an LDS Cloud machine."""
+    the root of the environment holding that python, as on an LDS Cloud
+    machine: a virtual environment (its pyvenv.cfg) or a conda environment
+    (its conda-meta/history). vast.ai's ComfyUI image creates /venv/main with
+    conda, so it has no pyvenv.cfg."""
     parent = Path(python).parent
-    return parent.parent if (parent.parent / 'pyvenv.cfg').is_file() else parent
+    root = parent.parent
+    if (root / 'pyvenv.cfg').is_file() or (root / 'conda-meta' / 'history').is_file():
+        return root
+    return parent
 
 
 _INSTALL_PATHS = ('purelib', 'platlib', 'scripts', 'data')
@@ -279,7 +284,8 @@ def _inventory(python):
     try:
         probe = json.loads(_run(python, ['-c', _PROBE]))
         root = _environment_root(python)
-        venv = root != python.parent
+        # A conda environment, like the portable, holds its own standard library.
+        venv = root != python.parent and (root / 'pyvenv.cfg').is_file()
         if (Path(probe['executable']).resolve() != python.resolve()
                 or Path(probe['prefix']).resolve() != root.resolve()
                 or not isinstance(probe['version'], list) or len(probe['version']) != 3

@@ -387,6 +387,36 @@ def test_an_lds_cloud_machine_installs_requirements_into_comfyuis_venv(sandbox, 
     assert receipt['target']['python'] == str(python)
 
 
+def test_an_lds_cloud_machine_installs_requirements_into_comfyuis_conda_environment(sandbox, monkeypatch):
+    """vast.ai's ComfyUI image builds /venv/main with conda (`conda create -p /venv/main`): no
+    pyvenv.cfg, a conda-meta folder, and the interpreter's prefix is that folder. Prepare SeedVR2
+    was refused there, "did not verify as ComfyUI's own interpreter" (finding 22, 2026-12-13).
+    A conda environment's standard library is its own, so all its paths must stay inside it."""
+    (sandbox.base.parent / 'run_nvidia_gpu.bat').unlink()
+    sandbox.config['comfyui.api_url'] = 'http://127.0.0.1:18188'
+    env = sandbox.base.parent / 'venv' / 'main'
+    python = env / 'bin' / 'python'
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b'fake interpreter; never executed')
+    (env / 'conda-meta').mkdir()
+    (env / 'conda-meta' / 'history').write_text('==> 2026-11-20 00:00:00 <==\n', encoding='utf-8')
+    sandbox.python = python
+    lib = env / 'lib' / 'python3.12'
+    paths = {'stdlib': str(lib), 'platstdlib': str(lib), 'purelib': str(lib / 'site-packages'),
+             'platlib': str(lib / 'site-packages'), 'include': str(env / 'include' / 'python3.12'),
+             'platinclude': str(env / 'include' / 'python3.12'), 'scripts': str(env / 'bin'), 'data': str(env)}
+    sandbox.probe_override.update({'executable': str(python), 'prefix': str(env), 'install_paths': paths})
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    monkeypatch.setenv('LDS_COMFYUI_PYTHON', str(python))
+    recipe = replace(sandbox.recipe, requirements=('example-helper==1.2.3',))
+    assert prepare(sandbox, recipe=recipe)['state'] == 'prepared'
+    [install] = pip_installs(sandbox)
+    assert {'--no-deps', '--no-index', '--require-hashes'} <= set(install)
+    sandbox.probe_override['install_paths'] = {**paths, 'stdlib': str(sandbox.base.parent / 'elsewhere')}
+    with pytest.raises(nodes.NodeInstallError, match='did not verify'):
+        nodes.plan(replace(recipe, id='other.nodes', folder='other-nodes'), owner='example.one')
+
+
 def test_manual_steps_never_offer_a_gpu_package(sandbox):
     (sandbox.base.parent / 'run_nvidia_gpu.bat').unlink()
     recipe = replace(sandbox.recipe, requirements=('torch==2.8.0', 'example-helper==1.2.3'))
