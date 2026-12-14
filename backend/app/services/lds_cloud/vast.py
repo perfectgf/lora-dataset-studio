@@ -260,17 +260,26 @@ def rent(key, offer_id, label, disk_gb=DISK_GB):
     raise VastError('vast.ai did not confirm the rental.', 504)
 
 
-def find_by_label(key, label):
-    """Only a successful inventory can establish absence after a lost rental answer."""
+def _inventory(key):
+    """Only a successful inventory can establish that a rental is absent."""
     code, data = call(key, 'GET', '/instances/', base=API_V1)
     items = data.get('instances') if isinstance(data, dict) else None
     if (code != 200 or not isinstance(items, list) or data.get('success') is False
             or any(not isinstance(i, dict) or not str(i.get('id') or '').isdigit() for i in items)):
         raise VastError('LDS could not check the rental. Check the vast.ai console and refresh LDS Cloud.', 504)
-    matches = [str(i['id']) for i in items if i.get('label') == label]
+    return items
+
+
+def find_by_label(key, label):
+    matches = [str(i['id']) for i in _inventory(key) if i.get('label') == label]
     if len(matches) > 1:
         raise VastError('Several machines share the rental label. Check the vast.ai console.', 409)
     return matches[0] if matches else None
+
+
+def still_listed(key, machine_id, label=None):
+    return any(str(i['id']) == str(machine_id) or (label and i.get('label') == label)
+               for i in _inventory(key))
 
 
 # ── the machine ─────────────────────────────────────────────────────────────
@@ -300,7 +309,7 @@ def set_state(key, machine_id, state):
 def destroy(key, machine_id):
     code, data = call(key, 'DELETE', f'/instances/{int(machine_id)}/')
     if (code not in (200, 404) or (code == 200 and isinstance(data, dict) and data.get('success') is False)
-            or instance(key, machine_id) is not None):
+            or instance(key, machine_id) is not None or still_listed(key, machine_id)):
         raise VastError('vast.ai did not confirm destruction. Refresh LDS Cloud or check the vast.ai console.')
 
 

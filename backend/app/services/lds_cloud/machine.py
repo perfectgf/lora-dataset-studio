@@ -3,6 +3,7 @@
 The record holds the vast.ai id and label, what the offer said, and the pinned certificate of the
 machine's portal. It never holds a key or a token: the portal token is read from vast.ai each time.
 """
+import hashlib
 import json
 import os
 import threading
@@ -18,6 +19,28 @@ _lock = threading.Lock()
 
 def _path(data_dir):
     return Path(data_dir) / RECORD
+
+
+def _key_tag(key, label):
+    """Local only, scoped to one rental. The API key never goes into the file."""
+    return hashlib.sha256(f'{label}\0{key}'.encode()).hexdigest()
+
+
+def remember_current_key(data_dir, key):
+    """Protect an older rental if the key changes before the first status refresh."""
+    with _lock:
+        record = load(data_dir)
+        if record and not record.get('key_tag'):
+            record['key_tag'] = _key_tag(key, record['label'])
+            save(data_dir, record)
+
+
+def _check_account(key, record):
+    # A new key may see an empty account while the old one is still billed.
+    # A positive match by ID and label in view() allows a rotated key instead.
+    if record.get('key_tag') and record['key_tag'] != _key_tag(key, record['label']):
+        raise vast.VastError('The key changed and the rental cannot be verified. Connect the original '
+                             'vast.ai account and refresh LDS Cloud.', 409)
 
 
 def load(data_dir):
@@ -106,7 +129,9 @@ def view(key, data_dir, *, probe=True):
         if inst is None:
             forget(data_dir)
             return {'id': record['id'], 'phase': 'gone'}
-        if record.pop('awaiting_instance', None):
+        tag = _key_tag(key, record['label'])
+        if record.pop('awaiting_instance', None) or record.get('key_tag') != tag:
+            record['key_tag'] = tag
             save(data_dir, record)
         answers = False
         if probe and str(inst.get('actual_status') or '').lower() == 'running':
@@ -146,6 +171,7 @@ def _confirm(data_dir, pending, machine_id):
 
 def _recover(key, data_dir, pending):
     """A lost reply or interrupted local write never triggers another paid request."""
+    _check_account(key, pending)
     machine_id = vast.find_by_label(key, pending['label'])
     if machine_id is not None:
         return _confirm(data_dir, pending, machine_id)
@@ -167,7 +193,8 @@ def rent(key, data_dir, offer):
         if previous is not None:
             raise vast.VastError('A machine is already rented from this LDS. Destroy it before renting another.', 409)
         label = vast.new_label()
-        pending = {'pending': True, 'label': label, 'rented_at': time.time(), 'gpu': offer.get('gpu'),
+        pending = {'pending': True, 'label': label, 'key_tag': _key_tag(key, label),
+                   'rented_at': time.time(), 'gpu': offer.get('gpu'),
                    'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id'),
                    'disk_gb': offer.get('disk_gb') or vast.DISK_GB, 'prepare': True}
         try:
@@ -203,10 +230,12 @@ def ours(key, record):
     """The remembered machine as vast.ai describes it, or None once it is gone. Raises while it no
     longer carries the label LDS gave it: LDS then leaves it alone, its API included."""
     inst = vast.instance(key, record['id'])
+    if inst is None:
+        _check_account(key, record)
     if (inst is None and record.get('awaiting_instance')
             and time.time() - record['rented_at'] < START_GRACE):
         raise vast.VastError('The rental was confirmed but is not visible yet. Refresh LDS Cloud shortly.', 504)
-    if inst is None and vast.find_by_label(key, record['label']) is not None:
+    if inst is None and vast.still_listed(key, record['id'], record['label']):
         raise vast.VastError('The rental still appears in the account. Refresh LDS Cloud or check vast.ai.', 409)
     if inst is not None and inst.get('label') != record['label']:
         raise vast.VastError('This machine no longer carries the label LDS gave it, so LDS leaves it alone. '

@@ -235,6 +235,50 @@ def test_delete_needs_confirmed_absence_before_forgetting(fake, tmp_path, reply,
     assert machine.load(tmp_path) == record
 
 
+@pytest.mark.parametrize('reply', [(404, {}), (200, {'instances': None})])
+def test_destroy_retains_record_when_inventory_disagrees(fake, tmp_path, monkeypatch, reply):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    requested = False
+
+    def inconsistent(key, method, path, *args, **kwargs):
+        nonlocal requested
+        if method == 'DELETE':
+            requested = True
+            return 404, {}
+        if requested and path != '/instances/':
+            return reply
+        return fake(key, method, path, *args, **kwargs)
+
+    monkeypatch.setattr(vast, 'call', inconsistent)
+    with pytest.raises(vast.VastError, match='destruction'):
+        machine.destroy('k-secret', tmp_path, record)
+    assert machine.load(tmp_path) == record
+
+
+def test_empty_account_under_a_changed_key_cannot_clear_a_rental(fake, tmp_path, monkeypatch):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    assert 'k-secret' not in (tmp_path / machine.RECORD).read_text(encoding='utf-8')
+    assert 'key_tag' not in machine.view('k-secret', tmp_path)
+    monkeypatch.setattr(vast, 'call', lambda *_a, **_kw: (404, {}))
+    with pytest.raises(vast.VastError, match='key changed'):
+        machine.view('second-account', tmp_path)
+    assert machine.load(tmp_path)['id'] == record['id']
+    monkeypatch.setattr(vast, 'call', lambda _key, *a, **kw: fake('k-secret', *a, **kw))
+    assert machine.view('rotated', tmp_path)['id'] == record['id']
+    fake.instances.clear()
+    assert machine.view('rotated', tmp_path)['phase'] == 'gone'
+
+
+def test_key_change_before_a_legacy_rentals_first_refresh(client, monkeypatch):
+    monkeypatch.setenv('VAST_API_KEY', 'k-secret')
+    machine.save(routes._data_dir(), {'id': '501', 'label': 'ldscloud-legacy', 'rented_at': 1})
+    monkeypatch.setattr(vast, 'call', lambda *_a, **_kw: (404, {}))
+    assert client.post('/api/lds-cloud/key', json={'key': 'second-account'}).status_code == 200
+    with pytest.raises(vast.VastError, match='key changed'):
+        machine.view('second-account', routes._data_dir())
+    assert machine.load(routes._data_dir())['id'] == '501'
+
+
 def test_the_key_is_saved_in_the_core_secret_store_and_never_answered(client):
     assert client.post('/api/lds-cloud/key', json={'key': '  '}).status_code == 400
     assert client.post('/api/lds-cloud/key', json={'key': 'k-1\nOTHER=x'}).status_code == 400

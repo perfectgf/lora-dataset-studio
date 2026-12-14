@@ -49,7 +49,12 @@ def save_key():
     if not isinstance(key, str) or not key.strip():
         return _error('Paste your vast.ai API key first.')
     try:
+        previous = _key()
+        if previous and key.strip() != previous:
+            machine.remember_current_key(_data_dir(), previous)
         cfg.set_secrets({'VAST_API_KEY': key.strip()})
+    except vast.VastError as exc:
+        return _error(str(exc), exc.status)
     except ValueError as exc:      # the secret store's own refusal; it never quotes the value
         return _error(str(exc))
     except OSError:
