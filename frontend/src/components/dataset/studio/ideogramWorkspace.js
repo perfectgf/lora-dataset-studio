@@ -3,16 +3,20 @@
 // 12 Euler steps, mu 1.25, std 2.25, alpha 0.25, references kept at their size, and a
 // snapback pass at threshold 15, blur 8, feather 60 with shade match. A painted mask
 // inpaints by default: only that area is regenerated, from scratch at force 1.
-// Edit image changes its picture by default; Extend starts as a zoom out (a quarter of
-// the picture added on every side), Reframe centers the picture, Remix runs at 0.6.
+// Edit image changes its picture by default; Extend starts by growing the picture to
+// 16:9 around its center (measured: a zoom out on every side repeated the subject in
+// the new space), Reframe centers the picture, Remix runs at 0.6.
 export const IDEOGRAM_DEFAULTS = Object.freeze({
   mode: 't2i', magic_prompt: true, mp_seed: null, temperature: 0.7, top_k: 20, top_p: 0.8,
   max_length: 8192, steps: 12, mu: 1.25, std: 2.25, alpha: 0.25, sampler: 'euler',
   reference_resolution: 'keep', reference_megapixels: 1.0,
   snapback: true, change_threshold: 15, blur: 8, feather: 60, shade_match: true,
   inpaint: true, denoise: 1.0,
-  operation: 'edit', extend_by: 'margins', extend_format: '16:9', anchor: 'center', remix_strength: 0.6,
+  operation: 'edit', extend_by: 'format', extend_format: '16:9', anchor: 'center', remix_strength: 0.6,
 });
+// Saved with the workspace once it starts Extend on a format: a workspace saved before
+// switches once, unless its margins were set by hand; the user's later choice stays.
+const EXTEND_START = 'format';
 
 export const IDEOGRAM_OPERATIONS = ['edit', 'extend', 'reframe', 'remix'];
 export const IDEOGRAM_ANCHORS = ['top-left', 'top', 'top-right', 'left', 'center', 'right',
@@ -97,6 +101,19 @@ export function defaultExtendMargins(width, height) {
   return { extend_top: side(height), extend_bottom: side(height), extend_left: side(width), extend_right: side(width) };
 }
 
+/** How Extend grows a saved workspace's picture. One saved before Extend started on a
+ * format moves to it, unless the user set its margins: no margins, or the zoom out
+ * the Studio filled in for its picture, were never set by hand. */
+function readExtendBy(state, margins) {
+  const extendBy = state.extend_by === 'margins' ? 'margins' : 'format';
+  if (extendBy === 'format' || state.extend_start === EXTEND_START) return extendBy;
+  const source = Array.isArray(state.references) ? state.references[0] : null;
+  const auto = source?.width > 0 && source?.height > 0 ? defaultExtendMargins(source.width, source.height) : null;
+  const untouched = EXTEND_SIDES.every((side) => !margins[side])
+    || (auto && EXTEND_SIDES.every((side) => margins[side] === auto[side]));
+  return untouched ? 'format' : 'margins';
+}
+
 /** The margins a state sends for `source` ({width, height}). */
 export function extendMargins(state, source) {
   if (state.extend_by === 'format') {
@@ -120,6 +137,7 @@ export function readIdeogramWorkspace(saved) {
   const state = saved && typeof saved === 'object' ? saved : {};
   const number = (key) => ideogramNumber(key, state[key]);
   const flag = (key) => (typeof state[key] === 'boolean' ? state[key] : IDEOGRAM_DEFAULTS[key]);
+  const margins = Object.fromEntries(EXTEND_SIDES.map((side) => [side, parseIdeogramNumber(side, state[side]) ?? 0]));
   return {
     mode: state.mode === 'edit' ? 'edit' : 't2i',
     magic_prompt: flag('magic_prompt'),
@@ -140,8 +158,9 @@ export function readIdeogramWorkspace(saved) {
     mask: imageRef(state.mask),
     inpaint: flag('inpaint'), denoise: number('denoise'),
     operation: IDEOGRAM_OPERATIONS.includes(state.operation) ? state.operation : IDEOGRAM_DEFAULTS.operation,
-    extend_by: state.extend_by === 'format' ? 'format' : 'margins',
-    ...Object.fromEntries(EXTEND_SIDES.map((side) => [side, parseIdeogramNumber(side, state[side]) ?? 0])),
+    extend_by: readExtendBy(state, margins),
+    extend_start: EXTEND_START,
+    ...margins,
     extend_format: formatRatio(state.extend_format) ? state.extend_format : IDEOGRAM_DEFAULTS.extend_format,
     anchor: IDEOGRAM_ANCHORS.includes(state.anchor) ? state.anchor : IDEOGRAM_DEFAULTS.anchor,
     remix_strength: number('remix_strength'),
