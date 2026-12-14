@@ -19,7 +19,16 @@ HOST_IMPORTS = {'flask': 'Flask', 'requests': 'requests', 'PIL': 'Pillow',
 
 
 def requirements(text: str, where: str):
+    """``{canonical name: first requirement}`` of a requirements file.
+
+    One package may be split across environments, each line under its own
+    marker (numpy 1.x up to Python 3.12, 2.x after it). The first line stands
+    for the name, and its marker keeps it conditional for every caller that
+    wants an unconditional requirement. The same marker twice, or a line
+    without one, is a real duplicate.
+    """
     result = {}
+    markers = {}
     for line in text.splitlines():
         line = line.split(' #', 1)[0].strip()
         if not line or line.startswith('#'):
@@ -31,9 +40,14 @@ def requirements(text: str, where: str):
         if req.url:
             raise PackageError(f'{where}: URL dependencies are not supported by this authoring profile')
         key = canonicalize_name(req.name)
+        marker = str(req.marker) if req.marker else None
         if key in result:
-            raise PackageError(f'{where}: duplicate dependency {req.name}')
+            if marker is None or None in markers[key] or marker in markers[key]:
+                raise PackageError(f'{where}: duplicate dependency {req.name}')
+            markers[key].add(marker)
+            continue
         result[key] = req
+        markers[key] = {marker}
     return result
 
 

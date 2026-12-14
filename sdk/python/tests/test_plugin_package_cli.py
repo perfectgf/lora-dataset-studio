@@ -263,6 +263,30 @@ def test_duplicate_json_field_rejected(source, host):
         validate(source, lds_source=host)
 
 
+def add_host_requirements(host, *lines):
+    path = host / 'backend/requirements.txt'
+    path.write_text(path.read_text(encoding='utf-8') + ''.join(f'{line}\n' for line in lines), encoding='utf-8')
+
+
+def test_host_may_split_one_dependency_across_python_versions(source, host):
+    """The host names numpy once per Python range: 1.x has no wheels for 3.13+."""
+    add_host_requirements(host, 'numpy>=1.26,<2; python_version < "3.13"',
+                          'numpy>=2.1,<3; python_version >= "3.13"')
+    assert validate(source, lds_source=host).manifest['id'] == 'example.camera'
+
+
+@pytest.mark.parametrize('lines', [
+    ('numpy>=1.26', 'numpy<3'),
+    ('numpy>=1.26', 'numpy<3; python_version >= "3.13"'),
+    ('numpy<3; python_version >= "3.13"', 'numpy>=1.26'),
+    ('numpy>=1.26; python_version < "3.13"', 'numpy<2; python_version<"3.13"'),
+], ids=['no-marker', 'unmarked-then-marked', 'marked-then-unmarked', 'same-marker'])
+def test_a_real_duplicate_dependency_is_still_refused(source, host, lines):
+    add_host_requirements(host, *lines)
+    with pytest.raises(PackageError, match='duplicate dependency numpy'):
+        validate(source, lds_source=host)
+
+
 @pytest.mark.parametrize('relative', ['CON.txt', 'file%20name.txt', 'dir/PRN.css', 'file.', 'file ', 'wrong\\path'])
 def test_portable_name_profile(relative):
     with pytest.raises(PackageError, match='Non-portable'):
