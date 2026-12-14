@@ -28,7 +28,9 @@ PERSON_KEYS = frozenset({('civitai', 'link_host')})
 # The keys that stay: the vast.ai key pays every rental of the account (the machine has its own
 # CONTAINER_API_KEY), and LM Studio runs on the computer.
 LOCAL_SECRETS = frozenset({'VAST_API_KEY', 'LMSTUDIO_API_KEY'})
-COPIED_SECRETS = tuple(name for name in cfg.SECRET_KEYS if name not in LOCAL_SECRETS)
+# The exact services named in the rental confirmation. New credentials stay local by default.
+COPIED_SECRETS = ('GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'HF_TOKEN',
+                  'HF_CLOUD_TOKEN', 'REDDIT_CLIENT_ID', 'CIVITAI_API_KEY', 'PEXELS_API_KEY')
 
 
 def local_setting(section, key):

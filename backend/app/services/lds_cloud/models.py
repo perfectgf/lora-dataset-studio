@@ -1,6 +1,6 @@
 """Models added by a Civitai link on a machine LDS Cloud rented (Test Studio's "Add a model").
 
-The machine never holds the Civitai key. A link pasted here waits until the LDS on the person's
+A link pasted here waits until the LDS on the person's
 computer (the one that rented this machine, which polls it through the portal) reads Civitai for
 it and hands back the file's description and a temporary download link (see civitai_link). The
 file downloads into a staging folder beside ComfyUI's models, its SHA-256 is checked against the
@@ -33,8 +33,7 @@ PC_ONLINE_SECONDS = 45          # the computer asks every few seconds while its 
 KEEP = 12                       # finished entries the list keeps
 ACTIVE = ('waiting', 'downloading', 'checking')
 TIMEOUT = (20, 120)
-WAITING_PC = ('Waiting for LDS on your computer: it reads Civitai with your key, which never leaves '
-              'that computer.')
+WAITING_PC = 'Waiting for LDS on your computer to read the Civitai link.'
 PC_OFFLINE = ('LDS is not running on the computer that rented this machine. Start LDS there and keep it '
               'open: the download starts as soon as it answers.')
 # A full checkpoint carries its own VAE or text encoder; without them it is a UNet-only model.
@@ -66,9 +65,23 @@ def _load():
             data = []
         _jobs = [job for job in data if isinstance(job, dict) and isinstance(job.get('id'), str)] \
             if isinstance(data, list) else []
+        changed = False
         for job in _jobs:       # a restart loses the temporary link: the computer gives a new one
+            clean = civitai_link.public_link(job.get('link'))
+            if clean != job.get('link'):
+                job['link'] = clean
+                changed = True
+            item = job.get('item')
+            for name in ('source', 'download_url'):
+                if isinstance(item, dict) and item.get(name):
+                    clean = civitai_link.public_link(item[name])
+                    if clean != item[name]:
+                        item[name] = clean
+                        changed = True
             if job.get('state') in ('downloading', 'checking'):
                 job.update(state='waiting', progress=None, message='')
+        if changed:
+            _save()
     return _jobs
 
 
@@ -97,7 +110,7 @@ def _public(job):
     item = job.get('item') or {}
     out = {name: job.get(name) for name in ('id', 'link', 'state', 'message', 'note', 'progress', 'dest', 'created_at')}
     out.update(name=item.get('name') or '', version=item.get('version') or '', kind=item.get('kind'),
-               base_model=item.get('base_model') or '', bytes=item.get('bytes'))
+               base_model=item.get('base_model') or '', bytes=item.get('bytes'), sha256=item.get('sha256'))
     if out['state'] == 'waiting' and not out['message']:
         out['message'] = WAITING_PC if computer_online() else PC_OFFLINE
     return out
@@ -129,19 +142,21 @@ def add(link, expect=None):
     """Queue a Civitai link. The same link already waiting, downloading or added comes back as is."""
     ref = civitai_link.parse(link)
     sha = str((expect or {}).get('sha256') or '').strip().lower() if isinstance(expect, dict) else ''
+    if sha and not re.fullmatch(r'[0-9a-f]{64}', sha):
+        raise civitai_link.LinkError('The expected file SHA-256 is invalid.')
     with _lock:
         jobs_list = _load()
         for job in jobs_list:
-            same = (ref['version_id'] is not None and job['ref'].get('version_id') == ref['version_id']) \
-                or (sha and (job.get('item') or {}).get('sha256') == sha)
+            known = (job.get('item') or {}).get('sha256') or (job.get('expect') or {}).get('sha256')
+            same = known == sha if sha else (ref['version_id'] is not None and job.get('ref') == ref)
             if not same:
                 continue
             if job['state'] in ACTIVE:
                 return _public(job)
             if job['state'] == 'done' and job.get('path') and os.path.isfile(job['path']):
                 return _public(job)
-        job = {'id': secrets.token_hex(4), 'link': str(link).strip()[:500], 'ref': ref,
-               'expect': {'sha256': sha} if re.fullmatch(r'[0-9a-f]{64}', sha) else {},
+        job = {'id': secrets.token_hex(4), 'link': civitai_link.canonical(ref), 'ref': ref,
+               'expect': {'sha256': sha} if sha else {},
                'state': 'waiting', 'message': '', 'note': '', 'progress': None, 'dest': None, 'path': None,
                'created_at': time.time(), 'attempts': 0, 'item': None}
         jobs_list.append(job)
@@ -178,8 +193,10 @@ def _clean_item(item):
     clean = {name: item.get(name) for name in journal.MODEL_FIELDS if name != 'folder'}
     clean.update(sha256=sha, file=safe_name(item['file']),
                  bytes=int(size) if isinstance(size, int) and not isinstance(size, bool) and size > 0 else None)
-    for name in ('name', 'version', 'base_model', 'civitai_type', 'source'):
+    for name in ('name', 'version', 'base_model', 'civitai_type'):
         clean[name] = str(clean.get(name) or '')[:300]
+    for name in ('source', 'download_url'):
+        clean[name] = civitai_link.public_link(clean.get(name))
     return clean
 
 
@@ -192,6 +209,9 @@ def resolved(job_id, item, url, expires_at=None):
         job = _find(job_id)
         if job['state'] != 'waiting':
             return _public(job)
+        expected = (job.get('expect') or {}).get('sha256')
+        if expected and clean['sha256'] != expected:
+            return failed(job_id, civitai_link.FILE_CHANGED)
         job.update(item=clean, state='downloading', message='', note='',
                    progress={'done': 0, 'total': clean['bytes'] or 0})
         _urls[job['id']] = {'url': url, 'expires_at': expires_at}

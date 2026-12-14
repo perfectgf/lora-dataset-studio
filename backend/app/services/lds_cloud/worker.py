@@ -2,7 +2,7 @@
 
 A background thread of the local LDS. Every few seconds it collects the Civitai links waiting on
 the machine and answers each one with Civitai's description of the file and a temporary download
-link, both read HERE with the Civitai key, which never leaves this computer. Every minute it
+link, both read here with the Civitai key. Cloud settings copy keys separately. Every minute it
 merges what was installed on the machine into the cloud profile. Every half hour, when the work
 changed, it saves a full backup of the machine on this computer, and Destroy saves one first.
 Once per new machine, after Ready, it prepares the machine from the profile (``profile.plan``)
@@ -218,6 +218,9 @@ def resolve_waiting(link):
     for job in jobs:
         try:
             item = civitai_link.read(job.get('link'), key)
+            expected = (job.get('expect') or {}).get('sha256')
+            if expected and item['sha256'] != expected:
+                raise civitai_link.LinkError(civitai_link.FILE_CHANGED)
             got = civitai_link.resolve_download(item['download_url'], key)
             body = {'id': job['id'], 'item': item, 'url': got['url'], 'expires_at': got['expires_at']}
         except civitai_link.LinkError as exc:
@@ -631,7 +634,7 @@ def _apply(link):
 
 
 def _model(link, item):
-    source = item.get('download_url') or item.get('source')
+    source = civitai_link.public_link(item.get('download_url') or item.get('source'))
     status_code, data = link.post_json('/api/cloud-machine/models',
                                        {'link': source, 'expect': {'sha256': item.get('sha256')}})
     if status_code != 200 or not (data or {}).get('ok'):
@@ -644,6 +647,15 @@ def _model(link, item):
         status_code, listing = link.get_json('/api/cloud-machine/models')
         job = next((j for j in (listing or {}).get('jobs') or [] if isinstance(j, dict) and j.get('id') == job_id), None)
         if job and job.get('state') == 'done':
+            actual = job.get('sha256')
+            if not actual:  # Older machines reported the hash in their profile only.
+                status_code, info = link.get_json('/api/cloud-machine/profile')
+                snapshot = info.get('profile') if status_code == 200 and isinstance(info, dict) else None
+                entries = snapshot.get('models') if isinstance(snapshot, dict) else []
+                actual = next((entry.get('sha256') for entry in entries or [] if isinstance(entry, dict)
+                               and entry.get('key') == item.get('key')), None)
+            if not actual or actual != item.get('sha256'):
+                raise StepError(civitai_link.FILE_CHANGED)
             return
         if job and job.get('state') == 'failed':
             raise StepError(job.get('message') or 'The download failed.')

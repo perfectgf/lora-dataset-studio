@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+from .. import civitai_link
+
 FILE = 'profile.json'
 BACKUPS = 'backups'
 KINDS = ('setup', 'plugins', 'models')
@@ -74,7 +76,11 @@ def _keyed(snapshot):
             out['plugins'][item['id']] = {name: item.get(name) for name in ('id', 'name', 'version', 'members')}
     for item in snapshot.get('models') or []:
         if isinstance(item, dict) and str(item.get('key') or '').startswith('civitai:') and item.get('sha256'):
-            out['models'][item['key']] = dict(item)
+            clean = dict(item)
+            for name in ('source', 'download_url'):
+                if clean.get(name):
+                    clean[name] = civitai_link.public_link(clean[name])
+            out['models'][item['key']] = clean
     return out
 
 
@@ -88,6 +94,8 @@ def merge(profile, label, snapshot):
         known = set(before.get(kind) or [])
         for key, item in current[kind].items():
             if key in profile[kind]:
+                if kind == 'models' and profile[kind][key].get('sha256') != item['sha256']:
+                    continue  # only an explicit Add can change the file pinned to this profile entry
                 if profile[kind][key] != {**profile[kind][key], **item}:
                     profile[kind][key] = {**profile[kind][key], **item}
                     changed = True

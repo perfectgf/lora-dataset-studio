@@ -82,6 +82,10 @@ def test_the_file_is_the_safetensors_one_or_the_one_a_download_link_names():
     assert cl.choose_file([PICKLE, LORA_FILE, fp32])['id'] == 77
     assert cl.choose_file([PICKLE, LORA_FILE, fp32], {'fp': 'fp32'})['id'] == 79
     assert cl.choose_file([PICKLE]) is None                 # never a pickle
+    with pytest.raises(cl.LinkError, match='variant'):
+        cl.describe(VERSION, wanted={'fp': 'fp32'})
+    assert cl.describe(dict(VERSION, files=[LORA_FILE, fp32]), wanted={'fp': 'fp32'})['download_url'] == (
+        'https://civitai.com/api/download/models/1558543?fp=fp32')
 
 
 def test_civitai_metadata_becomes_a_profile_entry(civitai):

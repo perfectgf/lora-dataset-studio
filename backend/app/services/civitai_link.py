@@ -4,11 +4,11 @@ Only LoRAs and checkpoints, and only ``.safetensors`` weights: never a pickle, a
 workflow. The base model Civitai lists is a LABEL (``family``): nothing here refuses a file for
 its base model; the machine reads the downloaded file again before it chooses a folder.
 
-The Civitai key stays on the computer that holds it. ``resolve_download`` asks Civitai's
+This link resolver runs on the computer. ``resolve_download`` asks Civitai's
 download endpoint WITHOUT following its redirect and returns the temporary storage link it
 points to. Measured on 2026-12-12: a ``307`` to ``b2.civitai.com/file/...`` whose query carries
 its own download authorization, issued for one hour (the token embeds its issue and expiry
-times). That link, never the key, is what travels to a rented machine.
+times). This exchange sends the link only. Cloud settings copy API keys separately.
 """
 import calendar
 import re
@@ -28,6 +28,8 @@ SIGN_IN = ('Civitai asks you to sign in for this model. Add your Civitai API key
            'computer (Settings → Scraping & sources), then try again.')
 KEY_REFUSED = ('Civitai refused this download with your Civitai key. Check that the key is still valid '
                'and that your Civitai account can download this model.')
+FILE_CHANGED = ('This Civitai file no longer matches the SHA-256 in your cloud profile. '
+                'Check the file before adding it again.')
 
 
 class LinkError(ValueError):
@@ -69,6 +71,23 @@ def parse(link):
         return {'model_id': int(found.group(1)), 'version_id': int(version) if version.isdigit() else None,
                 'file_query': {}}
     raise LinkError('LDS reads Civitai model pages and download links. Paste the link of the model page.')
+
+
+def canonical(ref):
+    """Rebuild the public link from parse(), without credentials, fragments or tracking fields."""
+    if ref['model_id'] is not None:
+        page = f'https://civitai.com/models/{ref["model_id"]}'
+        return page if ref['version_id'] is None else f'{page}?modelVersionId={ref["version_id"]}'
+    query = urllib.parse.urlencode(sorted(ref['file_query'].items()))
+    return f'{API}/download/models/{ref["version_id"]}' + ('?' + query if query else '')
+
+
+def public_link(link):
+    """Safe for storage, also when reopening an old job that held a pasted URL."""
+    try:
+        return canonical(parse(link))
+    except ValueError:
+        return ''
 
 
 def kind_of(model_type):
@@ -131,8 +150,7 @@ def choose_file(files, wanted=None):
                       'fp': meta.get('fp')}
             return all(str(checks.get(name) or '').lower() == str(value).lower() for name, value in wanted.items())
         named = [item for item in usable if matches(item)]
-        if named:
-            return named[0]
+        return named[0] if named else None
     return next((item for item in usable if item.get('primary')), usable[0])
 
 
@@ -161,13 +179,16 @@ def _get_json(url, key=None):
     return data
 
 
-def _download_url(file, version_id):
+def _download_url(file, version_id, wanted):
     """Civitai's own download endpoint for this file (the only URL the key is ever sent to)."""
-    url = str(file.get('downloadUrl') or '')
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme == 'https' and parts.hostname == API_HOST and parts.path.startswith('/api/download/models/'):
-        return url
-    return f'{API}/download/models/{int(version_id)}'
+    ref = {'model_id': None, 'version_id': version_id, 'file_query': wanted or {}}
+    try:
+        given = parse(file.get('downloadUrl'))
+    except ValueError:
+        return canonical(ref)
+    if given['model_id'] is None and given['version_id'] == version_id:
+        ref['file_query'] = {**given['file_query'], **ref['file_query']}
+    return canonical(ref)
 
 
 def describe(version, model_type=None, model_name=None, wanted=None):
@@ -176,6 +197,8 @@ def describe(version, model_type=None, model_name=None, wanted=None):
     kind = kind_of(model_type if model_type is not None else model.get('type'))
     file = choose_file(version.get('files'), wanted)
     if file is None:
+        if wanted:
+            raise LinkError('Civitai no longer lists the requested file variant.')
         raise LinkError('This model has no .safetensors file LDS can add.')
     sha = str((file.get('hashes') or {}).get('SHA256') or '').strip().lower()
     if not re.fullmatch(r'[0-9a-f]{64}', sha):
@@ -194,7 +217,7 @@ def describe(version, model_type=None, model_name=None, wanted=None):
             'civitai_type': str(model_type if model_type is not None else model.get('type') or ''),
             'base_model': base, 'family': family_of(base), 'file': str(file.get('name') or ''),
             'sha256': sha, 'bytes': int(round(float(size) * 1024)) if isinstance(size, (int, float)) and size > 0 else None,
-            'download_url': _download_url(file, version_id)}
+            'download_url': _download_url(file, version_id, wanted)}
 
 
 def read(link, key=None):

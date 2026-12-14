@@ -174,6 +174,36 @@ def test_a_file_that_does_not_match_its_published_hash_is_refused(comfy, monkeyp
         models.resolved(job['id'], dict(item(), sha256='short'), 'https://b2.civitai.com/file/x')
 
 
+def test_model_variants_and_expected_hashes_are_not_interchangeable(comfy, monkeypatch):
+    base = 'https://civitai.com/api/download/models/11'
+    first = models.add(base + '?fp=fp16')
+    second = models.add(base + '?fp=fp32')
+    assert first['id'] != second['id'] and second['link'].endswith('?fp=fp32')
+    assert models.add(base + '?fp=fp32&token=discarded')['id'] == second['id']
+    pinned = models.add(base, {'sha256': SHA})
+    assert models.add(base, {'sha256': SHA})['id'] == pinned['id']
+    other = models.add(base, {'sha256': 'cd' * 32})
+    assert other['id'] != pinned['id']
+    monkeypatch.setattr(models.requests, 'get', lambda *_a, **_kw: pytest.fail('must not download'))
+    refused = models.resolved(other['id'], item(), 'https://b2.civitai.com/file/x')
+    assert refused['state'] == 'failed' and refused['message'] == civitai_link.FILE_CHANGED
+    assert other['id'] not in models._urls
+
+
+def test_only_public_civitai_fields_survive_queueing_and_reopening(comfy, monkeypatch):
+    raw = 'https://civitai.com/api/download/models/11?fp=fp32&token=sentinel#sentinel'
+    job = models.add(raw)
+    assert job['link'] == 'https://civitai.com/api/download/models/11?fp=fp32'
+    path = journal.folder() / models.STORE
+    assert 'sentinel' not in path.read_text(encoding='utf-8')
+    legacy = json.loads(path.read_text(encoding='utf-8'))
+    legacy[0].update(link=raw, item=item(source=raw, download_url=raw))
+    path.write_text(json.dumps(legacy), encoding='utf-8')
+    monkeypatch.setattr(models, '_jobs', None)
+    assert 'sentinel' not in json.dumps([models.jobs(), models.pending()])
+    assert 'sentinel' not in path.read_text(encoding='utf-8')
+
+
 # ── the profile: capture and merge ──────────────────────────────────────────
 
 def snapshot(setup=(), plugins=(), models_=()):
@@ -208,6 +238,16 @@ def test_removing_a_plugin_takes_its_own_setup_actions():
                                    plugins=[('local.video', '1.0')]))
     profile.remove(p, 'plugins', 'local.video')
     assert set(p['setup']) == {'face_scoring'}
+    assert 'local.video' not in p['plugins']
+
+
+def test_capture_does_not_change_the_pinned_profile_hash_or_save_query_credentials():
+    p = profile._empty()
+    model = item(source=item()['source'] + '&token=sentinel')
+    profile.merge(p, 'a', {'models': [model]})
+    assert 'sentinel' not in json.dumps(p)
+    profile.merge(p, 'a', {'models': [dict(model, sha256='cd' * 32)]})
+    assert p['models'][model['key']]['sha256'] == SHA
 
 
 def test_a_plugins_downloads_follow_their_plugin_and_leave_with_it(tmp_path, monkeypatch):
@@ -317,7 +357,7 @@ class FakeMachine:
             return 200, {'state': 'done', 'result': {**self.backup_result, 'name': 'lds-full-backup-20261212-130000.zip',
                                                     'size_bytes': len(self.backup_zip)}}
         if path == '/api/cloud-machine/models':
-            return 200, {'ok': True, 'jobs': [{'id': 'j1', 'state': 'done'}]}
+            return 200, {'ok': True, 'jobs': [{'id': 'j1', 'state': 'done', 'sha256': SHA}]}
         if path == '/api/cloud-machine/profile':
             return 200, {'ok': True, 'profile': snapshot(), 'fingerprint': 'fp-1'}
         if path == '/api/cloud-machine/resolve-queue':
@@ -480,7 +520,18 @@ def test_the_computer_holds_the_machine_comfyui_restarts(client, monkeypatch):
     assert client.post('/api/cloud-machine/comfyui-hold', json={'hold': False}).get_json()['held'] is False
 
 
-def test_waiting_links_are_answered_here_and_the_key_stays_here(computer, monkeypatch):
+def test_the_resolver_refuses_a_changed_profile_file_before_requesting_a_download(computer, monkeypatch):
+    fake = FakeMachine()
+    monkeypatch.setattr(fake, 'get_json', lambda *_: (200, {'jobs': [
+        {'id': 'j9', 'link': item()['source'], 'expect': {'sha256': 'ab' * 32}}]}))
+    monkeypatch.setattr(worker, '_civitai_key', lambda: 'fake')
+    monkeypatch.setattr(civitai_link, 'read', lambda link, key: item(sha256='cd' * 32))
+    monkeypatch.setattr(civitai_link, 'resolve_download', lambda *_: pytest.fail('unexpected download'))
+    assert worker.resolve_waiting(fake) == 1
+    assert fake.calls == [('POST', '/api/cloud-machine/resolve', {'id': 'j9', 'error': civitai_link.FILE_CHANGED})]
+
+
+def test_waiting_links_are_answered_here_without_sending_the_key_in_the_response(computer, monkeypatch):
     fake = FakeMachine()
     monkeypatch.setattr(worker, '_civitai_key', lambda: 'c-key-secret')
     monkeypatch.setattr(civitai_link, 'read', lambda link, key: item())
