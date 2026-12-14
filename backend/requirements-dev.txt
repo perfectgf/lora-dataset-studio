@@ -76,8 +76,10 @@ ruff==0.16.4
 # the optional overlay reuses it instead of downgrading through that index.
 setuptools==84.1.0
 
-# Test-only ML extras. These are never in requirements.txt on purpose: the app
-# installs them into dedicated environments on demand (see requirements-ml.txt).
+# Test-only ML extras. OpenCV is never in requirements.txt on purpose: the app
+# installs it into dedicated environments on demand (see requirements-ml.txt).
+# numpy is a core requirement now (the Bank's semantic caches are read in the
+# app's own process, #80); the line below keeps the 1.x cap explicit for CI.
 # A handful of suites — test_watermarks.py above all — exercise real numpy/OpenCV
 # pixel maths and the Telea fallback that runs when LaMa is absent, so these
 # (and ONLY these in the lightweight base: Torch has its own overlay, while

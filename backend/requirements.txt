@@ -17,6 +17,14 @@ psutil>=5.9.8
 huggingface-hub>=0.24     # Publish dataset to the HF Hub (pure-python, light): HfApi + upload_folder
 PyYAML>=6.0               # Parse ComfyUI's extra_model_paths.yaml (was only transitive via huggingface-hub); guarded import degrades gracefully if absent
 Send2Trash>=1.8           # Bank "Delete rejected from disk" -> OS trash instead of a hard delete (pure-python, tiny); guarded import degrades to os.remove if absent
+# numpy: the Bank reads its semantic caches (the SigLIP 2 index, Score's CLIP
+# vectors) in the app's own process -- semantic-ready counts, Pick diverse,
+# search. Nothing above pulls it, so a fresh install built the SigLIP 2 index and
+# then showed 0/N semantic-ready (#80). Same 1.x line as the tests and the
+# extras that land in this interpreter (requirements-ml.txt); 1.x publishes no
+# wheels for Python 3.13+, where the core still runs, so those take 2.x.
+numpy>=1.26,<2; python_version < "3.13"
+numpy>=2.1,<3; python_version >= "3.13"
 # Test dependencies are NOT here: this file is what every end user installs
 # (start.bat), and it shipped a test runner nobody runs. They live in
 # requirements-dev.txt, the common CI/release test baseline. Runtime bridge tests

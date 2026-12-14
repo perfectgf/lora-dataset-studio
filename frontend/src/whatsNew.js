@@ -84,6 +84,11 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-14-siglip2-index-fresh-install', date: '2026-12-14',
+    title: 'The SigLIP 2 index counts on a fresh install',
+    blurb: 'On a new installation, building a Bank\'s SigLIP 2 semantic index finished with every image ready, yet the Bank still showed 0 semantic-ready and Pick diverse stayed off. LDS reads that index with numpy, which a fresh install did not have. Updating installs it, and an index you already built counts at once, without a rebuild.',
+  },
+  {
     id: '2026-12-13-zzzzzz-ideogram-extend-reframe', date: '2026-12-13',
     title: 'Extend or reframe a picture with Ideogram 4.6',
     blurb: 'In the Ideogram 4.6 workspace, Edit image now extends a picture: add pixels on any side, or grow it to a format, and describe what fills the new space. Every pixel of the picture stays as it was, apart from a thin strip where the new space blends in. Reframe recomposes it to the shape chosen in Format: the whole picture is kept, shrunk to fit a narrower shape, and the rest of the frame is drawn.',
