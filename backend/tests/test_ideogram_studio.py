@@ -492,3 +492,41 @@ def test_extend_and_reframe_stage_their_canvas_and_keep_every_pixel_outside_the_
     top = (1920 - 762) // 2
     assert ImageChops.difference(canvas.crop((0, top, 1088, top + 762)), shrunk).getbbox() is None
 
+
+
+def test_extend_and_reframe_need_their_own_prompt_never_a_default(client, monkeypatch):
+    """Extend and Reframe open on an empty prompt (a leftover "Change ..." request was
+    painted in the new space). Left empty, the magic prompt invents an edit and the new
+    space repeats the subject: the run is refused, never sent with the portrait prompt."""
+    from app.models import LoraTestImage
+    from app.services import lora_test_studio as lts
+    monkeypatch.setattr('app.capabilities.probe_comfyui', lambda: {'ok': True, 'status': 'ok', 'detail': '', 'hint': ''})
+    monkeypatch.setattr(lts, 'gpu_busy_reason', lambda: None)
+    monkeypatch.setattr(lts, '_active_run_count', lambda *a: 0)
+    monkeypatch.setattr(lts, '_require_family_bases', lambda family: ['base.safetensors'])
+    monkeypatch.setattr(lts, '_target_node_classes', lambda: None)
+    monkeypatch.setattr(lts, '_preflight_run', lambda *a, **k: None)
+    monkeypatch.setattr(lts, '_build_cell_workflow', lambda *a, **k: {'1': {}})
+    monkeypatch.setattr(lts.queue_manager, 'add_job', lambda **k: None)
+    monkeypatch.setattr(lts, '_ideogram_run_options', lambda user, family, value: ideo.normalize_options(value))
+    stored = {'mode': 'edit', 'references': [{'id': 'a' * 64}]}
+    body = {'base_only': True, 'family': 'ideogram46', 'z_model': 'base.safetensors', 'seed': 7, 'aspects': ['1:1']}
+    for operation in ('extend', 'reframe'):
+        options = {**stored, **EXTEND, 'operation': operation}
+        refused = client.post('/api/studio/run', json={**body, 'ideogram_options': options})
+        assert refused.status_code == 400
+        assert 'describe what fills the new space' in refused.get_json()['error']
+        run = client.post('/api/studio/run', json={**body, 'ideogram_options': options, 'prompt': 'a quiet street'})
+        assert run.status_code == 200, run.get_json()
+        with client.application.app_context():
+            cells = LoraTestImage.query.filter_by(run_id=run.get_json()['run_id']).all()
+            assert [c.prompt for c in cells] == ['a quiet street']
+            for cell in cells:
+                cell.status = 'cancelled'
+            from app.extensions import db
+            db.session.commit()
+    # The other modes keep their own message.
+    for options in ({'mode': 't2i'}, {**stored, 'operation': 'edit'}, {**stored, 'operation': 'remix'}):
+        refused = client.post('/api/studio/run', json={**body, 'ideogram_options': options})
+        assert refused.status_code == 400
+        assert 'enter a prompt' in refused.get_json()['error']

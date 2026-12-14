@@ -148,6 +148,13 @@ export function readIdeogramWorkspace(saved) {
   };
 }
 
+/** 'extend' or 'reframe' when a run's `ideogram_options` fill new space around the
+ * picture, else null. Each opens on an empty prompt: the Studio's prompt was written
+ * for another mode, and the magic prompt paints such a leftover in the new space. */
+export function ideogramFillOperation(options) {
+  return options?.mode === 'edit' && ['extend', 'reframe'].includes(options.operation) ? options.operation : null;
+}
+
 /** The run's `ideogram_options`: Text to image sends its reference pictures, Edit its
  * picture first; only a plain edit sends a mask (the area to inpaint, or the Snapback's
  * areas that always keep the edit), only Extend its four margins in pixels. */

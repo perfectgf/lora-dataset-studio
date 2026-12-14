@@ -3880,6 +3880,12 @@ def create_comparison_run(user_id, selections, strengths, settings=None, *,
         steps_list, cfgs = [ideogram_options['steps']], [1.0]
     valid_models, seed, count, seeds, prompt_axis = _cmp_seed_and_prompts(
         models, z_model, z_models, seed, count, prompt, prompts, family=run_type)
+    if ideogram_options and None in prompt_axis:
+        from .ideogram_studio import fills
+        # Without one, the magic prompt invents an edit and the new space repeats the
+        # subject; never the default portrait prompt either.
+        if fills(ideogram_options):
+            raise ValueError('Extend and Reframe need a prompt: describe what fills the new space')
     if base_family is not None:
         # Ideogram 4.6's base model takes the always-on LoRAs of its workspace panel.
         if combine or external_loras or ((permanent_loras or batch_loras) and run_type != 'ideogram46'):

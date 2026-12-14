@@ -36,6 +36,7 @@ import LoraRankingPanel from './LoraRankingPanel';
 import RunSelector from './RunSelector';
 import QuickVoteModal from './QuickVoteModal';
 import StudioResultViewer from './StudioResultViewer';
+import { ideogramFillOperation } from './ideogramWorkspace';
 import {
   modelSelectionError, readComparisonAxis, showsNegativePrompt, studioModelSettingsLink, writeComparisonAxis,
 } from '../../../utils/studioFamilySettings';
@@ -158,6 +159,16 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
   const [genSettings, setGenSettings] = useState({});
   // A workspace's blocking problem (Ideogram 4.6: Edit image without its image).
   const [generationProblem, setGenerationProblem] = useState('');
+  // Ideogram 4.6's Extend and Reframe open on an empty prompt of their own, for what fills
+  // the new space; leaving them shows the shared prompt again, untouched.
+  const fillOperation = runType === 'ideogram46' ? ideogramFillOperation(genSettings.ideogram_options) : null;
+  const [fillPrompt, setFillPrompt] = useState({ operation: null, text: '' });
+  if (fillPrompt.operation !== fillOperation) setFillPrompt({ operation: fillOperation, text: '' });
+  const shownPrompt = !fillOperation ? prompt : fillPrompt.operation === fillOperation ? fillPrompt.text : '';
+  const setShownPrompt = fillOperation
+    ? (next) => setFillPrompt((cur) => ({
+      operation: fillOperation, text: typeof next === 'function' ? next(cur.text) : next }))
+    : setPrompt;
   const toggleStrength = (s) =>
     setStrengths((cur) => (cur.includes(s) ? cur.filter((v) => v !== s) : [...cur, s].sort((a, b) => a - b)));
 
@@ -219,7 +230,8 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
     || (generationReadiness?.models_ready === false ? 'Download the required model files to continue.' : null)
     || (generationReadiness?.missing_nodes?.length ? 'Repair the missing ComfyUI nodes to continue.' : null)
     || combineBlocked
-    || (baseOnly && !prompt.trim() && !pickedPrompts.length ? 'Enter a prompt or select a prompt batch.' : null);
+    || (fillOperation && !shownPrompt.trim() && !pickedPrompts.length ? 'Describe what fills the new space.' : null)
+    || (baseOnly && !shownPrompt.trim() && !pickedPrompts.length ? 'Enter a prompt or select a prompt batch.' : null);
 
   // STACK view follows the DISPLAYED RUN, not the Compare/Blend toggle: yesterday's stack can be
   // opened while the toggle is on Compare, and vice versa.
@@ -281,7 +293,7 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
         // Ideogram 4.6 owns its steps in its workspace (BasicGuider has no CFG).
         ...(runType === 'ideogram46' ? { steps: [genSettings.ideogram_options?.steps ?? 12] } : {}),
       };
-      if (prompt.trim()) body.prompt = prompt.trim();
+      if (shownPrompt.trim()) body.prompt = shownPrompt.trim();
       // Prompt-batch axis: with nothing checked, omit the key so the request body stays
       // byte-for-byte identical to the earlier behavior.
       if (pickedPrompts.length) body.prompts = [...pickedPrompts];
@@ -373,8 +385,8 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
             selectionCount={selection.length}
             strengths={strengths}
             onToggleStrength={toggleStrength}
-            prompt={prompt}
-            onPrompt={setPrompt}
+            prompt={shownPrompt}
+            onPrompt={setShownPrompt}
             seed={seed}
             onReroll={() => setSeed(rollSeed())}
             count={count}
