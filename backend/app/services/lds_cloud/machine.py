@@ -21,12 +21,20 @@ def _path(data_dir):
 
 
 def load(data_dir):
+    """Only a missing record means that another rental is safe."""
     try:
         with open(_path(data_dir), encoding='utf-8') as fh:
             record = json.load(fh)
-        return record if isinstance(record, dict) and str(record.get('id') or '').isdigit() else None
-    except (OSError, ValueError):
+        if isinstance(record, dict) and isinstance(record.get('label'), str) and record['label']:
+            if str(record.get('id') or '').isdigit():
+                return record
+            if record.get('pending') is True and isinstance(record.get('rented_at'), (int, float)):
+                return record
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError):
+        pass
+    raise vast.VastError('LDS cannot read the rental record. Check the vast.ai console and the LDS data folder.', 409)
 
 
 def save(data_dir, record):
@@ -35,6 +43,8 @@ def save(data_dir, record):
     tmp = path.with_suffix('.tmp')
     with open(tmp, 'w', encoding='utf-8') as fh:
         json.dump(record, fh, indent=1)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, path)
 
 
@@ -88,12 +98,16 @@ def view(key, data_dir, *, probe=True):
     """The page's view of the remembered machine, or None. A machine destroyed elsewhere is forgotten."""
     with _lock:
         record = load(data_dir)
+        if record and record.get('pending'):
+            record = _recover(key, data_dir, record)
         if record is None:
             return None
-        inst = vast.instance(key, record['id'])
+        inst = ours(key, record)
         if inst is None:
             forget(data_dir)
             return {'id': record['id'], 'phase': 'gone'}
+        if record.pop('awaiting_instance', None):
+            save(data_dir, record)
         answers = False
         if probe and str(inst.get('actual_status') or '').lower() == 'running':
             answers, pem = vast.lds_answers(inst, record.get('pem'))
@@ -115,31 +129,62 @@ def view(key, data_dir, *, probe=True):
                 'message': str(inst.get('status_msg') or '')[:160] if current in ('starting', 'failed') else ''}
 
 
+def _confirm(data_dir, pending, machine_id):
+    record = dict(pending, id=machine_id, awaiting_instance=True)
+    record.pop('pending')
+    try:
+        save(data_dir, record)
+    except OSError:
+        raise vast.VastError('The rental was confirmed but LDS could not save its ID. Check the vast.ai console '
+                             'and refresh LDS Cloud once the data folder is writable.', 500) from None
+    try:
+        (Path(data_dir) / PREVIOUS).unlink()
+    except OSError:
+        pass
+    return record
+
+
+def _recover(key, data_dir, pending):
+    """A lost reply or interrupted local write never triggers another paid request."""
+    machine_id = vast.find_by_label(key, pending['label'])
+    if machine_id is not None:
+        return _confirm(data_dir, pending, machine_id)
+    if time.time() - pending['rented_at'] < START_GRACE:
+        raise vast.VastError('The rental is still unconfirmed. Check the vast.ai console and refresh LDS Cloud '
+                             'in a few minutes.', 504)
+    # A successful inventory after the start window still has no matching machine.
+    forget(data_dir)
+    return None
+
+
 def rent(key, data_dir, offer):
     """Rent the offer the person confirmed and remember the machine. One machine per installation."""
     with _lock:
-        if load(data_dir) is not None:
+        previous = load(data_dir)
+        if previous and previous.get('pending'):
+            _recover(key, data_dir, previous)
+            raise vast.VastError('LDS checked the earlier rental. Refresh LDS Cloud before choosing a machine.', 409)
+        if previous is not None:
             raise vast.VastError('A machine is already rented from this LDS. Destroy it before renting another.', 409)
         label = vast.new_label()
+        pending = {'pending': True, 'label': label, 'rented_at': time.time(), 'gpu': offer.get('gpu'),
+                   'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id'),
+                   'disk_gb': offer.get('disk_gb') or vast.DISK_GB, 'prepare': True}
         try:
-            machine_id = vast.rent(key, offer['id'], label, offer.get('disk_gb') or vast.DISK_GB)
+            save(data_dir, pending)
+        except OSError:
+            raise vast.VastError('LDS cannot save a rental record. Check the data folder. Nothing was rented.', 500) from None
+        try:
+            machine_id = vast.rent(key, offer['id'], label, pending['disk_gb'])
         except vast.VastError as exc:
-            if exc.status != 504:
-                raise
-            machine_id = vast.find_by_label(key, label)
-            if machine_id is None:
-                raise vast.VastError('vast.ai did not confirm the rental. Check the vast.ai console before '
-                                     'trying again.', 504)
-        # 'prepare': a new machine, put back from the cloud profile once it is Ready (worker.py).
-        record = {'id': machine_id, 'label': label, 'rented_at': time.time(), 'gpu': offer.get('gpu'),
-                  'per_hour': offer.get('per_hour'), 'where': offer.get('where'), 'offer': offer.get('id'),
-                  'disk_gb': offer.get('disk_gb') or vast.DISK_GB, 'prepare': True}
-        save(data_dir, record)
-        try:
-            (Path(data_dir) / PREVIOUS).unlink()      # a new machine: the previous one's notes are done
-        except FileNotFoundError:
-            pass
-        return record
+            if exc.status == 504:
+                recovered = _recover(key, data_dir, pending)
+                if recovered:
+                    return recovered
+            else:
+                forget(data_dir)  # definitive refusal or failure before sending
+            raise
+        return _confirm(data_dir, pending, machine_id)
 
 
 def note(data_dir, machine_id, **fields):
@@ -147,7 +192,7 @@ def note(data_dir, machine_id, **fields):
     still the same machine. Returns the record, or None."""
     with _lock:
         record = load(data_dir)
-        if record is None or record['id'] != machine_id:
+        if record is None or record.get('id') != machine_id:
             return None
         record.update(fields)
         save(data_dir, record)
@@ -158,22 +203,28 @@ def ours(key, record):
     """The remembered machine as vast.ai describes it, or None once it is gone. Raises while it no
     longer carries the label LDS gave it: LDS then leaves it alone, its API included."""
     inst = vast.instance(key, record['id'])
-    if inst is not None and inst.get('label') not in (None, '', record.get('label')):
+    if (inst is None and record.get('awaiting_instance')
+            and time.time() - record['rented_at'] < START_GRACE):
+        raise vast.VastError('The rental was confirmed but is not visible yet. Refresh LDS Cloud shortly.', 504)
+    if inst is None and vast.find_by_label(key, record['label']) is not None:
+        raise vast.VastError('The rental still appears in the account. Refresh LDS Cloud or check vast.ai.', 409)
+    if inst is not None and inst.get('label') != record['label']:
         raise vast.VastError('This machine no longer carries the label LDS gave it, so LDS leaves it alone. '
                              'Destroy it from the vast.ai console if it is yours.', 409)
     return inst
 
 
-_UNREAD = object()
-
-
-def destroy(key, data_dir, record, inst=_UNREAD):
-    """Destroy the remembered machine (``inst``: its ``ours`` answer, read again when omitted),
-    then forget it, keeping its record as the previous one. A machine already gone is forgotten."""
-    inst = ours(key, record) if inst is _UNREAD else inst
-    if inst is not None:
-        vast.destroy(key, record['id'])
-    forget(data_dir, keep=True)
+def destroy(key, data_dir, record, *, already_gone=False):
+    """Check again after any long backup, then forget only the confirmed machine."""
+    with _lock:
+        active = remembered(data_dir)
+        if active['id'] != record['id'] or active['label'] != record['label']:
+            raise vast.VastError('The rental changed. Refresh LDS Cloud.', 409)
+        if ours(key, active) is not None:
+            if already_gone:
+                raise vast.VastError('The machine is visible again. Refresh LDS Cloud before destroying it.', 409)
+            vast.destroy(key, active['id'])
+        forget(data_dir, keep=True)
 
 
 def remembered(data_dir):
@@ -181,4 +232,6 @@ def remembered(data_dir):
     record = load(data_dir)
     if record is None:
         raise vast.VastError('No machine is rented from this LDS.', 404)
+    if record.get('pending'):
+        raise vast.VastError('The rental is unconfirmed. Check the vast.ai console and refresh LDS Cloud.', 409)
     return record

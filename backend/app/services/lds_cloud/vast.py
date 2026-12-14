@@ -261,14 +261,16 @@ def rent(key, offer_id, label, disk_gb=DISK_GB):
 
 
 def find_by_label(key, label):
-    """After a lost answer: the id of the machine that carries this installation's unique label, if any."""
+    """Only a successful inventory can establish absence after a lost rental answer."""
     code, data = call(key, 'GET', '/instances/', base=API_V1)
-    if code != 200 or not isinstance(data, dict):
-        return None
-    for inst in data.get('instances') or []:
-        if isinstance(inst, dict) and inst.get('label') == label and str(inst.get('id') or '').isdigit():
-            return str(inst['id'])
-    return None
+    items = data.get('instances') if isinstance(data, dict) else None
+    if (code != 200 or not isinstance(items, list) or data.get('success') is False
+            or any(not isinstance(i, dict) or not str(i.get('id') or '').isdigit() for i in items)):
+        raise VastError('LDS could not check the rental. Check the vast.ai console and refresh LDS Cloud.', 504)
+    matches = [str(i['id']) for i in items if i.get('label') == label]
+    if len(matches) > 1:
+        raise VastError('Several machines share the rental label. Check the vast.ai console.', 409)
+    return matches[0] if matches else None
 
 
 # ── the machine ─────────────────────────────────────────────────────────────
@@ -276,9 +278,10 @@ def find_by_label(key, label):
 def instance(key, machine_id):
     """The machine as vast.ai describes it, or None once it no longer exists."""
     code, data = call(key, 'GET', f'/instances/{int(machine_id)}/')
-    if code == 200 and isinstance(data, dict):
-        inst = data.get('instances')
-        return inst if isinstance(inst, dict) else None
+    if code == 200 and isinstance(data, dict) and 'instances' in data and data.get('success') is not False:
+        inst = data['instances']
+        if inst is None or (isinstance(inst, dict) and str(inst.get('id')) == str(machine_id)):
+            return inst
     if code == 404:
         return None
     if _refused(code):
@@ -295,9 +298,10 @@ def set_state(key, machine_id, state):
 
 
 def destroy(key, machine_id):
-    code, _ = call(key, 'DELETE', f'/instances/{int(machine_id)}/')
-    if code not in (200, 404):
-        raise VastError('vast.ai did not destroy the machine. Try again, or use the vast.ai console.')
+    code, data = call(key, 'DELETE', f'/instances/{int(machine_id)}/')
+    if (code not in (200, 404) or (code == 200 and isinstance(data, dict) and data.get('success') is False)
+            or instance(key, machine_id) is not None):
+        raise VastError('vast.ai did not confirm destruction. Refresh LDS Cloud or check the vast.ai console.')
 
 
 def published_port(inst, port):

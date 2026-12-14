@@ -39,6 +39,8 @@ def _answer(fn):
         return fn()
     except vast.VastError as exc:
         return _error(str(exc), exc.status)
+    except OSError:
+        return _error('LDS could not update the rental record. Check the data folder and the vast.ai console.', 500)
 
 
 @bp.post('/key')
@@ -175,7 +177,7 @@ def open_machine():
         # name changes at every boot; the machine's own address when there is none, or on request
         # ("Direct address"): a tunnel carries at most about 100 MB in one request.
         record = machine.remembered(_data_dir())
-        inst = vast.instance(key, record['id'])
+        inst = machine.ours(key, record)
         tunnel = None if direct or not inst else vast.lds_tunnel(inst, record.get('pem'))
         url = vast.open_url(inst, tunnel) if inst else None
         if not url:
@@ -193,6 +195,8 @@ def _change(state):
 
     def run():
         record = machine.remembered(_data_dir())
+        if machine.ours(key, record) is None:
+            raise vast.VastError('The machine is no longer available. Refresh LDS Cloud.', 409)
         if state == 'running':          # the start window, which phase() tells from a failure
             machine.note(_data_dir(), record['id'], started_at=time.time())
         vast.set_state(key, record['id'], state)

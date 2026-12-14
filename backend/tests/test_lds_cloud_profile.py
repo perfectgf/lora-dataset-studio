@@ -618,6 +618,18 @@ def test_destroy_saves_the_work_here_first(client, monkeypatch):
     assert 'message' not in previous['patreon']
 
 
+def test_relabel_during_the_backup_prevents_unlink_and_destroy(computer, monkeypatch):
+    fake = FakeMachine(_zip(), patreon_linked=True)
+    inst = {'id': 501, 'label': computer['label']}
+    monkeypatch.setattr(vast, 'instance', lambda *_: inst)
+    monkeypatch.setattr(vast, 'destroy', lambda *_: pytest.fail('relabelled'))
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    monkeypatch.setattr(worker, 'save_backup', lambda *args: inst.update(label='changed'))
+    worker.destroy('fake', computer)
+    assert worker.status('501')['destroy']['state'] == 'failed' and fake.patreon_linked
+    assert machine.load(worker.folder()) == computer
+
+
 def test_destroy_without_saving_unlinks_or_says_where_the_link_stays(client, monkeypatch):
     monkeypatch.setenv('VAST_API_KEY', 'k-secret')
     worker.reset('destroy')

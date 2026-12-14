@@ -120,6 +120,121 @@ def test_a_lost_rental_answer_is_found_by_its_label(fake, tmp_path):
     assert fake.instances[int(record['id'])]['label'] == record['label']
 
 
+def test_disk_failure_before_renting_never_starts_billing(fake, tmp_path, monkeypatch):
+    def full(*_):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(machine, 'save', full)
+    with pytest.raises(vast.VastError, match='Nothing was rented'):
+        machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    assert not fake.calls
+
+
+def test_disk_failure_after_renting_recovers_on_reopening_by_label(fake, tmp_path, monkeypatch):
+    save = machine.save
+
+    def fail_confirmation(directory, record):
+        if record.get('id'):
+            raise OSError('disk full')
+        save(directory, record)
+
+    monkeypatch.setattr(machine, 'save', fail_confirmation)
+    offer = vast.rank(fake.offers)[0]
+    with pytest.raises(vast.VastError, match='confirmed'):
+        machine.rent('k-secret', tmp_path, offer)
+    assert machine.load(tmp_path)['label'] == fake.instances[501]['label']
+    with pytest.raises(vast.VastError):
+        machine.rent('k-secret', tmp_path, offer)
+    monkeypatch.setattr(machine, 'save', save)
+    assert machine.view('k-secret', tmp_path)['id'] == '501'
+    assert machine.load(tmp_path)['prepare']
+    assert len([c for c in fake.calls if c[0] == 'PUT']) == 1
+
+
+def test_unconfirmed_rental_waits_for_a_late_instance_and_keeps_a_failed_lookup(fake, tmp_path, monkeypatch):
+    fake.lose_rent_answer = True
+    offer = vast.rank(fake.offers)[0]
+
+    def delayed(key, method, path, *args, **kwargs):
+        if path == '/instances/':
+            return 200, {'instances': []}
+        return fake(key, method, path, *args, **kwargs)
+
+    monkeypatch.setattr(vast, 'call', delayed)
+    with pytest.raises(vast.VastError, match='unconfirmed'):
+        machine.rent('k-secret', tmp_path, offer)
+    with pytest.raises(vast.VastError, match='unconfirmed'):
+        machine.rent('k-secret', tmp_path, offer)
+    pending = machine.load(tmp_path)
+    machine.save(tmp_path, {**pending, 'rented_at': 1})
+    monkeypatch.setattr(vast, 'call', lambda *args, **kwargs: (200, {'success': False}))
+    with pytest.raises(vast.VastError):
+        machine.view('k-secret', tmp_path)
+    assert machine.load(tmp_path)['pending']
+    monkeypatch.setattr(vast, 'call', fake)
+    assert machine.view('k-secret', tmp_path)['id'] == '501'
+    assert len([c for c in fake.calls if c[0] == 'PUT']) == 1
+
+
+def test_absent_on_first_poll_does_not_forget_a_confirmed_rental(fake, tmp_path):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    inst = fake.instances.pop(501)
+    with pytest.raises(vast.VastError, match='visible'):
+        machine.view('k-secret', tmp_path)
+    assert machine.load(tmp_path) == record
+    fake.instances[501] = inst
+    assert machine.view('k-secret', tmp_path)['id'] == '501'
+
+
+def test_an_absent_pending_rental_requires_a_new_confirmation_after_the_grace_period(fake, tmp_path):
+    machine.save(tmp_path, {'pending': True, 'label': 'ldscloud-unknown', 'rented_at': 1})
+    with pytest.raises(vast.VastError, match='earlier rental'):
+        machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    assert not [c for c in fake.calls if c[0] == 'PUT']
+    assert machine.load(tmp_path) is None
+
+
+def test_absent_machine_is_not_forgotten_while_the_inventory_still_lists_it(fake, tmp_path, monkeypatch):
+    machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    machine.view('k-secret', tmp_path)
+    monkeypatch.setattr(vast, 'instance', lambda *_: None)
+    with pytest.raises(vast.VastError, match='still appears'):
+        machine.view('k-secret', tmp_path)
+    assert machine.load(tmp_path)['id'] == '501'
+
+
+@pytest.mark.parametrize('bad', ['{', '{}', 'null', '{"id":"501"}'])
+def test_cannot_reopen_invalid_rental_record_as_an_empty_account(fake, tmp_path, bad):
+    (tmp_path / machine.RECORD).write_text(bad, encoding='utf-8')
+    with pytest.raises(vast.VastError, match='cannot read'):
+        machine.view('k-secret', tmp_path)
+    with pytest.raises(vast.VastError, match='cannot read'):
+        machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    assert not fake.calls
+
+
+@pytest.mark.parametrize('bad', [{'success': False}, {}, {'instances': []}, {'instances': {'id': 42}}])
+def test_bad_machine_response_does_not_forget_a_rental(fake, tmp_path, bad, monkeypatch):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    monkeypatch.setattr(vast, 'call', lambda *args, **kwargs: (200, bad))
+    with pytest.raises(vast.VastError):
+        machine.view('k-secret', tmp_path)
+    assert machine.load(tmp_path) == record
+
+
+@pytest.mark.parametrize('reply', [{'success': False}, {'success': True}, {}])
+def test_delete_needs_confirmed_absence_before_forgetting(fake, tmp_path, reply, monkeypatch):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+
+    def still_running(key, method, path, *args, **kwargs):
+        return (200, reply) if method == 'DELETE' else fake(key, method, path, *args, **kwargs)
+
+    monkeypatch.setattr(vast, 'call', still_running)
+    with pytest.raises(vast.VastError, match='destruction'):
+        machine.destroy('k-secret', tmp_path, record)
+    assert machine.load(tmp_path) == record
+
+
 def test_the_key_is_saved_in_the_core_secret_store_and_never_answered(client):
     assert client.post('/api/lds-cloud/key', json={'key': '  '}).status_code == 400
     assert client.post('/api/lds-cloud/key', json={'key': 'k-1\nOTHER=x'}).status_code == 400
@@ -154,6 +269,11 @@ def test_destroy_needs_confirmation_and_spares_a_relabelled_machine(fake, client
     record = machine.rent('k-secret', routes._data_dir(), offer)
     assert client.post('/api/lds-cloud/machine/destroy', json={}).status_code == 400
     fake.instances[int(record['id'])]['label'] = 'someone-else'
+    for action in ('open', 'start', 'stop'):
+        assert client.post('/api/lds-cloud/machine/' + action, json={}).status_code == 409
+    with pytest.raises(vast.VastError, match='label'):
+        routes.worker.connect('k-secret', record, force=True)
+    assert not [c for c in fake.calls if c[0] == 'PUT' and c[1].startswith('/instances/')]
     now = {'confirm': True, 'skip_save': True}      # saving first: test_lds_cloud_profile.py
     assert client.post('/api/lds-cloud/machine/destroy', json=now).status_code == 409
     assert int(record['id']) in fake.instances

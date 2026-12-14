@@ -146,7 +146,7 @@ def connect(key, record, force=False):
     with _cache_lock:
         if not force and _cache['machine'] == record['id'] and now < _cache['until']:
             return _cache['link']
-    inst = vast.instance(key, record['id'])
+    inst = machine.ours(key, record)
     link = None
     if inst is not None and str(inst.get('actual_status') or '').lower() == 'running':
         answers, pem = vast.lds_answers(inst, record.get('pem'))
@@ -171,6 +171,12 @@ def tick():
     """One look at the machine. Returns the seconds until the next one."""
     key, record = _vast_key(), machine.load(folder())
     if not key or record is None:
+        return IDLE
+    if record.get('pending'):
+        try:
+            machine.view(key, folder(), probe=False)
+        except vast.VastError:
+            return INSTANCE_EVERY
         return IDLE
     now = time.time()
     if _last['machine'] != record['id']:       # a new machine: read it now, first backup in half an hour
@@ -372,7 +378,7 @@ def _save_backup(link, record):
     # Destroy can be requested while a new machine is still preparing. Even a perfectly
     # valid export of that machine could replace the only complete copy of the old one.
     active = machine.load(folder())
-    if not active or active['id'] != record['id']:
+    if not active or active.get('id') != record['id'] or active['label'] != record['label']:
         raise BackupError('The machine changed before its backup could start.')
     with profile.lock():
         last = profile.load(folder()).get('backup')
@@ -430,7 +436,7 @@ def _save_backup(link, record):
 
 def periodic_backup(key, record):
     try:
-        link = connect(key, record)
+        link = connect(key, record, force=True)
         if link is not None:
             save_backup(link, record)
     except (BackupError, channel.ChannelError, vast.VastError) as exc:
@@ -477,16 +483,19 @@ def destroy(key, record, save=True):
                 raise BackupError('The machine is not answering, so LDS cannot save your work first. Start the '
                                   'machine and try again, or destroy it without saving.')
             save_backup(link, record)
+            inst = machine.ours(key, record)
         _set('destroy', state='destroying')
         patreon = unlink_patreon(key, record) if inst is not None else {'at': time.time(), 'state': 'gone'}
         machine.note(folder(), record['id'], patreon=patreon)
-        machine.destroy(key, folder(), record, inst=inst)
+        machine.destroy(key, folder(), record, already_gone=inst is None)
         _forget_link()
         _set('destroy', state='done')
     except (BackupError, channel.ChannelError) as exc:
         _set('destroy', state='save_failed', message=str(exc))
     except vast.VastError as exc:
         _set('destroy', state='failed', message=str(exc))
+    except OSError:
+        _set('destroy', state='failed', message='LDS could not update the rental record. Check the vast.ai console.')
 
 
 # ── the next machine, prepared from the profile ─────────────────────────────
@@ -675,7 +684,7 @@ def prepare(key, record):
     if record.get('restore_failed'):
         _set('prepare', machine=record['id'], state='paused', message=RESTORE_PAUSED)
         return
-    link = connect(key, record)
+    link = connect(key, record, force=True)
     if link is None:
         return
     with profile.lock():
@@ -697,6 +706,10 @@ def prepare(key, record):
             _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
             _hold_comfyui(link)
             try:
+                if step['kind'] == 'settings':  # the previous restore may have taken hours
+                    link = connect(key, record, force=True)
+                    if link is None:
+                        raise channel.ChannelError('The machine is no longer available.')
                 run_step(link, step, current, installed, record)
             except StepError as exc:
                 if step['kind'] == 'restore':
