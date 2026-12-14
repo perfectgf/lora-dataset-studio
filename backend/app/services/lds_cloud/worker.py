@@ -33,6 +33,8 @@ RESTART_TIMEOUT = 300
 HOLD_SECONDS = 15 * 60    # the machine holds its automatic ComfyUI restarts this long after each renewal
 HOLD_EVERY = 5 * 60       # and the preparation renews that hold this often while it runs
 KEEP_BACKUPS = 2
+RESTORE_PAUSED = ('LDS could not confirm a complete restore. Your previous backup is protected. '
+                  'Save any new work manually from the machine before destroying it without saving.')
 
 _state_lock = threading.Lock()
 _state = {'prepare': None, 'backup': None, 'destroy': None}
@@ -185,7 +187,9 @@ def tick():
     except (channel.ChannelError, vast.VastError):
         _forget_link()
         return IDLE
-    if record.get('prepare') and not record.get('prepared'):
+    if record.get('restore_failed'):
+        _set('prepare', machine=record['id'], state='paused', message=RESTORE_PAUSED)
+    elif record.get('prepare') and not record.get('prepared'):
         if now - _last['prepare'] >= PREPARE_RETRY and not busy('destroy'):
             _last['prepare'] = now
             spawn('prepare', prepare, key, record)
@@ -365,9 +369,19 @@ def _checked_backup(path, size, result=None):
 
 
 def _save_backup(link, record):
-    fingerprint = capture(link, record)
+    # Destroy can be requested while a new machine is still preparing. Even a perfectly
+    # valid export of that machine could replace the only complete copy of the old one.
+    active = machine.load(folder())
+    if not active or active['id'] != record['id']:
+        raise BackupError('The machine changed before its backup could start.')
     with profile.lock():
         last = profile.load(folder()).get('backup')
+    if active.get('restore_failed') or active.get('restoring'):
+        raise BackupError(RESTORE_PAUSED)
+    if (last and last.get('machine') != active['id'] and active.get('prepare')
+            and not active.get('prepared') and 'restore:' + str(last.get('name')) not in active.get('prepared_steps', [])):
+        raise BackupError('Wait for your previous work to be restored before saving this machine.')
+    fingerprint = capture(link, record)
     directory = folder() / profile.BACKUPS
     if (fingerprint and last and last.get('machine') == record['id'] and last.get('fingerprint') == fingerprint
             and _checked_backup(directory / str(last.get('name')), last.get('bytes'))):
@@ -491,17 +505,32 @@ def _error(data, fallback):
     return str((data or {}).get('error') or fallback) if isinstance(data, dict) else fallback
 
 
-def _restore(link, backup):
+def _restore(link, backup, record):
+    """A full restore imports *new* datasets. Resume polling, never repeat an uncertain upload."""
     path = folder() / profile.BACKUPS / str(backup.get('name'))
-    if not path.is_file():
-        raise StepError('The saved backup is no longer on this computer.')
-    status_code, data = link.upload('/api/backup/full/restore', 'file', str(path), timeout=600,
-                                    progress=lambda done, total: _set('prepare', progress={'done': done, 'total': total}))
-    _set('prepare', progress=None)
-    if status_code != 200 or not (data or {}).get('ok'):
-        raise StepError(_error(data, 'The machine did not accept the backup.'))
-    if data.get('kind') == 'full':
-        _wait(link, '/api/backup/full/restore/status', 'restoring your work')
+    if not _checked_backup(path, backup.get('bytes')):
+        raise StepError('The saved backup is missing or incomplete.')
+    if record.get('restoring'):
+        if record['restoring'] != path.name or not record.get('restore_submitted'):
+            raise StepError('The machine did not confirm receipt of the backup.')
+    else:
+        if not machine.note(folder(), record['id'], restoring=path.name, restore_submitted=False):
+            raise StepError('The machine changed before restoration.')
+        status_code, data = link.upload('/api/backup/full/restore', 'file', str(path), timeout=600,
+                                       progress=lambda done, total: _set('prepare', progress={'done': done, 'total': total}))
+        _set('prepare', progress=None)
+        if status_code != 200 or not isinstance(data, dict) or data.get('ok') is not True or data.get('kind') != 'full':
+            raise StepError(_error(data, 'The machine did not accept the full backup.'))
+        machine.note(folder(), record['id'], restore_submitted=True)
+    result = _wait(link, '/api/backup/full/restore/status', 'restoring your work')
+    if (not isinstance(result, dict) or result.get('ok') is not True or result.get('config_restored') is not True
+            or result.get('skipped') != [] or result.get('loras_skipped') != []
+            or any(type(result.get(key)) is not int for key in ('restored', 'datasets_total', 'runs_restored', 'loras_restored'))
+            or result['restored'] != result['datasets_total']
+            or not _checked_backup(path, backup['bytes'], {'datasets_total': result['restored'],
+                                                           'runs_total': result['runs_restored'],
+                                                           'loras_total': result['loras_restored']})):
+        raise StepError('The machine did not restore all the contents of the backup.')
 
 
 def _hold_comfyui(link, force=False):
@@ -622,11 +651,11 @@ def _settings(link):
     _set('prepare', settings=settings.summary(payload))
 
 
-def run_step(link, step, current, installed):
+def run_step(link, step, current, installed, record):
     """Run one step of profile.plan on the machine. ``installed`` collects the plugins prepared."""
     kind = step['kind']
     if kind == 'restore':
-        _restore(link, current.get('backup') or {})
+        _restore(link, current.get('backup') or {}, record)
     elif kind == 'settings':
         _settings(link)
     elif kind == 'setup':
@@ -643,6 +672,9 @@ def run_step(link, step, current, installed):
 
 def prepare(key, record):
     """Put the profile back on a new machine, resuming after the steps already done."""
+    if record.get('restore_failed'):
+        _set('prepare', machine=record['id'], state='paused', message=RESTORE_PAUSED)
+        return
     link = connect(key, record)
     if link is None:
         return
@@ -665,15 +697,22 @@ def prepare(key, record):
             _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
             _hold_comfyui(link)
             try:
-                run_step(link, step, current, installed)
+                run_step(link, step, current, installed, record)
             except StepError as exc:
+                if step['kind'] == 'restore':
+                    machine.note(folder(), record['id'], restore_failed=True)
+                    _set('prepare', state='paused', current='', progress=None, message=RESTORE_PAUSED,
+                         failed=[{**step, 'message': str(exc)}])
+                    _release_comfyui(link)
+                    return
                 if step['kind'] == 'setup':     # e.g. the caption model while the machine's Ollama starts
                     again.append(step)
                 else:
                     failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
                     _set('prepare', failed=list(failed))
             done.add(step['id'])
-            machine.note(folder(), record['id'], prepared_steps=sorted(done))
+            extra = {'restoring': None, 'restore_submitted': False} if step['kind'] == 'restore' else {}
+            machine.note(folder(), record['id'], prepared_steps=sorted(done), **extra)
             _set('prepare', done=sum(1 for item in steps if item['id'] in done))
         if again:
             time.sleep(SETUP_RETRY_AFTER)
@@ -681,7 +720,7 @@ def prepare(key, record):
             _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
             _hold_comfyui(link)
             try:
-                run_step(link, step, current, installed)
+                run_step(link, step, current, installed, record)
             except StepError as exc:
                 failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
                 _set('prepare', failed=list(failed))

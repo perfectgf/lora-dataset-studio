@@ -274,7 +274,7 @@ def full_profile():
                                           ('members_model', 'patreon.studio', 5)],
                                    plugins=[('local.video', '1.0'), ('patreon.studio', '2.0')],
                                    models_=[('civitai:11:22', 100)]))
-    p['backup'] = {'name': 'lds-full-backup-20261212-120000.zip', 'bytes': 10, 'at': 1}
+    p['backup'] = {'name': 'lds-full-backup-20261212-120000.zip', 'bytes': len(_zip()), 'at': 1}
     return p
 
 
@@ -297,6 +297,8 @@ class FakeMachine:
         self.calls, self.boot, self.backup_zip, self.forgotten = [], 'boot-1', backup_zip, []
         self.backup_result = {'ok': True, 'datasets_total': 0, 'datasets_backed_up': 0, 'skipped': [],
                               'loras_included': True, 'loras_total': 0, 'runs_total': 0}
+        self.restore_result = {'ok': True, 'datasets_total': 0, 'restored': 0, 'skipped': [],
+                               'config_restored': True, 'runs_restored': 0, 'loras_restored': 0, 'loras_skipped': []}
         self.host, self.port, self.token, self.csrf = 'h', 1, 't', None
         self.patreon_linked = patreon_linked
 
@@ -310,7 +312,7 @@ class FakeMachine:
         if path.endswith('/status') and path.startswith('/api/setup/install/'):
             return 200, {'state': 'success'}
         if path in ('/api/backup/full/restore/status',):
-            return 200, {'state': 'done', 'result': {'ok': True}}
+            return 200, {'state': 'done', 'result': self.restore_result}
         if path == '/api/backup/full/status':
             return 200, {'state': 'done', 'result': {**self.backup_result, 'name': 'lds-full-backup-20261212-130000.zip',
                                                     'size_bytes': len(self.backup_zip)}}
@@ -364,11 +366,72 @@ def computer(tmp_path, monkeypatch):
     return record
 
 
-def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monkeypatch):
+def _saved_profile():
     p = full_profile()
     profile.save(worker.folder(), p)
     (worker.folder() / profile.BACKUPS).mkdir(parents=True)
-    (worker.folder() / profile.BACKUPS / p['backup']['name']).write_bytes(b'zip')
+    archive = worker.folder() / profile.BACKUPS / p['backup']['name']
+    archive.write_bytes(_zip())
+    return archive
+
+
+@pytest.mark.parametrize('bad_restore', [
+    {'ok': False}, {'skipped': [{'entry': 'a'}]}, {'loras_skipped': [{'name': 'b'}]},
+    {'config_restored': False}, {'datasets_total': 1}, {'datasets_total': 1, 'restored': 1},
+    {'runs_restored': 1}, {'loras_restored': 1}, {'runs_restored': None},
+])
+def test_incomplete_restore_never_replaces_the_good_copy_even_after_restart(computer, monkeypatch, bad_restore):
+    archive = _saved_profile()
+    before = archive.read_bytes()
+    fake = FakeMachine(_zip(), patreon_linked=True)
+    fake.restore_result.update(bad_restore)
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    monkeypatch.setattr(vast, 'instance', lambda *_: {'id': 501, 'label': computer['label']})
+    monkeypatch.setattr(vast, 'destroy', lambda *_: pytest.fail('incomplete restore'))
+    with pytest.raises(worker.BackupError, match='Wait'):
+        worker.save_backup(fake, computer)  # early Destroy, before the upload
+    worker.prepare('k', computer)
+    paused = machine.load(worker.folder())
+    assert paused['restore_failed'] and not paused.get('prepared') and not paused.get('prepared_steps')
+    worker.reset('prepare')
+    worker.prepare('k', paused)
+    assert worker.status('501')['prepare']['state'] == 'paused'
+    worker.periodic_backup('k', paused)
+    worker.periodic_backup('k', paused)
+    worker.destroy('k', paused)
+    assert worker.status('501')['destroy']['state'] == 'save_failed'
+    assert machine.load(worker.folder()) == paused and fake.patreon_linked
+    assert [c[0] for c in fake.calls if c[0] in ('UPLOAD', 'DOWNLOAD')] == ['UPLOAD']
+    assert profile.load(worker.folder())['backup']['name'] == archive.name and archive.read_bytes() == before
+
+
+def test_an_accepted_restore_resumes_polling_without_importing_twice(computer, monkeypatch):
+    archive = _saved_profile()
+    record = machine.note(worker.folder(), '501', restoring=archive.name, restore_submitted=True)
+    fake = FakeMachine(_zip())
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    worker.prepare('k', record)
+    assert not [c for c in fake.calls if c[0] == 'UPLOAD']
+    assert ('GET', '/api/backup/full/restore/status') in fake.calls
+    record = machine.load(worker.folder())
+    assert record['prepared'] and not record['restoring']
+    assert worker.save_backup(fake, record) == 'saved'
+
+
+def test_unknown_restore_upload_is_not_replayed_or_assumed_successful(computer, monkeypatch):
+    archive = _saved_profile()
+    record = machine.note(worker.folder(), '501', restoring=archive.name, restore_submitted=False)
+    fake = FakeMachine(_zip())
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    worker.prepare('k', record)
+    assert machine.load(worker.folder())['restore_failed']
+    assert not [c for c in fake.calls if c[0] == 'UPLOAD' or 'restore/status' in c[1]]
+    with pytest.raises(worker.BackupError, match='protected'):
+        worker.save_backup(fake, computer)
+
+
+def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monkeypatch):
+    _saved_profile()
     fake = FakeMachine()
     monkeypatch.setattr(worker, 'connect', lambda key, record, force=False: fake)
     worker.prepare('k', computer)
@@ -391,10 +454,7 @@ def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monke
 
 
 def test_the_preparation_restarts_comfyui_at_the_plugins_restart_and_at_its_end_only(computer, monkeypatch):
-    p = full_profile()
-    profile.save(worker.folder(), p)
-    (worker.folder() / profile.BACKUPS).mkdir(parents=True)
-    (worker.folder() / profile.BACKUPS / p['backup']['name']).write_bytes(b'zip')
+    _saved_profile()
     fake = FakeMachine()
     monkeypatch.setattr(worker, 'connect', lambda key, record, force=False: fake)
     worker.prepare('k', computer)
