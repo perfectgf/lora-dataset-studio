@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ideogramFillOperation } from '../components/dataset/studio/ideogramWorkspace';
 import { DEFAULT_STRENGTHS } from '../components/dataset/studio/constants';
 import { defaultCfgFor, defaultStepsFor, mixedModelDefaults } from '../utils/studioModelDefaults';
 import { defaultModelSelection, modelSelectionError } from '../utils/studioFamilySettings';
@@ -96,7 +97,20 @@ export function useStudioForm(d, datasetId, family = null,
   const chosenCps = chosenCheckpoints({
     mineFns: allFns, selCps, guests: guestCps, selGuests, pinned: pinnedCheckpoints,
   });
-  const effectivePrompt = promptText ?? (d?.prompt || '');
+  // Keep the fill description outside the persisted field. Every prompt editor and
+  // the launch must see the same text, including when a single LoRA is selected.
+  const [fill, setFill] = useState({ operation: null, text: '' });
+  const setIdeogramOptions = useCallback((options) => {
+    const operation = ideogramFillOperation(options);
+    setFill((prev) => prev.operation === operation ? prev : { operation, text: '' });
+  }, []);
+  const setFillText = useCallback((next) => {
+    // A description requested in Extend can arrive after switching to Reframe.
+    setFill((prev) => prev.operation !== fill.operation ? prev : {
+      ...prev, text: (typeof next === 'function' ? next(prev.text) : next) ?? '',
+    });
+  }, [fill.operation]);
+  const effectivePrompt = fill.operation ? fill.text : promptText ?? (d?.prompt || '');
   // Default to the first entry, including Krea Official (value empty string),
   // so the default chip appears selected; the backend maps it to its wired default.
   const effectiveModels = selModels ?? defaultModelSelection(d?.z_models, d?.default_model);
@@ -202,7 +216,8 @@ export function useStudioForm(d, datasetId, family = null,
     modelDefaultCfg, modelDefaultSteps,
     mixedModelDefaults: mixedModelDefaults(d, effectiveModels),
     guestCps, modelError, resetModels,
-    setSelSts, setSeed, setSeedLocked, setGenCount, setPromptText,
+    setSelSts, setSeed, setSeedLocked, setGenCount, setPromptText: fill.operation ? setFillText : setPromptText,
+    fillOperation: fill.operation, setIdeogramOptions,
     toggleCp, addGuest, removeGuest, toggleGuest,
     toggleSt, toggleAspect, toggleCfg, toggleStep, toggleStep2, toggleModel, rollSeed, nextSeed,
   };

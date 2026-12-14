@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { STRENGTH_CHOICES } from './constants';
 import { fmt } from '../../../utils/studioFormat';
@@ -42,6 +42,12 @@ export default function RunSetupPanel({ d, studio, form, datasetId,
   // for precision, format, detail, negative and always-on LoRAs. It gates by FAMILY and persists
   // its own settings.
   const [genSettings, setGenSettings] = useState({});
+  const [generationProblem, setGenerationProblem] = useState('');
+  const { setIdeogramOptions, fillOperation } = form;
+  const onGenerationChange = useCallback((settings) => {
+    setGenSettings(settings);
+    setIdeogramOptions?.(settings.ideogram_options);
+  }, [setIdeogramOptions]);
   // Launch 409 studio_missing (P0-a) produces an actionable banner naming missing model files and
   // nodes.
   const [preflight, setPreflight] = useState(null);
@@ -92,8 +98,11 @@ export default function RunSetupPanel({ d, studio, form, datasetId,
   const cells = cellTotal != null ? cellTotal : form.total;
   const total = cells * promptMult;
   const modelError = d.generation_readiness?.config_error || form.modelError;
+  const promptProblem = fillOperation && !form.effectivePrompt.trim() && !allPickedPrompts.length
+    ? 'Describe what fills the new space.' : '';
   const canLaunch = total > 0 && !d.pending && !d.gpu_busy && !studio.launching
-    && !launchBlocked && !modelError && d.generation_readiness?.models_ready !== false
+    && !launchBlocked && !generationProblem && !promptProblem && !modelError
+    && d.generation_readiness?.models_ready !== false
     && !d.generation_readiness?.missing_nodes?.length;
   const launchText = batchLaunchText(launchLabel, allPickedPrompts);
   // Always-on LoRA batch comparison generates each configuration WITHOUT then WITH each checked
@@ -215,10 +224,10 @@ export default function RunSetupPanel({ d, studio, form, datasetId,
 
           <PromptField
             value={form.effectivePrompt}
-            placeholder={d.prompt}
+            placeholder={fillOperation ? 'Describe what fills the new space.' : d.prompt}
             onChange={form.setPromptText}
             onReset={() => form.setPromptText(null)}
-            isCustom={form.promptText !== null && form.promptText !== d.prompt}
+            isCustom={!fillOperation && form.promptText !== null && form.promptText !== d.prompt}
             recentPrompts={d.recent_prompts}
             datasetId={datasetId}
             onDeletePrompt={studio.deletePrompt}
@@ -294,7 +303,8 @@ export default function RunSetupPanel({ d, studio, form, datasetId,
             storagePrefix={genStoragePrefix
               || `studioGen_${datasetId || 'x'}_${d.family || 'default'}`}
             permanentLoras={d.permanent_loras}
-            onChange={setGenSettings}
+            onChange={onGenerationChange}
+            onValidityChange={setGenerationProblem}
           />
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -314,6 +324,11 @@ export default function RunSetupPanel({ d, studio, form, datasetId,
             <LaunchBar canLaunch={canLaunch} launching={studio.launching} onLaunch={onLaunch}
               label={launchText} title={launchHint} />
           </div>
+          {(generationProblem || promptProblem) && (
+            <p className="m-0 text-[0.6875rem] text-content-muted" role="status">
+              {generationProblem || promptProblem}
+            </p>
+          )}
           {/* A dead button that does not say why is what this replaces: the
               canvas passes the real reason (mixed families, nothing picked) and
               it is shown right under the button, not only in a tooltip. */}

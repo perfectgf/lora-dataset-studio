@@ -614,6 +614,14 @@ def _ideogram_run_options(user_id, family, value):
     return ideogram_studio.normalize_options(value, user_id)
 
 
+def _require_fill_prompt(ideogram_options, prompt_axis):
+    """Check both Studio launch paths before substituting a dataset portrait."""
+    if ideogram_options and None in prompt_axis:
+        from .ideogram_studio import fills
+        if fills(ideogram_options):
+            raise ValueError('Extend and Reframe need a prompt: describe what fills the new space')
+
+
 def generation_capabilities(family):
     caps = {'negative_prompt': family in ('zimage', 'anima', 'qwenimage21', 'moss', 'krea')}
     if family == 'krea':
@@ -3298,10 +3306,11 @@ def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
     # Use the optional custom prompt or default identity prompt, without the
     # trigger when unchecked. The fallback must honor the same choice so empty
     # prompts do not contradict the "no trigger" metadata.
-    prompt = (prompt or '').strip() or identity_prompt(ds, with_trigger=inject_trigger)
-    # Prompt batch: no selection gives [prompt], preserving the previous path.
+    prompt_axis = _prompt_axis(prompts, (prompt or '').strip() or None)
+    _require_fill_prompt(ideogram_options, prompt_axis)
+    if prompt_axis[0] is None:
+        prompt_axis = [identity_prompt(ds, with_trigger=inject_trigger)]
     # Preflight and logging use the first prompt.
-    prompt_axis = _prompt_axis(prompts, prompt)
     prompt = prompt_axis[0]
 
     # Architecture note: family_of_lora derives family from the folder, so a
@@ -3880,12 +3889,7 @@ def create_comparison_run(user_id, selections, strengths, settings=None, *,
         steps_list, cfgs = [ideogram_options['steps']], [1.0]
     valid_models, seed, count, seeds, prompt_axis = _cmp_seed_and_prompts(
         models, z_model, z_models, seed, count, prompt, prompts, family=run_type)
-    if ideogram_options and None in prompt_axis:
-        from .ideogram_studio import fills
-        # Without one, the magic prompt invents an edit and the new space repeats the
-        # subject; never the default portrait prompt either.
-        if fills(ideogram_options):
-            raise ValueError('Extend and Reframe need a prompt: describe what fills the new space')
+    _require_fill_prompt(ideogram_options, prompt_axis)
     if base_family is not None:
         # Ideogram 4.6's base model takes the always-on LoRAs of its workspace panel.
         if combine or external_loras or ((permanent_loras or batch_loras) and run_type != 'ideogram46'):

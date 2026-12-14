@@ -530,3 +530,36 @@ def test_extend_and_reframe_need_their_own_prompt_never_a_default(client, monkey
         refused = client.post('/api/studio/run', json={**body, 'ideogram_options': options})
         assert refused.status_code == 400
         assert 'enter a prompt' in refused.get_json()['error']
+
+
+def test_single_lora_fill_never_substitutes_the_dataset_portrait(client, monkeypatch):
+    """Selecting just one LoRA uses the dataset route, not the comparison route."""
+    from app.models import LoraTestImage
+
+    checkpoint = 'ideogram46/mira-000500.safetensors'
+    monkeypatch.setattr('app.capabilities.probe_comfyui', lambda: {'ok': True, 'status': 'ok'})
+    monkeypatch.setattr('app.services.studio_pictures.reference_path', lambda *args: None)
+    monkeypatch.setattr(studio, '_pool_for_family', lambda family: (
+        [{'filename': checkpoint}] if family == 'ideogram46' else []))
+    monkeypatch.setattr(studio, '_resolve_lora_abs_path', lambda name: None)
+    monkeypatch.setattr(studio, 'gpu_busy_reason', lambda: None)
+    monkeypatch.setattr(studio, '_active_run_count', lambda *args: 0)
+    monkeypatch.setattr(studio, '_require_family_bases', lambda family: ['base.safetensors'])
+    monkeypatch.setattr(studio, '_target_node_classes', lambda: None)
+    monkeypatch.setattr(studio, '_preflight_checkpoint_arch', lambda *args: None)
+    monkeypatch.setattr(studio, '_preflight_run', lambda *args, **kwargs: None)
+    monkeypatch.setattr(studio, '_build_cell_workflow', lambda *args, **kwargs: {'1': {}})
+    monkeypatch.setattr(studio.queue_manager, 'add_job', lambda **kwargs: None)
+    dataset = client.post('/api/dataset/create', json={'name': 'Mira', 'trigger_word': 'mira'}).get_json()
+    url = f"/api/dataset/{dataset['id']}/lora-test/run"
+    body = {'checkpoints': [checkpoint], 'strengths': [1.0], 'aspects': ['1:1'], 'z_models': ['base.safetensors']}
+    options = {'mode': 'edit', 'references': [{'id': 'a' * 64}], **EXTEND}
+    for operation in ('extend', 'reframe'):
+        body['ideogram_options'] = {**options, 'operation': operation}
+        refused = client.post(url, json={**body, 'prompt': '   ', 'prompts': ['  ']})
+        assert refused.status_code == 400, refused.get_json()
+        assert 'describe what fills the new space' in refused.get_json()['error']
+    accepted = client.post(url, json={**body, 'prompts': ['a quiet street']})
+    assert accepted.status_code == 200, accepted.get_json()
+    with client.application.app_context():
+        assert [c.prompt for c in LoraTestImage.query.filter_by(dataset_id=dataset['id'])] == ['a quiet street']
