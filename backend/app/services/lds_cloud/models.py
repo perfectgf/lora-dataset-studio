@@ -13,6 +13,7 @@ loras folder, with a note. Weights only: ``.safetensors`` LoRAs and checkpoints,
 import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -26,6 +27,8 @@ import requests
 from ... import config as cfg
 from .. import civitai_link, model_download
 from . import journal
+
+logger = logging.getLogger(__name__)
 
 STORE = 'models.json'
 STAGING = '.lds-cloud-downloads'
@@ -390,8 +393,9 @@ def _download(job_id):
         try:
             from ...utils import comfyui
             comfyui.clear_model_caches()
-        except Exception:
-            pass
+        except Exception as exc:
+            # The file is already installed. Do not log paths or download URLs.
+            logger.warning('Could not refresh model caches after installation (%s)', type(exc).__name__)
         shown = _shown(dest)
         journal.record_model({**item, 'family': family, 'folder': shown})
         _update(job, state='done', dest=shown, path=str(dest), note=note, message='', progress=None)
