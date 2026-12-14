@@ -520,6 +520,46 @@ def test_the_computer_holds_the_machine_comfyui_restarts(client, monkeypatch):
     assert client.post('/api/cloud-machine/comfyui-hold', json={'hold': False}).get_json()['held'] is False
 
 
+@pytest.mark.parametrize('interrupted_at', ['before_apply', 'restart_reply'])
+def test_unfinished_setup_and_plugins_resume_after_a_disconnect(computer, monkeypatch, interrupted_at):
+    p = profile._empty()
+    profile.merge(p, 'a', snapshot(setup=[('face_scoring', None, None)], plugins=[('local.video', '1')]))
+    profile.save(worker.folder(), p)
+    fake = FakeMachine()
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    monkeypatch.setattr(worker, 'SETUP_RETRY_AFTER', 0)
+    post, get = fake.post_json, fake.get_json
+
+    def interrupt(path, *args, **kwargs):
+        response = post(path, *args, **kwargs)
+        if path == '/api/setup/install/face_scoring':
+            return 500, {'error': 'not ready'}
+        if path == '/api/plugins/apply' and interrupted_at == 'restart_reply':
+            raise worker.channel.ChannelError('lost the reply')
+        return response
+
+    def read(path, *args, **kwargs):
+        if path == '/api/health' and interrupted_at == 'before_apply':
+            raise worker.channel.ChannelError('lost the connection after installing')
+        return get(path, *args, **kwargs)
+
+    monkeypatch.setattr(fake, 'get_json', read)
+    monkeypatch.setattr(fake, 'post_json', interrupt)
+    worker.prepare('k', computer)
+    paused = machine.load(worker.folder())
+    assert paused['apply_pending'] and not paused.get('prepared')
+    assert 'setup:face_scoring' not in paused['prepared_steps'] and 'apply' not in paused['prepared_steps']
+    monkeypatch.setattr(fake, 'get_json', get)
+    monkeypatch.setattr(fake, 'post_json', post)
+    worker.prepare('k', paused)
+    record = machine.load(worker.folder())
+    assert record['prepared'] and not record['apply_pending'] and 'apply' in record['prepared_steps']
+    assert 'setup:face_scoring' in record['prepared_steps']
+    posted = [call[1] for call in fake.calls if call[0] == 'POST']
+    assert posted.count('/api/plugins/store/install') == posted.count('/api/plugins/apply') == 1
+    assert posted.count('/api/setup/install/face_scoring') == 2
+
+
 def test_the_resolver_refuses_a_changed_profile_file_before_requesting_a_download(computer, monkeypatch):
     fake = FakeMachine()
     monkeypatch.setattr(fake, 'get_json', lambda *_: (200, {'jobs': [

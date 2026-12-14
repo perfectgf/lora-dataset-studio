@@ -592,8 +592,8 @@ def _setup(link, action):
     raise StepError('This Setup item did not finish in time.')
 
 
-def _plugin(link, plugin_id):
-    """Install one plugin through the machine's store. Returns whether a package was prepared."""
+def _plugin(link, plugin_id, record):
+    """Remember the need to restart before a successful install can lose its reply."""
     status_code, plan = link.post_json('/api/plugins/store/plan', {'id': plugin_id})
     if status_code != 200 or not isinstance(plan, dict) or not plan.get('plan_id'):
         raise StepError(_error(plan, 'The store could not plan this plugin.'))
@@ -602,21 +602,33 @@ def _plugin(link, plugin_id):
     if plan.get('purchase_required'):
         raise StepError('This plugin needs a purchase on the machine.')
     if not plan.get('packages'):
-        return False
+        return
+    was_pending = bool(record.get('apply_pending'))
+    if not machine.note(folder(), record['id'], apply_pending=True, apply_boot=None):
+        raise channel.ChannelError('The rental changed during plugin installation.')
+    record.update(apply_pending=True, apply_boot=None)
     status_code, data = link.post_json('/api/plugins/store/install', {'id': plugin_id, 'plan_id': plan['plan_id']})
     if status_code != 200:
+        record['apply_pending'] = was_pending
+        machine.note(folder(), record['id'], apply_pending=was_pending)
         raise StepError(_error(data, 'The store could not install this plugin.'))
-    return True
 
 
-def _apply(link):
+def _apply(link, record):
     """Restart the machine's LDS with its new plugins and wait until it answers again. ComfyUI
     restarts just before, once, for the node packs installed so far; the hold then goes on for
     the plugins' own Setup items."""
+    status_code, health = link.get_json('/api/health')
+    boot = (health or {}).get('boot') if isinstance(health, dict) else None
+    if status_code != 200 or not boot:
+        raise channel.ChannelError('LDS could not confirm the current boot.')
+    if record.get('apply_boot') and record['apply_boot'] != boot:
+        link.csrf = None  # restart already completed while our connection was down
+        return
     _release_comfyui(link, wait=RESTART_TIMEOUT)
     _hold_comfyui(link, force=True)
-    _status, health = link.get_json('/api/health')
-    boot = (health or {}).get('boot') if isinstance(health, dict) else None
+    if not machine.note(folder(), record['id'], apply_boot=boot):
+        raise channel.ChannelError('The rental changed during restart.')
     status_code, data = link.post_json('/api/plugins/apply', {})
     if status_code != 200:
         raise StepError(_error(data, 'LDS on the machine could not restart with its plugins.'))
@@ -672,8 +684,8 @@ def _settings(link):
     _set('prepare', settings=settings.summary(payload))
 
 
-def run_step(link, step, current, installed, record):
-    """Run one step of profile.plan on the machine. ``installed`` collects the plugins prepared."""
+def run_step(link, step, current, record):
+    """Run one step of profile.plan on the machine."""
     kind = step['kind']
     if kind == 'restore':
         _restore(link, current.get('backup') or {}, record)
@@ -682,11 +694,10 @@ def run_step(link, step, current, installed, record):
     elif kind == 'setup':
         _setup(link, step['key'])
     elif kind == 'plugin':
-        if _plugin(link, step['key']):
-            installed.add(step['key'])
+        _plugin(link, step['key'], record)
     elif kind == 'apply':
-        if installed:
-            _apply(link)
+        if record.get('apply_pending'):
+            _apply(link, record)
     elif kind == 'model':
         _model(link, current['models'].get(step['key']) or {})
 
@@ -703,9 +714,12 @@ def prepare(key, record):
         current = profile.load(folder())
     steps, notes = profile.plan(current, _members_allowed(link))
     done = set(record.get('prepared_steps') or [])
+    if record.get('apply_pending'):
+        done.discard('apply')
+        if not any(step['kind'] == 'apply' for step in steps):
+            steps.insert(0, {'id': 'apply', 'kind': 'apply', 'key': 'apply', 'label': 'Restarting LDS with its plugins'})
     todo = [step for step in steps if step['id'] not in done]
     failed = []
-    installed = set()
     _set('prepare', machine=record['id'], state='running', total=len(steps), current='', notes=notes,
          failed=[], progress=None, message='', done=sum(1 for step in steps if step['id'] in done))
     again = []
@@ -722,7 +736,7 @@ def prepare(key, record):
                     link = connect(key, record, force=True)
                     if link is None:
                         raise channel.ChannelError('The machine is no longer available.')
-                run_step(link, step, current, installed, record)
+                run_step(link, step, current, record)
             except StepError as exc:
                 if step['kind'] == 'restore':
                     machine.note(folder(), record['id'], restore_failed=True)
@@ -732,11 +746,18 @@ def prepare(key, record):
                     return
                 if step['kind'] == 'setup':     # e.g. the caption model while the machine's Ollama starts
                     again.append(step)
+                    continue  # no checkpoint before the retry, even if the connection drops
+                elif step['kind'] == 'apply':
+                    _set('prepare', state='paused', current='', progress=None, message=str(exc) + ' LDS will retry.')
+                    _release_comfyui(link)
+                    return
                 else:
                     failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
                     _set('prepare', failed=list(failed))
             done.add(step['id'])
             extra = {'restoring': None, 'restore_submitted': False} if step['kind'] == 'restore' else {}
+            if step['kind'] == 'apply':
+                extra = {'apply_pending': False, 'apply_boot': None}
             machine.note(folder(), record['id'], prepared_steps=sorted(done), **extra)
             _set('prepare', done=sum(1 for item in steps if item['id'] in done))
         if again:
@@ -745,10 +766,13 @@ def prepare(key, record):
             _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
             _hold_comfyui(link)
             try:
-                run_step(link, step, current, installed, record)
+                run_step(link, step, current, record)
             except StepError as exc:
                 failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
                 _set('prepare', failed=list(failed))
+            done.add(step['id'])
+            machine.note(folder(), record['id'], prepared_steps=sorted(done))
+            _set('prepare', done=sum(1 for item in steps if item['id'] in done))
     except (channel.ChannelError, vast.VastError):
         _forget_link()
         _set('prepare', state='paused', current='', progress=None,
