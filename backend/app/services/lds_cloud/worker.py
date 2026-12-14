@@ -13,7 +13,6 @@ import os
 import threading
 import time
 import urllib.parse
-import zipfile
 
 from ... import config as cfg
 from .. import civitai_link, hf_link
@@ -348,6 +347,21 @@ def save_backup(link, record):
             message = str(exc) or 'The machine stopped answering during the backup.'
             _set('backup', state='failed', message=message)
             raise BackupError(message) from None
+        except OSError:
+            message = 'LDS could not save the backup on this computer. Check disk space and try again.'
+            _set('backup', state='failed', message=message)
+            raise BackupError(message) from None
+
+
+def _checked_backup(path, size, result=None):
+    from .. import full_backup
+    try:
+        if type(size) is not int or path.stat().st_size != size:
+            return False
+        full_backup.check_cloud_backup(path, result)
+    except Exception:  # corrupt, missing or unreadable archives must never authorize destruction
+        return False
+    return True
 
 
 def _save_backup(link, record):
@@ -356,7 +370,7 @@ def _save_backup(link, record):
         last = profile.load(folder()).get('backup')
     directory = folder() / profile.BACKUPS
     if (fingerprint and last and last.get('machine') == record['id'] and last.get('fingerprint') == fingerprint
-            and (directory / str(last.get('name'))).is_file()):
+            and _checked_backup(directory / str(last.get('name')), last.get('bytes'))):
         return 'unchanged'
     _set('backup', state='running', message='', done=0, total=0)
     for _attempt in range(2):
@@ -368,17 +382,24 @@ def _save_backup(link, record):
     if status_code != 200:
         raise BackupError(str((data or {}).get('error') or 'The machine could not start its backup.'))
     result = _wait(link, '/api/backup/full/status', 'its backup')
+    if (not isinstance(result, dict) or result.get('ok') is not True or result.get('skipped') != []
+            or type(result.get('datasets_total')) is not int
+            or result.get('datasets_backed_up') != result['datasets_total']
+            or result.get('loras_included') is not True):
+        raise BackupError('The machine could not back up all your work. Wait for any active jobs to finish and retry.')
     name, size = str(result.get('name') or ''), result.get('size_bytes')
     if not name.startswith('lds-full-backup-') or not name.endswith('.zip') or os.path.basename(name) != name:
         raise BackupError('The machine did not name its backup.')
     directory.mkdir(parents=True, exist_ok=True)
     part = directory / (name + '.part')
-    link.download('/api/backup/full/download?name=' + urllib.parse.quote(name), part,
-                  progress=lambda done, total: _set('backup', done=done, total=total))
-    if (isinstance(size, int) and os.path.getsize(part) != size) or not zipfile.is_zipfile(part):
+    try:
+        link.download('/api/backup/full/download?name=' + urllib.parse.quote(name), part,
+                      progress=lambda done, total: _set('backup', done=done, total=total))
+        if not _checked_backup(part, size, result):
+            raise BackupError('The backup is incomplete or unreadable. Check the machine and try again.')
+        os.replace(part, directory / name)
+    finally:
         part.unlink(missing_ok=True)
-        raise BackupError('The backup did not arrive whole. LDS tries again later.')
-    os.replace(part, directory / name)
     with profile.lock():
         current = profile.load(folder())
         current['backup'] = {'name': name, 'bytes': os.path.getsize(directory / name), 'at': time.time(),

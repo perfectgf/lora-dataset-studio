@@ -431,7 +431,7 @@ def _training_runs_for(dataset_ids) -> list:
     return out
 
 
-def _add_dataset_loras(master, user_id, ds, families, seen) -> list:
+def _add_dataset_loras(master, user_id, ds, families, seen, omissions) -> list:
     """Add this dataset's deployed LoRA .safetensors (across the families it was
     trained in) to the master under loras/<source_id>/<family>/<name>. Returns a
     list of manifest entries; a family with an unconfigured ComfyUI or no deployed
@@ -444,10 +444,12 @@ def _add_dataset_loras(master, user_id, ds, families, seen) -> list:
         except Exception:
             logger.exception('full backup: listing LoRA for dataset #%s (%s) failed',
                              ds.id, fam)
+            omissions.add('loras')
             paths = []
         for src in paths:
             name = os.path.basename(src)
             if not _LORA_NAME_RE.fullmatch(name):
+                omissions.add('loras')
                 continue
             entry = f'{_LORAS_PREFIX}{ds.id}/{fam}/{name}'
             if entry in seen:
@@ -458,6 +460,7 @@ def _add_dataset_loras(master, user_id, ds, families, seen) -> list:
                 master.write(src, entry, compress_type=zipfile.ZIP_STORED)
             except OSError:
                 logger.exception('full backup: LoRA %r unreadable, skipped', src)
+                omissions.add('loras')
                 continue
             added.append({'source_id': ds.id, 'family': fam,
                           'name': name, 'entry': entry, 'bytes': size})
@@ -477,10 +480,13 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
     total = len(datasets)
     if check_disk:
         check_disk_space()
+    omissions = set()
     try:
         stats = svc.dataset_list_stats(user_id)
     except Exception:
         stats = {}
+        if include_loras:
+            omissions.add('loras')
 
     manifest_datasets = []
     manifest_loras = []
@@ -517,7 +523,7 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                     if include_loras:
                         manifest_loras.extend(
                             _add_dataset_loras(master, user_id, ds, families,
-                                               lora_entries_seen))
+                                               lora_entries_seen, omissions))
                     backed_up += 1
                 except Exception as exc:
                     logger.exception('full backup: dataset #%s (%r) skipped',
@@ -537,6 +543,7 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                 runs = _training_runs_for(backed_up_ids)
             except Exception:
                 logger.exception('full backup: collecting training runs failed')
+                omissions.add('runs')
                 runs = []
             master.writestr(_RUNS_NAME,
                             json.dumps(runs, ensure_ascii=False, indent=1))
@@ -553,6 +560,12 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                 'loras': manifest_loras,
                 'skipped': skipped,
             }
+            # Keep partial manual backups usable. Only the Cloud computer needs to
+            # distinguish omitted data from a machine that has no trained models.
+            if omissions:
+                from .. import capabilities
+                if capabilities.cloud_machine():
+                    manifest['omitted'] = sorted(omissions)
             master.writestr(_MANIFEST_NAME,
                             json.dumps(manifest, ensure_ascii=False, indent=1))
         os.replace(part, out_path)
@@ -667,6 +680,46 @@ def _dataset_entry_sources_from_manifest(manifest: dict) -> dict:
             raise ValueError('duplicate dataset entry in full-backup manifest')
         sources[entry] = source_id
     return sources
+
+
+def check_cloud_backup(path, result=None):
+    """Validate a Cloud copy before it can replace the last backup or authorize Destroy.
+
+    Check the same envelope as restore, reading only bounded metadata, never unpacking
+    dataset archives or weights. A v2 machine may predate the optional omission report.
+    """
+    with zipfile.ZipFile(path) as archive:
+        entries = _validate_master_archive(archive)
+        budget = _MasterExtractionBudget(_MAX_MASTER_MANIFEST_BYTES)
+        manifest = json.loads(_read_master_entry_bounded(
+            archive, entries[_MANIFEST_NAME], maximum=_MAX_MASTER_MANIFEST_BYTES, budget=budget))
+        if (not isinstance(manifest, dict) or manifest.get('format') != FULL_BACKUP_FORMAT
+                or manifest.get('version') != FULL_BACKUP_VERSION or manifest.get('skipped') != []
+                or manifest.get('omitted') or not isinstance(manifest.get('loras'), list)
+                or any(manifest.get(k) is not True for k in ('config_included', 'runs_included', 'loras_included'))):
+            raise ValueError('incomplete cloud backup')
+        sources = _dataset_entry_sources_from_manifest(manifest)
+        ids = set(sources.values())
+        if len(ids) != len(sources) or len(ids) > _MAX_DATASET_ENTRIES:
+            raise ValueError('invalid cloud dataset count')
+        expected = {_MANIFEST_NAME, _CONFIG_NAME, _RUNS_NAME}
+        for item in manifest['datasets'] + manifest['loras']:
+            name = item['entry']
+            if (name in expected or name not in entries or entries[name].file_size != item['bytes']
+                    or item['bytes'] <= 0 or item['source_id'] not in ids):
+                raise ValueError('missing or inconsistent cloud backup file')
+            expected.add(name)
+        for name, source in sources.items():
+            if not _MASTER_DATASET_ENTRY_RE.fullmatch(name) or not name.startswith(f'datasets/{source}-'):
+                raise ValueError('invalid cloud dataset entry')
+        for item in manifest['loras']:
+            if item['entry'] != f"loras/{item['source_id']}/{item['family']}/{item['name']}":
+                raise ValueError('invalid cloud LoRA entry')
+        if set(entries) != expected or entries[_CONFIG_NAME].file_size < 2 or entries[_RUNS_NAME].file_size < 2:
+            raise ValueError('missing cloud backup metadata')
+        if result is not None and (len(ids) != result['datasets_total'] or len(manifest['loras']) != result['loras_total']
+                                   or manifest['runs_total'] != result['runs_total']):
+            raise ValueError('cloud backup totals do not match')
 
 
 def restore_full_backup(user_id, master_path, *,

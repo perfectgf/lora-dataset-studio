@@ -295,6 +295,8 @@ class FakeMachine:
 
     def __init__(self, backup_zip=b'', patreon_linked=False):
         self.calls, self.boot, self.backup_zip, self.forgotten = [], 'boot-1', backup_zip, []
+        self.backup_result = {'ok': True, 'datasets_total': 0, 'datasets_backed_up': 0, 'skipped': [],
+                              'loras_included': True, 'loras_total': 0, 'runs_total': 0}
         self.host, self.port, self.token, self.csrf = 'h', 1, 't', None
         self.patreon_linked = patreon_linked
 
@@ -310,7 +312,7 @@ class FakeMachine:
         if path in ('/api/backup/full/restore/status',):
             return 200, {'state': 'done', 'result': {'ok': True}}
         if path == '/api/backup/full/status':
-            return 200, {'state': 'done', 'result': {'name': 'lds-full-backup-20261212-130000.zip',
+            return 200, {'state': 'done', 'result': {**self.backup_result, 'name': 'lds-full-backup-20261212-130000.zip',
                                                     'size_bytes': len(self.backup_zip)}}
         if path == '/api/cloud-machine/models':
             return 200, {'ok': True, 'jobs': [{'id': 'j1', 'state': 'done'}]}
@@ -437,10 +439,15 @@ def test_waiting_links_are_answered_here_and_the_key_stays_here(computer, monkey
     assert [c[2] for c in fake.calls if c[0] == 'POST'] == [{'id': 'j9', 'error': civitai_link.SIGN_IN}]
 
 
-def _zip():
+def _zip(**overrides):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w') as z:
-        z.writestr('manifest.json', '{}')
+        z.writestr('config.json', '{}')
+        z.writestr('runs.json', '[]')
+        z.writestr('manifest.json', json.dumps({
+            'format': 'lds-full-backup', 'version': 2, 'datasets': [], 'skipped': [],
+            'loras': [], 'runs_total': 0, 'config_included': True, 'runs_included': True,
+            'loras_included': True, **overrides}))
     return buffer.getvalue()
 
 
@@ -448,6 +455,74 @@ def _quiet(timeout=10):
     deadline = time.time() + timeout
     while worker.busy('destroy') and time.time() < deadline:
         time.sleep(0.05)
+
+
+@pytest.mark.parametrize('bad_status, bad_manifest', [
+    ({'datasets_total': 1, 'skipped': [{'id': 7}]}, {}),
+    ({'datasets_total': 1}, {}),
+    ({}, {'skipped': [{'id': 7}]}),
+    ({}, {'omitted': ['loras']}),
+    ({}, {'format': 'lds-dataset-backup'}),
+    ({'datasets_total': 1, 'datasets_backed_up': 1},
+     {'datasets': [{'source_id': 7, 'entry': 'datasets/7-subject.zip', 'bytes': 42}]}),
+])
+def test_destroy_keeps_machine_and_last_good_copy_on_partial_backup(computer, monkeypatch, bad_status, bad_manifest):
+    fake = FakeMachine(_zip(**bad_manifest), patreon_linked=True)
+    fake.backup_result.update(bad_status)
+    monkeypatch.setattr(vast, 'instance', lambda *_: {'id': 501, 'label': computer['label']})
+    monkeypatch.setattr(vast, 'destroy', lambda *_: pytest.fail('partial backup must not authorize Destroy'))
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    directory = worker.folder() / profile.BACKUPS
+    directory.mkdir()
+    good = directory / 'lds-full-backup-20261212-130000.zip'
+    original = _zip()
+    good.write_bytes(original)
+    state = profile.load(worker.folder())
+    state['backup'] = {'name': good.name, 'bytes': good.stat().st_size, 'machine': '501', 'fingerprint': 'fp-0'}
+    profile.save(worker.folder(), state)
+    worker.destroy('fake', computer)
+    assert worker.status('501')['destroy']['state'] == 'save_failed'
+    assert machine.load(worker.folder()) == computer and fake.patreon_linked and not fake.forgotten
+    assert profile.load(worker.folder())['backup'] == state['backup']
+    assert good.read_bytes() == original and not list(directory.glob('*.part'))
+
+
+def test_cloud_accepts_real_full_export_but_not_omitted_training_runs(app, tmp_path, monkeypatch):
+    from app.services import face_dataset_service as datasets, full_backup
+
+    def unreadable(_ids):
+        raise OSError('training history unavailable')
+
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    with app.app_context():
+        datasets.create_dataset(cfg.LOCAL_USER, 'Subject', 'subject')
+        archive = tmp_path / 'master.zip'
+        result = full_backup.build_full_backup(cfg.LOCAL_USER, str(archive), include_loras=True)
+        assert result['datasets_backed_up'] == 1
+        assert worker._checked_backup(archive, result['size_bytes'], result)
+        assert worker._checked_backup(archive, result['size_bytes'])
+        monkeypatch.setattr(full_backup, '_training_runs_for', unreadable)
+        result = full_backup.build_full_backup(cfg.LOCAL_USER, str(archive), include_loras=True)
+        assert result['ok'] and result['skipped'] == []  # the portable dataset is still usable
+        assert not worker._checked_backup(archive, result['size_bytes'], result)
+
+
+def test_destroy_rechecks_legacy_backup_even_with_same_fingerprint(computer, monkeypatch):
+    fake = FakeMachine(_zip(skipped=[{'id': 7}]), patreon_linked=True)
+    monkeypatch.setattr(vast, 'instance', lambda *_: {'id': 501, 'label': computer['label']})
+    monkeypatch.setattr(vast, 'destroy', lambda *_: pytest.fail('old partial backup must not authorize Destroy'))
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    directory = worker.folder() / profile.BACKUPS
+    directory.mkdir()
+    old = directory / 'lds-full-backup-20261212-120000.zip'
+    old.write_bytes(fake.backup_zip)
+    state = profile.load(worker.folder())
+    state['backup'] = {'name': old.name, 'bytes': old.stat().st_size, 'machine': '501', 'fingerprint': 'fp-1'}
+    profile.save(worker.folder(), state)
+    worker.destroy('fake', computer)
+    assert worker.status('501')['destroy']['state'] == 'save_failed'
+    assert any(call[0] == 'DOWNLOAD' for call in fake.calls)
+    assert old.read_bytes() == fake.backup_zip and fake.patreon_linked
 
 
 def test_destroy_saves_the_work_here_first(client, monkeypatch):
