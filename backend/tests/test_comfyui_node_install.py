@@ -208,6 +208,14 @@ def test_existing_dependency_conflict_refuses_before_archive_download(sandbox):
     assert sandbox.gets == [] and pip_installs(sandbox) == []
 
 
+def test_portable_files_only_pack_ignores_unrelated_pip_conflicts(sandbox):
+    sandbox.fail_check = True
+    result = prepare(sandbox)
+    assert result['state'] == 'prepared' and result['packages_to_add'] == []
+    assert nodes.plan(sandbox.recipe, owner='example.one')['state'] == 'current'
+    assert not any('pip' in args for args in sandbox.calls)
+
+
 def test_preexisting_broken_environment_is_refused_before_mutation(sandbox):
     sandbox.fail_check = True
     with pytest.raises(nodes.NodeInstallError):
@@ -584,6 +592,8 @@ def test_sysconfig_destination_with_linked_ancestor_is_refused(sandbox, tmp_path
 
 @pytest.mark.parametrize('changed', ['node', 'receipt'])
 def test_existing_node_cannot_adopt_concurrent_edits_during_prepare(sandbox, monkeypatch, changed):
+    # Inject the edit during the final pip check of a pack with a declared dependency.
+    sandbox.recipe = replace(sandbox.recipe, requirements=('numpy==2.2.6',))
     prepare(sandbox)
     proposal = nodes.plan(sandbox.recipe, owner='example.two')
     folder = sandbox.base / 'custom_nodes' / sandbox.recipe.folder

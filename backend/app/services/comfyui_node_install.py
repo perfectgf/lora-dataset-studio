@@ -555,6 +555,13 @@ def _layout_plan(recipe, owner, mode):
             (None, destination, binding, {}, receipt, [], {}))
 
 
+def _check_pack_dependencies(recipe, python):
+    # pip check covers the entire environment. A files-only pack cannot change
+    # those packages, but still needs the portable's interpreter and receipt checks.
+    if recipe.requirements or recipe.wheels:
+        _run(python, ['-m', 'pip', '--isolated', 'check'])
+
+
 def _plan(recipe, owner, temporary, wheel_root=None):
     _validate(recipe, owner)
     # Presence, hashes and link provenance are checked even when dependencies already exist.
@@ -577,7 +584,7 @@ def _plan(recipe, owner, temporary, wheel_root=None):
     binding['base_dir'] = str(base)
     destination = _safe(nodes / recipe.folder)
     receipt = _receipt(recipe, destination, binding)
-    _run(python, ['-m', 'pip', '--isolated', 'check'])
+    _check_pack_dependencies(recipe, python)
     bundled = _bundled_wheels(recipe, wheel_root, temporary, binding)
     wheels = _dependency_plan(recipe, python, installed, temporary, bundled)
     state = 'install' if receipt is None else 'current' if owner in receipt['owners'] else 'shared'
@@ -858,7 +865,7 @@ def _prepare(recipe, owner, plan_id, emit, locked_base, wheel_root=None):
                     _run(python, ['-m', 'pip', '--isolated', 'install', '--no-deps', '--no-index',
                                   '--only-binary=:all:', '--require-hashes', '--no-input',
                                   '--disable-pip-version-check', '--no-cache-dir', '--no-compile', '-r', str(locked)])
-                _run(python, ['-m', 'pip', '--isolated', 'check'])
+                _check_pack_dependencies(recipe, python)
                 after, after_binding = _inventory(python)
                 after_binding['base_dir'] = str(base_now)
                 expected = {**installed, **{w['name']: w['version'] for w in wheels}}
