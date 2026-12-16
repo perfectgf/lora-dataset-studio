@@ -99,6 +99,7 @@ export const CORE_GUIDE_ANCHORS = {
     "steps-how-many-and-where-good-results-start",
     "5-pre-flight-checklist",
     "6-after-training-pick-the-right-checkpoint",
+    "sdxl-negative-prompt",
     "test-several-prompts-in-one-launch",
     "compare-loras-or-blend-them",
     "enhance-a-short-prompt",
