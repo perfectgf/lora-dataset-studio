@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-16-sdxl-test-negative', date: '2026-12-16',
+    title: 'SDXL tests stop filtering out manga on Anime datasets',
+    blurb: 'Test Studio used to apply a hidden negative prompt that discouraged drawings. Anime datasets now start with an empty negative. Open Negative to edit or clear the text used above CFG 1. Other datasets keep their existing SDXL default. Thanks to the community member who traced the issue to the workflow.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-14-siglip2-index-fresh-install', date: '2026-12-14',
     title: 'The SigLIP 2 index counts on a fresh install',
     blurb: 'On a new installation, building a Bank\'s SigLIP 2 semantic index finished with every image ready, yet the Bank still showed 0 semantic-ready and Pick diverse stayed off. LDS reads that index with numpy, which a fresh install did not have. Updating installs it, and an index you already built counts at once, without a rebuild.',

@@ -622,8 +622,28 @@ def _require_fill_prompt(ideogram_options, prompt_axis):
             raise ValueError('Extend and Reframe need a prompt: describe what fills the new space')
 
 
+NEGATIVE_PROMPT_FAMILIES = ('zimage', 'anima', 'qwenimage21', 'moss', 'krea', 'sdxl')
+
+
+def _sdxl_default_negative(datasets):
+    """Keep the installed HQ preset for photos. A comparison shares one negative,
+    so even a single Anime subject rules out the preset that suppresses manga."""
+    if any(getattr(ds, 'subject_type', None) == 'anime' for ds in datasets):
+        return ''
+    workflow = load_workflow_local(str(WORKFLOW_HQ_PATH)) or {}
+    return workflow.get('4', {}).get('inputs', {}).get('text', '')
+
+
+def studio_panel_capabilities(family, *, dataset=None):
+    """Only UI payloads need the installed workflow, not e.g. size calculations."""
+    caps = generation_capabilities(family)
+    if family == 'sdxl':
+        caps['negative_prompt_default'] = _sdxl_default_negative([dataset])
+    return caps
+
+
 def generation_capabilities(family):
-    caps = {'negative_prompt': family in ('zimage', 'anima', 'qwenimage21', 'moss', 'krea')}
+    caps = {'negative_prompt': family in NEGATIVE_PROMPT_FAMILIES}
     if family == 'krea':
         # Krea 2 Turbo samples at CFG 1, where ComfyUI never evaluates the
         # negative branch. The panel offers the field once a cell runs above
@@ -923,6 +943,7 @@ def list_all_testable_checkpoints(user_id) -> list[dict]:
             if not cks:
                 continue
             out.append({'dataset_id': ds.id, 'dataset_name': ds.name,
+                        'subject_type': getattr(ds, 'subject_type', None),
                         'lora_label': ds.name if hosted else (ds.trigger_word or ds.name),
                         'trigger_word': None if hosted else ds.trigger_word,
                         'family': fam['family'],
@@ -1305,7 +1326,7 @@ def apply_sdxl_lora_test_settings(workflow, *, base_ckpt, lora_name, strength,
                                   prompt, seed, width, height, cfg=None, steps=None,
                                   steps2=None, batch_size=1, filename_prefix=None,
                                   allowed_bases=None, allowed_loras=None,
-                                  detail_amount=None):
+                                  detail_amount=None, negative=None):
     """Configure an SDXL HQ cell in place with an allowlisted base and LoRA.
 
     Node 1 loads the checkpoint; node 25 applies the tested LoRA. Set prompt,
@@ -1329,6 +1350,8 @@ def apply_sdxl_lora_test_settings(workflow, *, base_ckpt, lora_name, strength,
     if not lora_name:
         _bypass_lora_loader(workflow, '25')
     _set("3", "text", prompt)
+    if negative is not None:  # An explicit empty string clears the template, including on resume.
+        _set("4", "text", negative)
     _set("5", "seed", int(seed))
     if steps is not None:
         _set("5", "steps", int(steps))          # pass 1 (KSampler)
@@ -1992,7 +2015,7 @@ def _build_cell_workflow(user_id, checkpoint, strength, prompt, seed, z_model,
             prompt=prompt, seed=seed, width=width, height=height, cfg=cfg, steps=steps,
             steps2=steps2, batch_size=1, filename_prefix=fname,
             allowed_bases=allowed_bases, allowed_loras=allowed_sdxl_loras,
-            detail_amount=detail_amount,
+            detail_amount=detail_amount, negative=negative,
         )
         if extra_loras:  # always-on entries chained after Style LoRA (node 25)
             inject_sdxl_loras(workflow, extra_loras, {e['filename'] for e in extra_loras})
@@ -2171,6 +2194,15 @@ def _persist_and_enqueue_cell(img, user_id, dataset_id, prompt, build_workflow) 
     return job_id
 
 
+def _studio_negative(family, negative):
+    if family not in NEGATIVE_PROMPT_FAMILIES or negative is None:
+        return None
+    if not isinstance(negative, str):
+        raise ValueError('negative prompt must be text')
+    text = negative.strip()
+    return text if family == 'sdxl' else text or None
+
+
 def _sanitize_gen_knobs(run_family, *, negative=None, sampler=None, scheduler=None,
                         weight_dtype=None,
                         detail_amount=None, resolution_tier=None, resolution_multiplier=None,
@@ -2182,10 +2214,11 @@ def _sanitize_gen_knobs(run_family, *, negative=None, sampler=None, scheduler=No
     ready to persist on LoraTestImage and pass to `_build_cell_workflow`.
     Out-of-scope or non-allowlisted values become None, keeping workflow defaults.
 
-    An empty `negative` becomes None; clamp `denoise` to 0.05..1.0;
+    An empty SDXL negative clears the HQ preset. Other families keep their
+    existing blank-as-default behavior. Clamp `denoise` to 0.05..1.0;
     `resolution_tier` must belong to RESOLUTION_TIERS."""
     fam = (run_family or 'zimage').lower()
-    neg = ((negative or '').strip() or None) if generation_capabilities(fam)['negative_prompt'] else None
+    neg = _studio_negative(fam, negative)
     smp = sampler if (fam == 'krea' and sampler in KREA_ALLOWED_SAMPLERS) else None
     # Custom sampler preset. Its allowlist is deliberately separate from
     # KREA_ALLOWED_SAMPLERS: they share a UI menu but target different graph
@@ -3282,6 +3315,8 @@ def create_run(user_id, dataset_id, checkpoints, strengths, settings=None, *,
         hires_scale=hires_scale, hires_denoise=hires_denoise,
         finish_sharpen=finish_sharpen, finish_grain=finish_grain)
     knobs['ideogram_options'] = json.dumps(ideogram_options) if ideogram_options else None
+    if run_family == 'sdxl' and knobs['negative'] is None:
+        knobs['negative'] = _sdxl_default_negative([ds])
 
     cells = build_matrix(checkpoints, strengths, aspects, cfgs, steps_list, steps2_list,
                          family=run_family)
@@ -3926,6 +3961,11 @@ def create_comparison_run(user_id, selections, strengths, settings=None, *,
             user_id, run_type, selections, externals, valid_models,
             prompt_axis, seeds, inject_trigger=inject_trigger,
             sampler_preset=knobs['sampler_preset'], ideogram_options=knobs['ideogram_options'])
+
+    if run_type == 'sdxl' and knobs['negative'] is None:
+        # Resolve before a blend reduces the selection to its leading LoRA.
+        knobs['negative'] = _sdxl_default_negative(
+            _dataset_and_checkpoints(s.get('dataset_id'))[0] for s in selections)
 
     # Read target ComfyUI classes once per run (see create_run) and resolve
     # NODE_CLASS_ALIASES to the actual registered names.
@@ -5475,7 +5515,7 @@ def studio_payload(user_id, dataset_id, family=None) -> dict | None:
         'trigger_word': None if _added_models_family(ds) else ds.trigger_word,
         'train_type': eff,
         'family': eff,
-        'generation_capabilities': generation_capabilities(eff),
+        'generation_capabilities': studio_panel_capabilities(eff, dataset=ds),
         # Trained families for the dataset selector: [{family,label,count}].
         'available_families': fams,
         # Always-on style/utility LoRAs available for this family, outside the batch axis.

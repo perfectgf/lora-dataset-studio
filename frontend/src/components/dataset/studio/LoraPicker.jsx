@@ -5,7 +5,7 @@
  * checkpoint; preselectDataset is checked initially. Multi-family datasets have multiple rows,
  * requiring composite dataset_id:family keys for unique React identity and unambiguous picked
  * state. Every selection/checkpoint change emits onSelectionChange([{dataset_id, checkpoint,
- * lora_label, trigger_word, train_type, family}]). Multiple selections get a badge. One run uses
+ * lora_label, trigger_word, train_type, family, subject_type}]). Multiple selections get a badge. One run uses
  * one family: selecting a LoRA disables other families with a tooltip; clearing all selections
  * resets the lock.
  */
@@ -100,6 +100,7 @@ export default function LoraPicker({ preselectDataset, preselectFamily = null, o
       const cp = picked[keyOf(l)];
       if (cp) out.push({
         dataset_id: l.dataset_id,
+        subject_type: l.subject_type,
         checkpoint: cp,
         lora_label: l.lora_label,
         // Expose each combined LoRA's trigger to LoraStackPanel; the backend injects all triggers

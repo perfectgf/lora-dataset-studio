@@ -111,7 +111,14 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
   // Run aspect for comparison only; full Studio uses it as a matrix AXIS through AxisPickers.
   // Default 9:16 matches backend DEFAULT_ASPECT previously applied when omitted.
   const [aspect, setAspectS] = useState(() => load('aspect', '9:16'));
-  const [negative, setNegativeS] = useState(() => load('negative', ''));
+  // The preset can arrive after mount. Keep only deliberate edits, including
+  // clearing the field, and never carry a photo edit into an Anime comparison.
+  const negativeKey = isSdxl && capabilities?.negative_prompt_default === '' ? 'negative_neutral' : 'negative';
+  const [negativeDrafts, setNegativeDrafts] = useState(() => ({
+    negative: load('negative', null),
+    negative_neutral: isSdxl ? load('negative_neutral', null) : null,
+  }));
+  const negative = negativeDrafts[negativeKey];
   const [detailAmount, setDetailAmountS] = useState(() => load('detail', 0.21, parseFloat));
   const [sampler, setSamplerS] = useState(() => load('sampler', ''));
   const [scheduler, setSchedulerS] = useState(() => load('scheduler', ''));
@@ -138,7 +145,13 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
     setResolutionMultiplierS(m); save('resmult', m);
   };
   const setAspect = (v) => { setAspectS(v); save('aspect', v); };
-  const setNegative = (v) => { setNegativeS(v); save('negative', v); };
+  const setNegative = (v) => {
+    setNegativeDrafts((drafts) => ({ ...drafts, [negativeKey]: v }));
+    if (v !== null) save(negativeKey, v);
+    else {
+      try { localStorage.removeItem(k(negativeKey)); } catch { /* private mode: keep the in-memory reset */ }
+    }
+  };
   const setDetailAmount = (v) => { setDetailAmountS(v); save('detail', v); };
   const setSampler = (v) => { setSamplerS(v); save('sampler', v); };
   const setScheduler = (v) => { setSchedulerS(v); save('scheduler', v); };
@@ -204,9 +217,9 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
     // with aspectPicker=false, where AxisPickers owns the test axis; overriding it here would
     // break the matrix.
     if (aspectPicker && aspect) s.aspects = [aspect];
-    if (hasNegative) {
+    if (hasNegative && negative !== null) {
       const neg = negative.trim();
-      if (neg) s.negative = neg;
+      if (neg || isSdxl) s.negative = neg;
     }
     if (isSdxl) {
       s.detail_amount = detailAmount;
@@ -509,23 +522,28 @@ export default function StudioGenerationSettings({ family = 'zimage', capabiliti
 
       {/* Only offer a negative prompt when the selected pipeline can apply it. */}
       {hasNegative && (
-        <StudioSection title="Negative" storageKey={k('sec_negative')} defaultOpen={false} anchorId="st-negative">
+        <StudioSection title="Negative" storageKey={k('sec_negative')} defaultOpen={isSdxl} anchorId="st-negative">
           <label className="flex flex-col gap-1">
             <span className="text-content-muted text-[0.625rem] uppercase">Negative prompt (optional)</span>
             <textarea
-              value={negative}
+              value={negative ?? capabilities?.negative_prompt_default ?? ''}
               onChange={(e) => setNegative(e.target.value)}
               rows={3}
-              placeholder="Leave empty for the pipeline default…"
+              placeholder={isSdxl ? 'Leave empty for no negative prompt' : 'Leave empty for the pipeline default…'}
+              data-help={isSdxl ? 'studio-sdxl-negative' : undefined}
               aria-label="Negative prompt"
               className="rounded-lg border border-border bg-app/60 px-2.5 py-1.5 text-content text-sm resize-y min-h-[4rem]"
             />
-            {capabilities?.negative_prompt_needs_cfg && (
+            {(isSdxl || capabilities?.negative_prompt_needs_cfg) && (
               <span className="normal-case tracking-normal text-[0.625rem] text-content-muted/70">
                 Applies to cells above CFG 1. At CFG 1 the sampler ignores it.
               </span>
             )}
           </label>
+          {isSdxl && negative !== null && (
+            <button type="button" className="self-start text-xs text-primary hover:underline"
+              onClick={() => setNegative(null)}>Reset to default</button>
+          )}
         </StudioSection>
       )}
 

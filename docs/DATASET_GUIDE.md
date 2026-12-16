@@ -372,6 +372,17 @@ best one**. Later checkpoints know the identity better but obey prompts worse.
    expression/angle regardless of prompt, outfits from the dataset bleeding in.
 4. Save the winning settings (★) — they're reused as the dataset's defaults.
 
+### SDXL negative prompt
+
+Open **Test Studio → Negative** to see what the SDXL sampler will avoid.
+Above CFG 1, edit this text or clear it to test without a negative prompt.
+At CFG 1 the sampler ignores the field. **Reset to default** discards your edit.
+
+An **Anime** dataset starts with an empty negative prompt so the test can
+preserve manga and drawing styles. Other datasets start with the SDXL workflow's
+negative prompt. Compare and Blend share one negative across the run and start
+empty if any selected dataset is Anime. Resuming a test uses its saved text.
+
 ### Test several prompts in one launch
 
 Under the prompt box is the history of the prompts you have saved, with a

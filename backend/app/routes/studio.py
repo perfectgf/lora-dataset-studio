@@ -152,7 +152,7 @@ def studio_base_models():
     if not lts.can_generate_with(kind):
         return jsonify({'error': str(lts._no_generation_lane(kind))}), 400
     axes = _family_axes(kind)
-    capabilities = {'generation_capabilities': lts.generation_capabilities(kind)}
+    capabilities = {'generation_capabilities': lts.studio_panel_capabilities(kind)}
     if kind == 'ideogram46':
         # Its LoRA pool, for the always-on stack of a base-model run (no dataset payload).
         capabilities['permanent_loras'] = lts.permanent_lora_candidates(kind)

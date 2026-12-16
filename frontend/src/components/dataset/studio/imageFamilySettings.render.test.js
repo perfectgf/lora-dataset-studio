@@ -24,6 +24,29 @@ test('the negative prompt control renders only when the server says the pipeline
   } finally { globalThis.localStorage = original; }
 });
 
+test('SDXL shows the real preset and keeps a cleared or Anime negative empty', () => {
+  const original = globalThis.localStorage;
+  const capabilities = { negative_prompt: true, negative_prompt_default: 'manga, drawing' };
+  const props = { family: 'sdxl', capabilities, cfgs: [4] };
+  const negativeText = (html) => html.match(/<textarea[^>]*aria-label="Negative prompt"[^>]*>(.*?)<\/textarea>/s)?.[1];
+  try {
+    const saved = new Map();
+    globalThis.localStorage = { getItem: (key) => saved.get(key) ?? null };
+    assert.equal(negativeText(render(StudioGenerationSettings, props)), 'manga, drawing');
+    saved.set('studioGen_negative', '');
+    assert.equal(negativeText(render(StudioGenerationSettings, props)), '');
+    saved.set('studioGenComp_sdxl_negative', 'photo edit');
+    const selection = [
+      { dataset_id: 1, checkpoint: 'a.safetensors', family: 'sdxl', subject_type: 'human' },
+      { dataset_id: 2, checkpoint: 'b.safetensors', family: 'sdxl', subject_type: 'anime' },
+    ];
+    const compare = () => renderComparison({ selection, runType: 'sdxl', generationCapabilities: capabilities });
+    assert.equal(negativeText(compare()), '');
+    selection[1].subject_type = 'human';
+    assert.equal(negativeText(compare()), 'photo edit');
+  } finally { globalThis.localStorage = original; }
+});
+
 test('comparison displays its actual family and selected model defaults', () => {
   const html = renderComparison({
     selection: [

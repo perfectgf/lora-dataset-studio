@@ -60,6 +60,11 @@ SDXL, Krea 2, FLUX.1, FLUX.2 Klein, Anima and Qwen-Image 2.1. The **Test Studio
 image models** group prepares Z-Image, FLUX.1, Anima and Qwen 2.1 using
 the same model selection that generation checks before launch.
 
+In **Test Studio → Negative**, SDXL uses the workflow's negative prompt unless
+an **Anime** dataset is selected. Anime starts with an empty field. You can edit
+or clear the text for tests above CFG 1, then choose **Reset to default** to
+restore the preset for that selection. Training settings stay unchanged.
+
 **Z-Image** shows what it found instead of file fields: its text encoder and VAE
 are detected automatically (pin one with `zimage.text_encoder` or `zimage.vae`, see
 *Config-file-only settings*) and you choose its base model in the Test Studio. When

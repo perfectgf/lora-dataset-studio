@@ -50,6 +50,9 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
   permanentLoras = null,
   onRefreshModels = null, initialBase = null }) {
   const toast = useToast();
+  // The base-model response has no dataset. Match the shared negative used by
+  // the server for a comparison or blend containing an Anime subject.
+  const animeSelection = runType === 'sdxl' && selection.some((s) => s.subject_type === 'anime');
 
   // Run settings are persisted so page reloads preserve them.
   const [strengths, setStrengths] = useState(() => {
@@ -445,7 +448,7 @@ export default function ComparisonStudio({ selection, baseOnly = false, baseMode
         <StudioGenerationSettings
           key={runType}
           family={runType}
-          capabilities={generationCapabilities}
+          capabilities={animeSelection ? { ...generationCapabilities, negative_prompt_default: '' } : generationCapabilities}
           cfgs={effectiveCfgs}
           storagePrefix={`${baseOnly ? 'studioGenBase' : 'studioGenComp'}_${runType}`}
           permanentLoras={runType === 'ideogram46' ? (permanentLoras || NO_LORAS) : baseOnly ? NO_LORAS : null}
