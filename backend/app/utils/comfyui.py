@@ -201,12 +201,8 @@ MODEL_OPTIMAL_PARAMS = {
     },
 }
 
-# Substring fallback for unknown SDXL filenames. Because the workflow is
-# fixed at 8 steps, *every* SDXL model — distilled or not — must run in
-# DMD-style inference to converge. The single fallback below mirrors that
-# constraint; if you ever unlock step counts and want true full-SDXL
-# behavior for non-DMD names, add a second entry with `dmd2_lora_strength: 0`
-# + DPM++ samplers + higher CFG.
+# The short, unguided HQ preset uses DMD2. Guided Illustrious cells have
+# their own fallback below, after any explicit checkpoint configuration.
 _FAMILY_DEFAULTS = (
     ("sdxl", {"sampler_name": "lcm", "scheduler": "karras", "steps": 8, "cfg": 1.0, "dmd2_lora_strength": 1.0}),
 )
@@ -256,22 +252,28 @@ def get_effective_sampler_params() -> dict:
     return merged
 
 
-def _resolve_optimal_params(model_filename: str | None) -> dict | None:
+def _resolve_optimal_params(model_filename: str | None, *, guided=False) -> dict | None:
     """Return the optimal sampler params for a model filename, or None.
 
     Lookup order:
       1. Exact filename match in `get_effective_sampler_params()`
          (code defaults + admin overrides from `sampler_params.json`)
-      2. Substring match against `_FAMILY_DEFAULTS` patterns
+      2. Guided Illustrious, then the legacy family defaults
       3. None (caller keeps workflow defaults)
     """
     if not model_filename:
         return None
-    bare = os.path.basename(model_filename)
+    bare = os.path.basename(os.fspath(model_filename).replace('\\', '/'))
     effective = get_effective_sampler_params()
     if bare in effective:
         return effective[bare]
     lowered = bare.lower()
+    # A full Illustrious checkpoint can also contain "SDXL" in its filename.
+    # With guidance, don't force the accelerated LCM preset on both passes.
+    if guided and 'illustrious' in lowered and not any(
+        marker in lowered for marker in ('dmd', 'lcm', 'turbo', 'lightning', 'hyper', 'distill')
+    ):
+        return {'sampler_name': 'euler_ancestral', 'scheduler': 'normal', 'dmd2_lora_strength': 0.0}
     for needle, defaults in _FAMILY_DEFAULTS:
         if needle in lowered:
             return defaults
@@ -295,7 +297,7 @@ _SCHEDULER_NODE_TYPES = {"BasicScheduler"}
 _OVERRIDABLE_FIELDS = ("sampler_name", "scheduler", "cfg")
 
 
-def apply_optimal_sampler_params(workflow: dict, model_filename: str | None) -> dict:
+def apply_optimal_sampler_params(workflow: dict, model_filename: str | None, *, guided=False) -> dict:
     """Override sampler/scheduler/cfg on a workflow to match the model.
 
     Mutates and returns `workflow`. No-op when no entry resolves for the
@@ -307,7 +309,7 @@ def apply_optimal_sampler_params(workflow: dict, model_filename: str | None) -> 
     AND only updates fields listed in `_OVERRIDABLE_FIELDS` (currently
     excludes `steps` — see comment on that constant).
     """
-    params = _resolve_optimal_params(model_filename)
+    params = _resolve_optimal_params(model_filename, guided=guided)
     if not params:
         return workflow
 

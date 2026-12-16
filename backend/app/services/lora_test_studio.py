@@ -1361,6 +1361,18 @@ def apply_sdxl_lora_test_settings(workflow, *, base_ckpt, lora_name, strength,
         _set("57", "steps", int(_pass2))
     if cfg is not None:
         _set("5", "cfg", float(cfg))
+    # The detail pass starts from fresh noise. BasicGuider takes only a
+    # positive conditioning, so a guided cell must carry both prompts here.
+    first = workflow.get('5', {}).get('inputs', {})
+    guider = workflow.get('58', {})
+    if guider.get('class_type') == 'BasicGuider' and first.get('cfg', 1) > 1:
+        inputs = guider['inputs']
+        inputs['positive'] = inputs.pop('conditioning')
+        guider['class_type'] = 'CFGGuider'
+        if guider.get('_meta', {}).get('title') == 'BasicGuider':
+            guider['_meta']['title'] = 'CFGGuider'
+    if guider.get('class_type') == 'CFGGuider' and 'cfg' in first and 'negative' in first:
+        guider['inputs'].update(cfg=first['cfg'], negative=first['negative'])
     _set("6", "width", int(width))
     _set("6", "height", int(height))
     _set("6", "batch_size", int(batch_size))
@@ -2005,11 +2017,8 @@ def _build_cell_workflow(user_id, checkpoint, strength, prompt, seed, z_model,
         from ..utils.comfyui import get_checkpoint_models, inject_sdxl_loras
         allowed_bases = {m.get('name') for m in get_checkpoint_models() if m.get('name')}
         allowed_sdxl_loras = {l['filename'] for l in get_sdxl_loras()}
-        # As in normal SDXL generation, set sampler/scheduler/cfg and toggle DMD2
-        # according to the base: on for DMD-distilled checkpoints such as bigLove/mop,
-        # off for full SDXL. Otherwise output breaks. Apply before test injection so
-        # Studio cfg/steps axes can override these defaults.
-        apply_optimal_sampler_params(workflow, z_model)
+        # Select the checkpoint profile before applying the cell's explicit axes.
+        apply_optimal_sampler_params(workflow, z_model, guided=cfg is not None and float(cfg) > 1)
         apply_sdxl_lora_test_settings(
             workflow, base_ckpt=z_model, lora_name=checkpoint, strength=strength,
             prompt=prompt, seed=seed, width=width, height=height, cfg=cfg, steps=steps,
