@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-17-moback-catalog', date: '2026-12-17',
+    title: 'Replace a video background with MoBack',
+    blurb: 'Install MoBack from Plugins, then open Studio → MoBack. Use text, a photo or an edited frame to change the background of an MP4. Compare both clips and save a separate video. Requires local ComfyUI and a compatible NVIDIA GPU. Already using MoBack 1.0.3? Save any renders you want to keep, remove that copy in Plugins, keep its model files and restart LDS before installing this edition.',
+    to: '/plugins?plugin=moback',
+  },
+  {
     id: '2026-12-16-sdxl-test-negative', date: '2026-12-16',
     title: 'SDXL tests stop filtering out manga on Anime datasets',
     blurb: 'Test Studio used to apply a hidden negative prompt that discouraged drawings. Anime datasets now start with an empty negative. Open Negative to edit or clear the text used above CFG 1. Other datasets keep their existing SDXL default. Thanks to the community member who traced the issue to the workflow.',
