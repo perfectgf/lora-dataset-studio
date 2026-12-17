@@ -1,23 +1,17 @@
-## LoRA Dataset Studio V2
+## Update LoRA Dataset Studio and install MoBack
 
-**V2 is the maintained LDS release.** Existing ZIP installations can upgrade from **Settings → Maintenance → Update & restart**, keeping datasets, media and history. Git installations still on the former `main` branch must first [switch to `v2`](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md). Optional features are plugins: open **Plugins → Store** after updating, install the ones you use and review their settings before the first run.
+1. In LDS, open **Settings → Maintenance** and choose **Update & restart**. Your datasets, media, history and local configuration stay in place.
+2. Open **Plugins → All**, select **MoBack** by **LDS**, then choose **Install** and **Confirm installation**. Restart LDS when idle. Future MoBack updates appear in **Plugins → Updates**.
+3. In **Settings → Local tools**, choose your ComfyUI folder. Open **Studio → MoBack** to prepare the nodes and models for your NVIDIA GPU. See the [MoBack setup guide](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.11.16.4/bundled/moback/README.md#install) for the first render.
 
-### Install the core, then choose your plugins
+If you installed MoBack 1.0.3 separately, save any renders you want to keep. In **Plugins**, remove that copy, keep the model files and restart LDS before step 2.
 
-Download **`LoRA-Dataset-Studio-windows.zip`** below, extract it into a new folder and double-click **`start.bat`**. The launcher prepares a compatible Python environment. Complete the core Setup, then open **Plugins → Store** to install the features you want. Each plugin has its own settings and preparation steps, including required ComfyUI custom nodes. Importing and organising datasets does not require a plugin.
+### Installing LDS for the first time
 
-**Free public plugins are available through the Store.** Each plugin describes its features and preparation requirements. Paid API engines and rented GPUs still charge separately when you choose to use them.
+Follow the [LDS setup guide](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.11.16.4/README.md#setup--install), then continue at step 2. If your Git installation still tracks the old `main` branch, [switch to the maintained `v2` branch](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md) before updating. **Update & restart** follows your configured branch.
 
-The core and these public plugins are available at no charge, with their source published under the project's PolyForm Noncommercial license. New LDS versions reach [Patreon](https://www.patreon.com/c/Loraperfectgf) members (**LDS Member**) first, then everyone, and some plugins are members-only; the version you have stays free and keeps working. Usage statistics are optional and off by default; the app asks before sharing, and you can change your choice in **Settings → Maintenance**.
+### Access and privacy
 
-### Two ways to install and update
+MoBack and the public plugins are free to install from **Plugins**. LDS publishes their source under the project’s PolyForm Noncommercial license. Some other plugins require [LDS membership](https://www.patreon.com/c/Loraperfectgf). Paid API engines and rented GPUs charge separately if you choose to use them.
 
-**ZIP installations:** **Update & restart** installs the next published release, preserving your data and local configuration. The ZIP below contains the core; plugins are installed and updated separately through the Store.
-
-**Git installations:** `v2` is the default and maintained branch. **Update & restart** follows the commits of your checkout's configured branch. The former `main` branch is now the frozen `v1` branch; it receives no further updates. Follow the [migration instructions](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md) if your checkout still tracks `main`.
-
-```text
-git clone https://github.com/perfectgf/lora-dataset-studio.git
-cd lora-dataset-studio
-start.bat
-```
+Usage statistics are optional and off by default. LDS asks before sharing. You can change your choice in **Settings → Maintenance**.
