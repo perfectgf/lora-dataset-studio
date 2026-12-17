@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "id": "moback",
+  "bundled": true,
+  "name": "MoBack",
+  "version": "1.0.4",
+  "api": 1,
+  "publisher": {"id": "lds", "name": "LDS"},
+  "description": "Replace the background of a video and relight the subject without drawing a mask. Open an MP4 in Studio. Guide MoBack-Turbo with a description, up to three backgrounds or up to three edited frames. Preview and download the result or keep a new clip in Studio. Runs locally with ComfyUI, an NVIDIA GPU and ffmpeg.",
+  "python_package": "lds_moback",
+  "frontend": "frontend/index.js",
+  "requires": [],
+  "data_schema": 1,
+  "compatibility": {"lds": ">=2026.11.16.4", "api": ">=1.23,<2", "python": ">=3.10,<4", "os": ["windows", "linux"], "arch": ["x86_64"]},
+  "owns": {
+    "install_actions": ["moback_nodes", "moback_support", "moback_query", "moback_qwen", "moback_vae", "moback_high_fp8", "moback_low_fp8", "moback_high_bf16", "moback_low_bf16",
+      "moback_query_preserve_1", "moback_qwen_preserve_1", "moback_qwen_preserve_2", "moback_qwen_preserve_3", "moback_qwen_preserve_4", "moback_vae_preserve_1", "moback_high_fp8_preserve_1", "moback_low_fp8_preserve_1", "moback_high_bf16_preserve_1", "moback_low_bf16_preserve_1"],
+    "probes": ["moback"],
+    "job_kinds": ["is_moback"],
+    "help_topics": ["moback.edit", "moback.setup"],
+    "whats_new_ids": []
+  },
+  "node_packs": [{
+    "pack": "ComfyUI-MoBack",
+    "search": "comfyui-moback",
+    "url": "https://github.com/ShaoDingBao/ComfyUI-MoBack",
+    "classes": ["MoBackSingleFileLoader", "MoBackVideoEdit"],
+    "installation": {
+      "action": "moback_nodes",
+      "id": "comfyui.moback",
+      "version": "1.0.1",
+      "folder": "ComfyUI-MoBack",
+      "url": "https://lds.perfectgf.fr/models/tools/1e6b94475fb95d84311a4f7b0087922ac026b6b9b40aec73077871dafd8f395d/ComfyUI-MoBack.zip",
+      "archive_prefix": "ComfyUI-MoBack-e7057dbb7cc7c87a9c57eff1941dea1ea7c2ca84",
+      "sha256": "1e6b94475fb95d84311a4f7b0087922ac026b6b9b40aec73077871dafd8f395d",
+      "requirements": ["transformers==4.57.6", "huggingface-hub==0.36.2", "tokenizers==0.22.2", "diffusers==0.38.0", "peft==0.18.1", "accelerate==1.13.0", "safetensors==0.8.0", "av==17.1.0", "imageio==2.38.0", "imageio-ffmpeg==0.6.0", "einops==0.8.2"]
+    }
+  }],
+  "permissions": ["comfyui", "filesystem", "gpu", "network"],
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "lora-dataset-studio",
+  "experience": {
+    "entrypoints": [{"label": "Open MoBack", "path": "/studio?lane=moback"}],
+    "setup": {"label": "Prepare MoBack", "path": "/studio?lane=moback"},
+    "setup_hint": "Open MoBack in Studio and choose FP8 (about 52 GB) or BF16 (about 80 GB). Prepare only the missing files, restart ComfyUI when idle and recheck. Requires local ComfyUI and a BF16-capable NVIDIA GPU.",
+    "surfaces": ["LDS Studio"]
+  },
+  "guide_ownership": {"chapters": ["moback.guide"], "sections": ["moback.guide#edit", "moback.guide#setup"]}
+}

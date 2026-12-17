@@ -1,0 +1,8 @@
+{
+  "name": "@lds-plugins/moback",
+  "version": "1.0.4",
+  "private": true,
+  "type": "module",
+  "lds": {"entry": "frontend/index.js", "sdk": "1.15.0"},
+  "dependencies": {}
+}
