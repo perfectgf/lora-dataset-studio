@@ -158,6 +158,55 @@ function videoPerformanceActions() {
   return actions
 }
 
+// MoBack posts the missing items from its status response in two batches.
+// Derive the actions from its model files and repair rules, independently of the manifest.
+function moBackPreparationActions() {
+  const read = file => fs.readFileSync(path.join(BUNDLED, 'moback', file), 'utf8').replace(/\r\n/g, '\n')
+  const card = read('frontend/Setup.jsx')
+  const assets = read('lds_moback/assets.py')
+  const catalog = read('lds_moback/catalog.py')
+  const routes = read('lds_moback/routes.py')
+  assert.ok(read('frontend/index.js').includes("'setup.card': [{ id: 'moback', panel: () => import('./Setup.jsx') }]"))
+  assert.ok(read('frontend/model.js').includes("API = '/api/plugins/moback'"))
+  assert.ok(card.includes('return <Preparation precision={precision}'))
+  assert.ok(card.includes('await apiFetch(`${API}/status?precision=${precision}`'))
+  assert.ok(card.includes('setState(current)'))
+  assert.ok(card.includes("state.actions.map(item => item.id).filter(id => (id === 'moback_nodes') === nodesOnly)"))
+  for (const nodesOnly of [true, false]) {
+    assert.ok(card.includes(`onClick={() => prepare(${nodesOnly})}`))
+  }
+  assert.ok(card.includes('postJson(`${API}/preparation`, { actions }'))
+  assert.match(routes, /@bp\.get\('\/status'\)[\s\S]*report, _ = assets\.inspect\(precision\)\n +return jsonify\(\*\*report,/)
+  assert.ok(assets.includes("actions = [{'id': key, 'name': LABEL[key], 'bytes': size} for key, size in missing.items()]"))
+  assert.ok(assets.includes("'actions': actions"))
+  assert.ok(assets.includes('missing = {NODE: 0, **missing}'))
+  assert.ok(assets.includes('missing[CONFIG] ='))
+  assert.ok(assets.includes("REPAIRS = {f'{action}_preserve_{index}'"))
+  assert.ok(assets.includes('enumerate(files, start=1)'))
+  assert.ok(assets.includes('missing = repairs'))
+
+  assert.ok(assets.includes('ctx.register_node_pack(NODE)'))
+  assert.ok(assets.includes('ctx.register_install_action(CONFIG,'))
+  assert.ok(assets.includes('ctx.register_model_download(action,'))
+  assert.ok(assets.includes('ctx.register_install_action(action,'))
+  const actions = [assets.match(/^NODE = '(\w+)'/m)?.[1], assets.match(/^CONFIG = '(\w+)'/m)?.[1]]
+  const counts = new Map()
+  for (const [, repo, file] of catalog.matchAll(/Weight\((\w+), '([^']+\.safetensors)'/g)) {
+    const expert = file.match(/^comfyui\/moback_turbo_(high|low)_(bf16|fp8)[_.]/)
+    const id = expert ? `moback_${expert[1]}_${expert[2]}`
+      : { TURBO: 'moback_query', QWEN: 'moback_qwen', WAN: 'moback_vae' }[repo]
+    assert.ok(id, file)
+    if (!expert) assert.ok(catalog.includes(`'${id}': tuple(`), id)
+    counts.set(id, (counts.get(id) || 0) + 1)
+  }
+  for (const [id, count] of counts) {
+    actions.push(id)
+    for (let i = 1; i <= count; i++) actions.push(`${id}_preserve_${i}`)
+  }
+  assert.ok(actions.every(Boolean))
+  return actions
+}
+
 test('every backend install action is reachable from a Setup surface', () => {
   const groups = backendGroups()
   const posted = postedGroups()
@@ -221,6 +270,9 @@ function productSurfaces(product) {
   const reachable = new Set(rows.map(row => row.action))
   if (product.id === 'video') {
     for (const action of videoPerformanceActions()) reachable.add(action)
+  }
+  if (product.id === 'moback') {
+    for (const action of moBackPreparationActions()) reachable.add(action)
   }
   const files = fs.readdirSync(path.join(BUNDLED, product.id, 'frontend'), { recursive: true })
   const posted = new Set()
