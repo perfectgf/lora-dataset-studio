@@ -164,5 +164,14 @@ test('the modal names the cloud lane and keeps its fix-in-place lists', () => {
   // Editable leaking captions and rejectable duplicate pairs stay: without them
   // the cloud modal would just be a dialog box with nothing to act on.
   assert.match(modal, /ds\.setCaption\(li\.id, e\.target\.value\)/);
-  assert.match(modal, /reject\(im\.id\)/);
+  assert.match(modal, /<NearDuplicatePairs\s+pairs=\{dups\}[^>]*onStatus=\{ds\.setStatus\}/);
+});
+
+test('both review windows use the same pair controls and only resolve a saved rejection', () => {
+  const review = fs.readFileSync(new URL('./SimilarImagesButton.jsx', import.meta.url), 'utf8');
+  const pairs = fs.readFileSync(new URL('./NearDuplicatePairs.jsx', import.meta.url), 'utf8');
+  assert.match(review, /<NearDuplicatePairs\s+pairs=\{report\.dup_pairs\}[^>]*onStatus=\{onStatus\}/);
+  assert.match(pairs, /onClick=\{\(\) => reject\(id\)\}/);
+  assert.match(pairs, /if \(await onStatus\(id, 'reject'\)\) \{\s*setRejected\(/);
+  assert.match(pairs, /else \{\s*setFailed\(id\)/);
 });
