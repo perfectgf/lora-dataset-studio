@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Target, Trash2 } from 'lucide-react';
 import DatasetGridItem from './DatasetGridItem';
+import SimilarImagesButton from './SimilarImagesButton';
 import TileSizeControl from '../shared/TileSizeControl';
 import Pager from '../common/Pager';
 import KleinImproveNote from './KleinImproveNote';
@@ -498,6 +499,8 @@ export default function DatasetGrid({ images, datasetId, onStatus, onCaption, on
           datasetId={datasetId} faceThresholds={faceThresholds} onBatch={onBatch}
           busy={bulkBusy} applying={autoTriageApplying} onApplyingChange={setAutoTriageRun} />
       )}
+      <SimilarImagesButton key={datasetId} datasetId={datasetId} images={selectable}
+        onStatus={onStatus} locked={curationWriteBusy} />
       <div id="ds-images-bulk" tabIndex={-1}
         className="flex items-center gap-2 flex-wrap text-xs scroll-mt-20">
         {onBatch && (

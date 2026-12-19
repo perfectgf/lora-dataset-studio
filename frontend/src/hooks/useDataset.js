@@ -1120,8 +1120,9 @@ export function useDataset() {
 
   const setStatus = useCallback(async (imageId, status) => {
     const d = await postJson(`/api/dataset/image/${imageId}/status`, { status });
-    if (!d.ok) { toast.error(d.error || 'Unexpected error'); return; }
+    if (!d.ok) { toast.error(d.error || 'Unexpected error'); return false; }
     await refresh();
+    return true;
   }, [refresh, toast]);
 
   /* Returns {ok, error} — the expanded caption editor keeps the text the user

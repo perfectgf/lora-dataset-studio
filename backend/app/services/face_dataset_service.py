@@ -28,6 +28,7 @@ import warnings
 import zipfile
 import zlib
 from functools import wraps
+from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import BinaryIO
@@ -7032,24 +7033,63 @@ def _hamming(a: int, b: int) -> int:
     return bin(a ^ b).count('1')
 
 
+def _readable_dhashes(rows):
+    """Hash each file once. A missing or unreadable image cannot match a pair."""
+    for row in rows:
+        if not row.filename:
+            continue
+        try:
+            with Image.open(os.path.join(dataset_path(row.dataset_id), row.filename)) as im:
+                fingerprint = _dhash(im)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+        yield fingerprint, row
+
+
+def near_duplicate_report(rows, *, max_pairs=None, after=None):
+    """Same visual comparison and pair format for training and early review."""
+    hashed = list(_readable_dhashes(rows))
+    pairs = []
+    next_after = None
+    for (ha, a), (hb, b) in combinations(hashed, 2):
+        # A pair of IDs stays stable when rejecting an image removes several
+        # earlier pairs. A numeric offset would silently skip later matches.
+        if after is not None and (a.id, b.id) <= after:
+            continue
+        if _hamming(ha, hb) > SCRAPE_DHASH_MAX_DISTANCE:
+            continue
+        if max_pairs is not None and len(pairs) == max_pairs:
+            next_after = [pairs[-1]['a']['id'], pairs[-1]['b']['id']]
+            break
+        pairs.append({'a': {'id': a.id, 'filename': a.filename},
+                      'b': {'id': b.id, 'filename': b.filename}})
+    return {'dup_pairs': pairs, 'checked': len(hashed),
+            'skipped': len(rows) - len(hashed), 'next_after': next_after}
+
+
+def review_similar_images(dataset_id, ids, *, after=None):
+    """The grid IDs can only narrow the dataset's ordinary, reviewable files."""
+    from sqlalchemy import or_
+    image = FaceDatasetImage
+    rows = (db.session.query(image.id, image.dataset_id, image.filename)
+            .filter(image.dataset_id == dataset_id, image.id.in_(ids),
+                    image.status.in_(('keep', 'pending')), image.filename != '',
+                    or_(image.derivation_kind.is_(None),
+                        image.derivation_kind.notin_(_SMALL_IMAGE_DERIVATIONS)))
+            .order_by(image.id).all())
+    # Repeated shots can produce quadratically many pairs. Bound each page.
+    return near_duplicate_report(rows, max_pairs=100, after=after)
+
+
 def _existing_dhash_rows(dataset_id) -> list:
     """Return (dHash, image_id) for existing kept/pending dataset images.
     Recompute on demand: 9x8 resize costs milliseconds per image and typical
     datasets hold about 200 images, so no column/migration is needed. IDs
     let bank imports attach provenance to the actual duplicate row."""
-    out = []
     rows = FaceDatasetImage.query.filter(
         FaceDatasetImage.dataset_id == dataset_id,
         FaceDatasetImage.status.in_(('keep', 'pending'))).all()
-    for r in rows:
-        if not r.filename:
-            continue
-        try:
-            with Image.open(os.path.join(_dataset_dir(dataset_id), r.filename)) as im:
-                out.append((_dhash(im), r.id))
-        except (OSError, ValueError):
-            continue   # unreadable image: it cannot match a dHash anyway
-    return out
+    return [(fingerprint, row.id) for fingerprint, row in _readable_dhashes(rows)]
 
 
 def _existing_dhashes(dataset_id) -> list:

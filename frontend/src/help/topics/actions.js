@@ -307,6 +307,9 @@ export const ACTION_TOPICS = [
   // moves when you press it. ONE topic for both surfaces on purpose — it is the
   // same pass on the same row, and two topics would be two answers to drift.
 
+  action('action-dataset-similar-images', 'Find similar images before training',
+    ['similar images', 'duplicates', 'near-duplicates', 'same shot', 'reject', 'compare', 'triage'],
+    '/datasets?section=images', 'dataset-guide', '2-how-many-images-and-which-ones'),
   action('action-grid-sort', 'Sort the dataset grid, or group it by shot type',
     ['sort', 'order', 'ordering', 'reorder', 'rank', 'ranking', 'best first',
      'worst first', 'face similarity', 'similarity', 'resemblance', 'looks like',

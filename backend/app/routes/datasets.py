@@ -2146,6 +2146,26 @@ def dataset_captions_write_files(dataset_id):
     return jsonify(res)
 
 
+@bp.post('/dataset/<int:dataset_id>/similar-images')
+def dataset_similar_images(dataset_id):
+    """Compare the filtered grid without running training or changing any status."""
+    if not svc.get_dataset(LOCAL_USER, dataset_id):
+        return jsonify({'error': 'not found'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'JSON body must be an object'}), 400
+    try:
+        ids = svc.normalize_batch_image_ids(data.get('ids'))
+        after = data.get('after')
+        if after is not None:
+            after = tuple(svc.normalize_batch_image_ids(after))
+            if len(after) != 2 or after[0] >= after[1]:
+                raise ValueError('Invalid pair cursor')
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'ok': True, **svc.review_similar_images(dataset_id, ids, after=after)})
+
+
 @bp.post('/dataset/<int:dataset_id>/images/batch')
 def dataset_images_batch(dataset_id):
     """Multi-select curation: apply one action to many images in one request.

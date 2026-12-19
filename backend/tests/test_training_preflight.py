@@ -170,6 +170,56 @@ def test_preflight_lists_near_duplicate_pairs(app):
     assert any('near-duplicate' in w for w in r['warnings'])
 
 
+def test_similar_images_review_includes_undecided_without_changing_training(app, client):
+    """Scan only reviewable files in the filtered grid. Rejection is explicit."""
+    from pathlib import Path
+    from app.models import FaceDatasetImage
+    from app.services import face_dataset_service as svc
+    from app.services import lora_training as lt
+
+    with app.app_context():
+        dataset_id = _mk(app).id
+        folder = Path(svc._dataset_dir(dataset_id))
+        images = []
+        for name, status in [('first', 'pending'), ('second', 'pending'), ('kept', 'keep'),
+                             ('other', 'keep'), ('excluded', 'keep'), ('rejected', 'reject'),
+                             ('failed', 'failed'), ('rescue', 'pending'), ('broken', 'pending'),
+                             ('queued', 'pending')]:
+            filename = f'{name}.png' if name != 'queued' else None
+            if name == 'broken':
+                (folder / filename).write_bytes(b'unreadable')
+            elif filename:
+                _grad_png(folder / filename, reverse=name == 'other')
+            images.append(FaceDatasetImage(
+                dataset_id=dataset_id, filename=filename, status=status,
+                derivation_kind=svc.KLEIN_SMALL_IMAGE if name == 'rescue' else None))
+        svc.db.session.add_all(images)
+        svc.db.session.commit()
+        ids = [row.id for row in images if row.filename != 'excluded.png']
+        training = lt.training_preflight(LOCAL_USER, dataset_id)
+        assert len(training['dup_pairs']) == 1
+        assert {it['filename'] for it in training['dup_pairs'][0].values()} == {'kept.png', 'excluded.png'}
+        first = svc.near_duplicate_report(images[:3], max_pairs=2)
+        assert first['next_after'] == [ids[0], ids[2]]
+        # Reject the first image between pages. The remaining pair must not be skipped.
+        more = svc.near_duplicate_report(images[1:3], max_pairs=2, after=tuple(first['next_after']))
+        assert more['next_after'] is None and len(more['dup_pairs']) == 1
+
+    url = f'/api/dataset/{dataset_id}/similar-images'
+    assert client.post(url, json={'ids': ids, 'after': [1]}).status_code == 400
+    assert len(client.post(url, json={'ids': ids[:2]}).json['dup_pairs']) == 1
+    result = client.post(url, json={'ids': ids}).json
+    assert result['checked'] == 4 and result['skipped'] == 1
+    assert len(result['dup_pairs']) == 3
+    assert {it['id'] for pair in result['dup_pairs'] for it in pair.values()} == set(ids[:3])
+    with app.app_context():
+        assert svc.db.session.get(FaceDatasetImage, ids[0]).status == 'pending'
+    assert client.post(f'/api/dataset/image/{ids[0]}/status', json={'status': 'reject'}).json['ok']
+    remaining = client.post(url, json={'ids': ids, 'after': first['next_after']}).json
+    assert remaining['dup_pairs'] == more['dup_pairs']
+    assert (folder / 'first.png').exists()
+
+
 def test_preflight_warns_untriaged_and_short_captions(app):
     from app.services import lora_training as lt
     with app.app_context():

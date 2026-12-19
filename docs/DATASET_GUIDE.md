@@ -129,8 +129,12 @@ VAE under **Settings → Image engines → Trained image models**.
 - **Vary everything except the person:** location, lighting, outfit, pose,
   expression, camera angle. Whatever repeats across images gets baked into the
   LoRA — a repeated background wall becomes part of "the person".
-- **Reject near-duplicates.** Two frames of the same shot teach nothing and
-  overweight that look. The pre-flight check flags them; reject one of each pair.
+- **Reject near-duplicates.** In **Images**, choose **Find similar images** to
+  compare finished shots across every page of the current filter. This checks
+  both kept and undecided images, even before face analysis. Use **Reject this**
+  to set a repeat aside. Its file stays in **Rejected**, where you can change
+  your decision. Use **Check again** to include newly generated images.
+  The final check before training still compares only kept images.
 - **Quality floor:** no motion blur, no heavy compression, the face readable.
   One bad image does more harm than one good image does good.
 
