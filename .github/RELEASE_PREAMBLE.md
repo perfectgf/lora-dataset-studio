@@ -1,17 +1,13 @@
-## Update LoRA Dataset Studio and install MoBack
+## Review similar photos in Dataset
 
-1. In LDS, open **Settings → Maintenance** and choose **Update & restart**. Your datasets, media, history and local configuration stay in place.
-2. Open **Plugins → All**, select **MoBack** by **LDS**, then choose **Install** and **Confirm installation**. Restart LDS when idle. Future MoBack updates appear in **Plugins → Updates**.
-3. In **Settings → Local tools**, choose your ComfyUI folder. Open **Studio → MoBack** to prepare the nodes and models for your NVIDIA GPU. See the [MoBack setup guide](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.11.16.4/bundled/moback/README.md#install) for the first render.
+Choose **Find similar images** in **Dataset → Images** to compare finished shots side by side. The check covers kept and undecided images across all pages of your current filter. You can use it while more images are generating, without running face analysis or starting training.
 
-If you installed MoBack 1.0.3 separately, save any renders you want to keep. In **Plugins**, remove that copy, keep the model files and restart LDS before step 2.
+Choose **Reject this** under a repeat to exclude it from training. You can change your decision in **Rejected**. **Check again** includes shots that have finished since your last check.
 
-### Installing LDS for the first time
+### Update or install
 
-Follow the [LDS setup guide](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.11.16.4/README.md#setup--install), then continue at step 2. If your Git installation still tracks the old `main` branch, [switch to the maintained `v2` branch](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md) before updating. **Update & restart** follows your configured branch.
+- In LDS, open **Settings → Maintenance** and choose **Update & restart** when your current jobs finish.
+- For a new installation, download **LoRA-Dataset-Studio-windows.zip**, extract it into a new folder and run **start.bat**. See the [installation guide](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.11.16.5/README.md#setup--install).
+- If your Git installation still tracks the former `main` branch, [switch to `v2`](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md) before updating.
 
-### Access and privacy
-
-MoBack and the public plugins are free to install from **Plugins**. LDS publishes their source under the project’s PolyForm Noncommercial license. Some other plugins require [LDS membership](https://www.patreon.com/c/Loraperfectgf). Paid API engines and rented GPUs charge separately if you choose to use them.
-
-Usage statistics are optional and off by default. LDS asks before sharing. You can change your choice in **Settings → Maintenance**.
+The similarity check is included in the free core. Usage statistics remain optional and off by default.
