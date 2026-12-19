@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-19-similar-dataset-images', date: '2026-12-19',
+    title: 'Review similar images before training',
+    blurb: 'In Dataset → Images, choose Find similar images to compare kept and undecided shots side by side. Reject a repeat without deleting the file or starting a training run.',
+    to: '/datasets?section=images',
+  },
+  {
     id: '2026-12-17-moback-catalog', date: '2026-12-17',
     title: 'Replace a video background with MoBack',
     blurb: 'Install MoBack from Plugins, then open Studio → MoBack. Use text, a photo or an edited frame to change the background of an MP4. Compare both clips and save a separate video. Requires local ComfyUI and a compatible NVIDIA GPU. Already using MoBack 1.0.3? Save any renders you want to keep, remove that copy in Plugins, keep its model files and restart LDS before installing this edition.',

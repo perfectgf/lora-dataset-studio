@@ -121,6 +121,8 @@ The curation grid is built for decisions rather than file browsing:
 - classify face/bust/body/back and fill the live composition meter;
 - create a separate Klein improvement candidate, compare it with the original, then keep the better one.
 
+Use **Find similar images** below **Auto-triage** to compare kept and undecided shots side by side. Choose **Reject this** under a repeat to exclude it from training.
+
 Long captioning, face, framing and watermark jobs are server-side and reconnect after a page reload.
 
 <p align="center">

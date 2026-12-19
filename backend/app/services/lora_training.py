@@ -7923,18 +7923,7 @@ def _pf_duplicates(kept, n, slider, warnings, _check):
     dup_pairs = []
     if not slider:
         try:
-            hp = []  # [(row, dhash)] for readable kept images
-            for r in kept:
-                p = fds._img_path(r)
-                if p and os.path.exists(p):
-                    with Image.open(p) as im:
-                        hp.append((r, fds._dhash(im)))
-            for i in range(len(hp)):
-                for j in range(i + 1, len(hp)):
-                    if fds._hamming(hp[i][1], hp[j][1]) <= fds.SCRAPE_DHASH_MAX_DISTANCE:
-                        ra, rb = hp[i][0], hp[j][0]
-                        dup_pairs.append({'a': {'id': ra.id, 'filename': ra.filename},
-                                          'b': {'id': rb.id, 'filename': rb.filename}})
+            dup_pairs = fds.near_duplicate_report(kept)['dup_pairs']
             if dup_pairs:
                 warnings.append(f'{len(dup_pairs)} pair(s) of kept images are near-duplicates — '
                                 'the model overfits repeated content; reject one of each pair.')

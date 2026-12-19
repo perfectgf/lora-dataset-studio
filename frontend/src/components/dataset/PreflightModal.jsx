@@ -5,6 +5,7 @@
  * Replaces the old blocking window.confirm: onResolve(true) = start anyway,
  * onResolve(false) = cancel. */
 import { useEffect, useState } from 'react';
+import NearDuplicatePairs from './NearDuplicatePairs';
 
 export default function PreflightModal({ report, datasetId, ds, onResolve }) {
   const { warnings = [], leak_images: leaks = [], dup_pairs: dups = [],
@@ -13,7 +14,7 @@ export default function PreflightModal({ report, datasetId, ds, onResolve }) {
   // list is about the DATASET (the machine-specific rows — GPU memory, torch build
   // — are dropped server-side for this lane; they describe a GPU that won't run it).
   const inCloud = lane === 'cloud';
-  const [rejected, setRejected] = useState({});   // imageId -> true (rejected in place)
+  const [saving, setSaving] = useState(null);
   const imgUrl = (fn) => `/api/dataset/${datasetId}/img/${encodeURIComponent(fn)}`;
 
   // Escape cancels, like dismissing a native confirm.
@@ -22,11 +23,6 @@ export default function PreflightModal({ report, datasetId, ds, onResolve }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onResolve]);
-
-  const reject = async (id) => {
-    setRejected((m) => ({ ...m, [id]: true }));   // optimistic: mark before the round-trip
-    await ds.setStatus(id, 'reject');
-  };
 
   return (
     <div role="dialog" aria-modal="true"
@@ -82,36 +78,15 @@ export default function PreflightModal({ report, datasetId, ds, onResolve }) {
 
         {/* WHICH pairs are near-duplicate — reject one of each. */}
         {dups.length > 0 && (
-          <div className="rounded-lg border border-amber-400/30 bg-amber-500/5 p-2.5 flex flex-col gap-2">
-            <span className="text-amber-300 text-[0.8125rem] font-semibold">
-              Near-duplicate pairs ({dups.length}) — reject one of each
-            </span>
-            {dups.map((p, i) => {
-              const resolved = rejected[p.a.id] || rejected[p.b.id];
-              return (
-                <div key={i} className={`flex items-center gap-3 ${resolved ? 'opacity-60' : ''}`}>
-                  {[p.a, p.b].map((im) => (
-                    <div key={im.id} className="flex flex-col items-center gap-1">
-                      <img src={imgUrl(im.filename)} alt={`image ${im.id}`} loading="lazy"
-                        className={`w-20 h-20 rounded object-cover bg-black ${rejected[im.id] ? 'ring-2 ring-red-500 grayscale' : ''}`} />
-                      <button type="button" disabled={resolved} onClick={() => reject(im.id)}
-                        className="px-2 py-0.5 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-[0.625rem] disabled:opacity-40">
-                        {rejected[im.id] ? '✕ rejected' : 'Reject this'}
-                      </button>
-                    </div>
-                  ))}
-                  {resolved && <span className="text-emerald-400 text-[0.6875rem]">✓ resolved</span>}
-                </div>
-              );
-            })}
-          </div>
+          <NearDuplicatePairs pairs={dups} datasetId={datasetId} onStatus={ds.setStatus}
+            saving={saving} setSaving={setSaving} />
         )}
 
         <div className="flex items-center gap-2 pt-1">
           <button type="button" onClick={() => onResolve(false)}
             className="px-3 py-1.5 rounded-lg bg-surface text-content text-sm">Cancel</button>
-          <button type="button" onClick={() => onResolve(true)}
-            className="ml-auto px-3 py-1.5 rounded-lg bg-gradient-primary text-gray-950 text-sm font-semibold">
+          <button type="button" onClick={() => onResolve(true)} disabled={saving !== null}
+            className="ml-auto px-3 py-1.5 rounded-lg bg-gradient-primary text-gray-950 text-sm font-semibold disabled:opacity-50">
             Start anyway
           </button>
         </div>
