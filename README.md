@@ -1,23 +1,19 @@
 # LoRA Dataset Studio V2
 
-**A local AI studio with [16 plugins](#plugins) for creating images and videos, building datasets and training LoRAs.**
+**A local AI studio with built-in LoRA training, [16 public plugins](#plugins) and add-ons like [Creative Library](#member-plugins).**
 
-- **Turn one portrait into a dataset.** Dataset Forge generates new poses and outfits. LDS captions your picks.
-- **Edit photos.** Use Camera angles for a new viewpoint, Remove Background for cutouts and SeedVR2 for upscaling.
-- **Animate a still.** Video lane makes clips up to 15 seconds long. MoBack can turn a daytime shot into a night scene.
-- **Reuse a character in new scenes.** Train a LoRA locally or with Cloud training. Compare and blend LoRAs on Canvas.
+- **Train a character LoRA.** Turn one portrait into a dataset with Dataset Forge. Train on your GPU or in the cloud, then [compare checkpoints side by side](#pick-the-best-checkpoint-with-evidence).
+- **Swap a character in a video.** Give Creative Library a clip and a portrait. Replace the whole character or just the head while keeping the original movement and timing.
+- **Generate images with Creative Library.** Pick three outfits and two poses from visual previews. Render all six combinations with your LoRA in one batch.
 
-[**Install**](#setup--install) · [Watch the 7-minute demo](#character-lora-demo) · [Explore 81 tools](#what-it-does) · [GPU requirements](#minimum-requirements) · [Docs](docs/README.md) · [Discord](https://discord.gg/RYmF7qMfdh)
+[**Install**](#setup--install) · [7-minute LoRA demo](#character-lora-demo) · [20-second character swap](https://www.patreon.com/Loraperfectgf/posts/lds-character-to-178550269) · [Explore 81 tools](#what-it-does) · [GPU requirements](#minimum-requirements) · [Docs](docs/README.md) · [Discord](https://discord.gg/RYmF7qMfdh)
 
 <table>
   <tr>
-    <td width="33%" align="center" valign="top"><a href="docs/screenshots/02-workspace.png"><img src="docs/screenshots/02-workspace.png" alt="The same character in different poses, with captions and face scores" width="100%"></a><br><sub>Build a character dataset</sub></td>
-    <td width="40%" align="center" valign="top"><a href="docs/screenshots/release/remove-background-editor.png"><img src="docs/screenshots/release/remove-background-editor.png" alt="A portrait cut out against a transparent background in the Remove Background plugin" width="100%"></a><br><sub>Remove a background</sub></td>
-    <td width="27%" align="center" valign="top"><a href="docs/screenshots/video/video-studio-clips.png"><img src="docs/screenshots/video/video-studio-clips.png" alt="Generated video clips with prompts and playback controls" width="100%"></a><br><sub>Generate video clips</sub></td>
+    <td width="50%" align="center" valign="top"><a href="docs/screenshots/02-workspace.png"><img src="docs/screenshots/02-workspace.png" alt="Training images of the same character from different angles" width="100%"></a><br><sub>Build a dataset from one portrait</sub></td>
+    <td width="50%" align="center" valign="top"><a href="docs/screenshots/studio/studio-grid.png"><img src="docs/screenshots/studio/studio-grid.png" alt="The trained character rendered at different LoRA strengths in Test Studio" width="100%"></a><br><sub>Compare the trained LoRA at different strengths</sub></td>
   </tr>
 </table>
-
-Already have thousands of photos? [Image Bank](#sort-a-big-folder-with-the-image-bank) groups similar shots, flags blurry images and helps you pick a balanced set. [Export the images and captions](#keep-control-of-your-files) as a training ZIP or train directly in LDS.
 
 ## Character LoRA demo
 
