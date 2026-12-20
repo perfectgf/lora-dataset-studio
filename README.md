@@ -1,35 +1,27 @@
 # LoRA Dataset Studio V2
 
-**One local studio for AI images and video: create, edit, upscale, animate and train, on your own PC.**
+**A local AI studio with [16 plugins](#plugins) for creating images and videos, building datasets and training LoRAs.**
 
-LDS puts the latest open image and video models behind one browser tab. [ComfyUI](https://github.com/comfyanonymous/ComfyUI) runs underneath, without a node graph to wire, and the models download from **Setup** and each plugin's preparation page.
+- **Turn one portrait into a dataset.** Dataset Forge generates new poses and outfits. LDS captions your picks.
+- **Edit photos.** Use Camera angles for a new viewpoint, Remove Background for cutouts and SeedVR2 for upscaling.
+- **Animate a still.** Video lane makes clips up to 15 seconds long. MoBack can turn a daytime shot into a night scene.
+- **Reuse a character in new scenes.** Train a LoRA locally or with Cloud training. Compare and blend LoRAs on Canvas.
 
-- **Create images** from a reference photo with Krea 2 Edit, FLUX.2 Klein and Qwen-Image 2.1 on your GPU, or with Gemini, ChatGPT and OpenRouter, then render prompt batches with your LoRAs. Ideogram 4.6, also on your GPU, spells the words in a picture right, and extends, reframes, remixes or inpaints a picture.
-- **Create video**: MiniMax H3 clips from a start frame, up to 15 seconds, smoothed to twice the frame rate or re-rendered with DLSS 5 on Windows.
-- **Edit and enhance**: upscale and restore with SeedVR2 and Klein, cut out any subject with SAM 3.1, remove watermarks, and re-shoot a picture from another camera angle.
-- **Train your own models**: LDS builds the dataset from one photo or a big folder, writes the captions, trains the LoRA with [ai-toolkit](https://github.com/ostris/ai-toolkit) and ranks the checkpoints side by side, for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima.
-
-Free and local, with no account. The [member edition](#latest-member-updates) adds an H3 Image studio, a Photo shoot set for your characters, character and face swaps in video and datasets, multi-subject scenes and more.
-
-[Install](#setup--install) · [Which GPU do I need?](#minimum-requirements) · [What it does](#what-it-does) · [Plugins](#plugins) · [Member edition](#latest-member-updates) · [Documentation](docs/README.md) · [Releases](https://github.com/perfectgf/lora-dataset-studio/releases) · [Discord](https://discord.gg/RYmF7qMfdh)
-
-[![Support us on Patreon](https://img.shields.io/badge/Patreon-Support%20us-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/Loraperfectgf) [![Join our Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/RYmF7qMfdh) [![Sign up on Vast.ai](https://img.shields.io/badge/Vast.ai-Sign%20up-F7B32B?style=for-the-badge)](https://cloud.vast.ai/?ref_id=683073)
-
-**What people use LDS for most**
-
-- **[Build LoRA datasets](#build-a-dataset-from-one-photo)**: import your photos, ZIPs or folders, or generate the missing shots from one reference photo, then curate, caption and export a training ZIP.
-- **[Sort big image folders](#sort-a-big-folder-with-the-image-bank)** with the Image Bank: it scores and groups thousands of images in place, then promotes your keepers into a dataset.
-- **[Test and generate with your LoRAs](#pick-the-best-checkpoint-with-evidence)** in Test Studio: render checkpoints and strengths side by side with the same seed and prompts, and find every image again in the Gallery.
-- **[Train the LoRA](#train-without-writing-a-config)** with ai-toolkit: pick a recipe for your model family and LDS writes the training config.
+[**Install**](#setup--install) · [Watch the 7-minute demo](#character-lora-demo) · [Explore 81 tools](#what-it-does) · [GPU requirements](#minimum-requirements) · [Docs](docs/README.md) · [Discord](https://discord.gg/RYmF7qMfdh)
 
 <table>
   <tr>
-    <td width="50%" align="center"><a href="docs/screenshots/generate/generate-variations.png"><img src="docs/screenshots/generate/generate-variations.png" alt="Image generation engines in LoRA Dataset Studio" width="100%"></a><br><sub>Image generation engines</sub></td>
-    <td width="50%" align="center"><a href="docs/screenshots/02-workspace.png"><img src="docs/screenshots/02-workspace.png" alt="LoRA dataset workspace" width="100%"></a><br><sub>Dataset workspace</sub></td>
+    <td width="33%" align="center" valign="top"><a href="docs/screenshots/02-workspace.png"><img src="docs/screenshots/02-workspace.png" alt="The same character in different poses, with captions and face scores" width="100%"></a><br><sub>Build a character dataset</sub></td>
+    <td width="40%" align="center" valign="top"><a href="docs/screenshots/release/remove-background-editor.png"><img src="docs/screenshots/release/remove-background-editor.png" alt="A portrait cut out against a transparent background in the Remove Background plugin" width="100%"></a><br><sub>Remove a background</sub></td>
+    <td width="27%" align="center" valign="top"><a href="docs/screenshots/video/video-studio-clips.png"><img src="docs/screenshots/video/video-studio-clips.png" alt="Generated video clips with prompts and playback controls" width="100%"></a><br><sub>Generate video clips</sub></td>
   </tr>
 </table>
 
-A complete Character LoRA workflow in seven minutes:
+Already have thousands of photos? [Image Bank](#sort-a-big-folder-with-the-image-bank) groups similar shots, flags blurry images and helps you pick a balanced set. [Export the images and captions](#keep-control-of-your-files) as a training ZIP or train directly in LDS.
+
+## Character LoRA demo
+
+Watch how to [build a dataset from one portrait](#build-a-dataset-from-one-photo), train a character LoRA and [compare the results side by side](#pick-the-best-checkpoint-with-evidence).
 
 https://github.com/user-attachments/assets/d51ff89c-34e9-41a9-b47d-08939a8c867b
 
@@ -57,7 +49,9 @@ Complete **Setup**, then create a dataset or install the plugins you need. Impor
 
 **No NVIDIA GPU?** **Setup** asks first where LDS runs: on this computer or in the cloud. In the cloud, **LDS Cloud** rents a GPU on [vast.ai](https://cloud.vast.ai/?ref_id=683073) for you (about $0.50 per hour), installs LDS there and opens it in your browser, with nothing heavy installed on your computer. Your settings and API keys follow you to the machine. The **LDS Cloud** page then starts, stops or destroys it: a stopped machine keeps its disk, which vast.ai still bills, and only destroying it ends every charge. See the [vast.ai guide](docs/guide/vast.md).
 
-**Updates:** install core updates from **Settings → Maintenance → Updates** and plugin updates from **Plugins → Updates**. Member updates come through the linked Patreon service; public releases are available on GitHub. Git and Pinokio checkouts fast-forward to a verified release; ZIP installations swap in a verified archive and retain their datasets, media, settings and history. Docker installations from the Windows ZIP install member updates from the host with `update-docker.bat patreon`. Public features remain available without a membership; reserved features require an active **LDS Member**, **New Releases** or **Full Catalogue** membership. `v1` is frozen and old `main` installations must [migrate to V2](docs/guide/migrate-to-v2.md). Pinokio and Docker keep their own [update procedures](docs/guide/installation.md).
+**Update LDS** from **Settings → Maintenance → Updates** and **plugins** from **Plugins → Updates**. Find [public releases on GitHub](https://github.com/perfectgf/lora-dataset-studio/releases). Member updates come through the linked Patreon service.
+
+Git and Pinokio checkouts fast-forward to a verified release. ZIP installations swap in a verified archive and retain their datasets, media, settings and history. Docker installations from the Windows ZIP install member updates from the host with `update-docker.bat patreon`. Public features remain available without a membership. Reserved features require an active **LDS Member**, **New Releases** or **Full Catalogue** membership. `v1` is frozen and old `main` installations must [migrate to V2](docs/guide/migrate-to-v2.md). Pinokio and Docker keep their own [update procedures](docs/guide/installation.md).
 
 ### Minimum requirements
 
@@ -79,7 +73,7 @@ These floors come from a 24 GB reference card; training below 16 GB has not been
 
 ## What it does
 
-**81 tools for images, video and LoRAs, in one place.** Each one works on its own, and they hand off to each other: a generated picture becomes a video start frame, a dataset image or a training example. The [feature reference](docs/guide/features.md) describes every one in detail.
+LDS runs in your browser. You can use a generated image as the first frame of a video or add it to a training dataset. For local generation, LDS sends ready-made workflows to [ComfyUI](https://github.com/comfyanonymous/ComfyUI) so you can work without building a node graph. Download models from **Setup** or the plugin's settings. See the [feature reference](docs/guide/features.md) for examples and limits.
 
 [Build a dataset from one photo](#build-a-dataset-from-one-photo) (10) · [Sort a big folder with the Image Bank](#sort-a-big-folder-with-the-image-bank) (15) · [Curate, caption and clean](#curate-caption-and-clean) (8) · [Train without writing a config](#train-without-writing-a-config) (9) · [Pick the best checkpoint with evidence](#pick-the-best-checkpoint-with-evidence) (10) · [Keep control of your files](#keep-control-of-your-files) (7) · [Build video datasets (beta)](#build-video-datasets-beta) (22)
 
@@ -89,7 +83,7 @@ Give LDS one reference photo of your character: it proposes the shots a LoRA nee
 
 - **Character, Concept and Style datasets**: each kind has its own captioning, masking, readiness checks and training policies.
 - **Human, animal, creature, object and anime subjects**: identity wording and shot catalogs adapted to the subject; Anime keeps the illustrated rendering.
-- **Five generation engines**: Nano Banana Pro (Gemini), ChatGPT (`gpt-image-2`), OpenRouter, or local Klein and Krea 2 Edit through ComfyUI.
+- **Generate from a reference** with FLUX.2 Klein or Krea 2 Edit locally, Qwen-Image 2.1 through [Dataset Forge](bundled/qwen_dataset/), or Gemini, ChatGPT and OpenRouter through [API image engines](bundled/api_engines/).
 - **Several engines in one batch**: split one shot list across engines; every result stays labelled with the engine that made it.
 - **Generation queue**: generations, upscale batches and retries line up, and a dock shows what the GPU is doing and what is waiting.
 - **Krea 2 Edit**: restage a single reference while preserving identity, without a character LoRA first.
@@ -137,7 +131,7 @@ Reject what would end up in the LoRA, remove watermarks and burned-in text, and 
 
 ### Train without writing a config
 
-Pick a recipe and start: LDS fills in the ai-toolkit settings and scales the steps with the dataset, on your GPU or a rented one.
+Pick a recipe for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL or Anima. LDS fills in the [ai-toolkit](https://github.com/ostris/ai-toolkit) settings and scales the training steps with the size of your dataset, on your GPU or a rented one.
 
 <p align="center"><a href="docs/screenshots/training/runs-hub.png"><img src="docs/screenshots/training/runs-hub.png" alt="LoRA training runs with ai-toolkit" width="800"></a></p>
 
@@ -158,14 +152,14 @@ Render every checkpoint with the same seed and prompts, vote, rank by face simil
 <p align="center"><a href="docs/screenshots/studio/studio-grid.png"><img src="docs/screenshots/studio/studio-grid.png" alt="Test Studio grid comparing LoRA checkpoints at a fixed seed" width="800"></a></p>
 
 - **LoRA Canvas**: every dataset's lineage on one board: compare runs, generate from checkpoints and blend several of them.
-- **Test Studio**: fixed-seed checkpoint and strength grids, multi-LoRA comparisons or combined stacks, votes, Wilson ranking and face ranking.
+- **Test Studio** compares checkpoints and strengths with a fixed seed, stacks LoRAs, and ranks results by votes or face similarity. With [Ideogram 4.6](docs/guide/using-the-app.md#generate-and-edit-with-ideogram-46), you can also create images with lettering, extend the frame, remix a picture or repaint a selected area.
 - **Prompt batch**: tick several prompts and one launch renders them all with the same checkpoints, settings and seed.
 - **Scenes**: run a bank's or a dataset's captions in order as one batch of prompts.
 - **Gallery**: one feed of every image the app generated, across datasets, with filters, downloads and upscale.
 - **Camera angles**: re-photograph a generated or dataset image from other camera positions, locally with Qwen-Image-Edit.
 - **Civitai top prompts**: browse Civitai's most-reacted images next to their prompts and reuse one or several, with a free Civitai API key.
 - **Video Test Studio**: the same comparison for a video LoRA: one clip per start frame, with the same seed and prompt.
-- **DLSS 5 Neural Rendering**: re-render a finished clip through NVIDIA's DLSS 5 model and compare both side by side. Windows and NVIDIA only; you supply the model file.
+- **[DLSS 5 Neural Rendering](bundled/dlss5/)** lets you compare a finished clip with a new render side by side. Requires Windows x86-64, an NVIDIA driver, the native bridge and a compatible model file you supply.
 - **Studio shortcuts and recovery**: open Studio from a run, draw prompts from kept captions, and pause safely when ComfyUI drops.
 
 ### Keep control of your files
@@ -227,13 +221,15 @@ Click a screenshot to view it at full size.
     <td width="33%" align="center"><a href="docs/screenshots/release/camera-angles-picker.png"><img src="docs/screenshots/release/camera-angles-picker.png" alt="Camera angles: new viewpoints for a character dataset" width="100%"></a><br><sub>Camera angles</sub></td>
   </tr>
   <tr>
+    <td width="33%" align="center"><a href="docs/screenshots/generate/generate-variations.png"><img src="docs/screenshots/generate/generate-variations.png" alt="Image generation engines in LoRA Dataset Studio" width="100%"></a><br><sub>Image generation engines</sub></td>
+    <td width="33%" align="center"><a href="docs/screenshots/studio/studio-grid.png"><img src="docs/screenshots/studio/studio-grid.png" alt="Test Studio comparing two LoRA checkpoints at four strengths" width="100%"></a><br><sub>Compare LoRA strengths</sub></td>
     <td width="33%" align="center"><a href="docs/screenshots/video/dlss5-compare.png"><img src="docs/screenshots/video/dlss5-compare.png" alt="DLSS 5 neural rendering before and after comparison" width="100%"></a><br><sub>DLSS 5 comparison</sub></td>
   </tr>
 </table>
 
 ## Plugins
 
-Install optional features from **Plugins → Store**, configure and prepare them in their own settings, and update them through **Plugins → Updates**. Several plugins can be installed together with one LDS restart. Each is independently installable; model downloads, hardware and provider credentials depend on the feature.
+Open **Plugins → All** to browse the [plugin catalog](https://github.com/perfectgf/lora-dataset-studio-public-plugins). Choose **Install** on one plugin, or tick several and choose **Review selected** to install them with one restart. Open **Settings** on each plugin's card to prepare its tools and models. Get updates from **Plugins → Updates**.
 
 | Plugin | What it does | Main requirements |
 |---|---|---|
@@ -242,16 +238,16 @@ Install optional features from **Plugins → Store**, configure and prepare them
 | [Canvas](bundled/canvas/) | Arrange runs and checkpoints on a visual board, compare or blend LoRAs, generate images and export layouts | ComfyUI for generation; one model family per generation batch |
 | [Cloud training](bundled/cloud_training/) | Train image or video models on rented GPUs, monitor runs, recover checkpoints and deliver full Krea 2 models | [vast.ai](https://cloud.vast.ai/?ref_id=683073) account and API key; Hugging Face access for applicable runs |
 | [Dataset Forge](bundled/qwen_dataset/) | Generate dataset variations locally with Qwen-Image 2.1, using 1–10 references of the same subject and your selected shots. The reference resolution follows the graphics card ComfyUI runs on: 1536 px for a single reference on 23 GB or more, 1024 px otherwise, unless you set your own | Recent ComfyUI and Qwen-Image 2.1 model files; preparation included |
-| [DLSS 5 Neural Rendering](bundled/dlss5/) | Improve a finished video's lighting and materials, compare with the original and export the result | Windows x86-64, NVIDIA driver, compatible model supplied by you and the prepared bridge |
 | [Klein Improve](bundled/image_upscale/) | Re-render image detail with instructions, LoRA presets and finishing controls | ComfyUI and Klein models; appearance and color can change |
 | [Live channels](bundled/live/) | Continuously render scripted H3 scenes and watch them in a browser or VLC | Compatible local ComfyUI, H3 weights and stream encoder; experimental |
+| [MoBack](bundled/moback/) | Change a moving shot's background and lighting with a description, reference pictures or edited frames, without drawing a mask | Local ComfyUI, a compatible NVIDIA GPU, MoBack models and ffmpeg. Up to 241 frames per render |
 | [Model tools](bundled/model_tools/) | Quantize full models to fp8 or merge weighted LoRAs into a base checkpoint | Python with PyTorch and output disk space; CPU processing, no GPU required |
 | [Publish to Civitai](bundled/civitai_publish/) | Upload checkpoints and generated images to a model page | Civitai API key; checkpoints default to drafts, image posts default to publication |
 | [Publish to Hugging Face](bundled/hf_publish/) | Export kept images, captions, metadata and a dataset card to the Hub | Write-enabled Hugging Face token; private repository by default and rights confirmation |
 | [Remove Background](bundled/remove_background/) | Keep one subject of a picture from a description, a click, a rough selection or automatically, touch up the mask and save a clean cut-out | Recent ComfyUI; SAM 3.1, BiRefNet and Lucida models; preparation included. RMBG 3.0 is optional and non-commercial |
 | [Resource monitor](bundled/resource_monitor/) | Show CPU, GPU, RAM, VRAM and temperatures, with guarded memory release | No model download |
 | [SeedVR2](bundled/seedvr2/) | Restore and upscale images with high-resolution tiling and finishing controls | ComfyUI, SeedVR2 nodes and models; optional TTP nodes for tiling |
-| [Video lane](bundled/video/) | Build video datasets from local files or web imports, curate shots, train LoRAs and test H3 generation, continuation and interpolation | Dependencies vary by task: PyAV/ffmpeg, ai-toolkit, ComfyUI and model weights; Video Bank remains beta |
+| [Video lane](bundled/video/) | Generate MiniMax H3 clips up to 15 seconds long from text or an image, extend clips, smooth motion, build video datasets and train video LoRAs | Dependencies vary by task and include PyAV/ffmpeg, ai-toolkit, ComfyUI and model weights. Video Bank remains in beta |
 | [Web scraping](bundled/scrape/) | Import selected images or clips from searches and supported gallery URLs into datasets or banks | Source-dependent credentials and permissions; Pexels requires explicit dataset/ML authorization |
 
 API providers apply their own billing and content policies. Model licenses also apply, including MiniMax H3's territory restrictions; check the [video limits](docs/guide/features.md#video-bank-beta--first-release-read-the-limits) before using it. Plugin authors can start with the [SDK and package guide](docs/plugins/README.md).
@@ -409,6 +405,8 @@ Use **Settings** for normal configuration. Native installs bind to `127.0.0.1` b
 Optional usage statistics are off by default. Update checks, requested model downloads, configured providers and scraping can contact external services. The [network and privacy guide](docs/guide/network-access.md) describes these connections, the data shared and public-access settings.
 
 ## Support the project
+
+[![Support us on Patreon](https://img.shields.io/badge/Patreon-Support%20us-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/Loraperfectgf) [![Join our Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/RYmF7qMfdh) [![Sign up on Vast.ai](https://img.shields.io/badge/Vast.ai-Sign%20up-F7B32B?style=for-the-badge)](https://cloud.vast.ai/?ref_id=683073)
 
 A [Patreon](https://www.patreon.com/c/Loraperfectgf) membership (LDS Member) funds development and includes new features, exclusive plugins and LDS updates. [GitHub Sponsors](https://github.com/sponsors/perfectgf) also supports development, API testing and rented test GPUs. Bug reports, contributions and sharing the project also help. For support, generate a diagnostic report under **Guide → Getting help**, then use [Discord](https://discord.gg/RYmF7qMfdh) or [GitHub issues](https://github.com/perfectgf/lora-dataset-studio/issues).
 
