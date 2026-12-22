@@ -62,7 +62,7 @@ def parse_catalog(data, config):
             seen.add(plugin_id)
             versions = {}
             releases = product['releases']
-            if not isinstance(releases, list) or not releases or len(releases) > 100:
+            if not isinstance(releases, list) or not releases or len(releases) > 1000:
                 raise ValueError('invalid releases')
             for release in releases:
                 try:

@@ -31,7 +31,7 @@ from ..storage import managed_path
 
 _LOCK = threading.RLock()
 CATALOG_TARGET = 'catalog.json'
-MAX_CATALOG_BYTES = 2 * 1024 * 1024
+MAX_CATALOG_BYTES = 16 * 1024 * 1024
 # Publisher namespaces no source may be granted whole. ``lds`` publishes the
 # first-party products, which only an explicit identifier grants (manifest.py,
 # official.py); a Windows device name cannot start a plugin folder or a package
