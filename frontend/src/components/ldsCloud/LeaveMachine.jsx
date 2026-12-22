@@ -6,9 +6,11 @@ import { BTN, DANGER, PRIMARY } from './styles'
 const BOX = 'space-y-2 rounded-lg border p-3 '
 const WARNING = BOX + 'border-red-500/50'
 
-// `report` is what the machine last said of itself (sync.report): its own words, counts only.
+// `report` is what the machine last said of itself (sync.report): its own words, counts only. A machine
+// with an earlier LDS says nothing.
 function InProgress({ report, action }) {
-  if (!report?.running?.length) return null
+  if (!report?.known) return <p>{action} interrupts any training or generation in progress on the machine.</p>
+  if (!report.running.length) return null
   return <p className="text-amber-500">In progress on the machine: {report.running.join(', ')}. {action} interrupts it.</p>
 }
 
