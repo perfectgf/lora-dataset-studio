@@ -3,6 +3,13 @@ import re
 import pytest
 
 
+def _cpu_index():
+    """The CPU PyTorch index as commands name it: the one LDS writes, not the server's."""
+    from app import setup_installer
+    from app.services import tool_index
+    return tool_index.address(setup_installer._TORCH_CPU_INDEX)
+
+
 @pytest.fixture(autouse=True)
 def _reset_runs():
     from app import setup_installer
@@ -1254,7 +1261,7 @@ def test_run_watermark_inpaint_auto_provisions_when_unconfigured(app, monkeypatc
     assert any(c[0] == r'C:\pybase\python.exe' and c[1:3] == ['-m', 'venv'] for c in seen)
     torch_cmd = next(c for c in seen if 'torch' in c)
     assert torch_cmd[0] == managed and '--index-url' in torch_cmd
-    assert setup_installer._TORCH_CPU_INDEX in torch_cmd
+    assert _cpu_index() in torch_cmd
     lama_cmd = next(c for c in seen if any('simple-lama' in str(p) for p in c))
     assert lama_cmd[0] == managed
     assert saved == managed          # watermark.python recorded -> probe resolves here
@@ -1748,7 +1755,7 @@ def test_run_bank_scoring_still_installs_into_the_managed_venv(app, monkeypatch)
         saved = config.get('bank_scoring.python')
     assert rc == 0
     torch_cmd = next(c for c in seen if 'torch' in c)
-    assert torch_cmd[0] == managed and setup_installer._TORCH_CPU_INDEX in torch_cmd
+    assert torch_cmd[0] == managed and _cpu_index() in torch_cmd
     clip_cmd = next(c for c in seen if any('open_clip' in str(p) for p in c))
     assert clip_cmd[0] == managed
     assert saved == managed
@@ -1844,7 +1851,7 @@ def test_bank_scoring_install_pairs_torchvision_with_torch(app, monkeypatch):
     assert rc == 0
     torch_cmd = next(c for c in seen if 'torch' in c)
     assert 'torchvision' in torch_cmd
-    assert setup_installer._TORCH_CPU_INDEX in torch_cmd
+    assert _cpu_index() in torch_cmd
 
 
 def test_manual_commands_pair_torchvision_with_torch_everywhere(app):
@@ -1944,7 +1951,7 @@ def test_bank_siglip2_is_explicit_scoped_action(app):
     assert managed in command
     assert borrowed not in command
     assert 'pip install torch' in command
-    assert setup_installer._TORCH_CPU_INDEX in command
+    assert _cpu_index() in command
     assert 'transformers>=4.49' in command
     assert 'Pillow' in command
     assert 'hf_hub_download' in command
