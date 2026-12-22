@@ -92,6 +92,7 @@ test('the preparation says where it is and how it ended', () => {
   assert.equal(prepareLine({ state: 'running', done: 0, total: 3, step: 'restore', current: 'Restoring your saved work' }),
     'Preparing your machine: 0/3 · Restoring your saved work')
   assert.equal(prepareLine({ state: 'done', total: 5, failed: [{}] }), 'Your machine is prepared: 4 of 5 items put back.')
+  assert.equal(prepareLine({ state: 'done', total: 1 }), 'Your machine is prepared: 1 item put back.')
   assert.equal(prepareLine({ state: 'done', total: 0, failed: [] }), '')
   assert.equal(prepareLine(null), '')
 })

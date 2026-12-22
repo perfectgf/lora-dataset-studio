@@ -135,7 +135,7 @@ export function prepareLine(prepare, setupLabel = (action) => action) {
   if (prepare.state === 'done' && prepare.total) {
     const failed = prepare.failed?.length || 0
     return failed ? `Your machine is prepared: ${prepare.total - failed} of ${prepare.total} items put back.`
-      : `Your machine is prepared: ${prepare.total} items put back.`
+      : `Your machine is prepared: ${prepare.total} ${prepare.total === 1 ? 'item' : 'items'} put back.`
   }
   return ''
 }

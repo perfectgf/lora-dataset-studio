@@ -197,6 +197,8 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
       window.open(url, '_blank', 'noopener,noreferrer')
     } catch (e) { toast.error(e.message) } finally { setBusy(false) }
   }
+  // The question opens at once, then says what the machine is doing now: its last report can be a minute old.
+  const ask = (action) => { setAsking(action); onChanged(true) }
   const stop = (body) => act('stop', body)
   const destroy = (body) => act('destroy', { confirm: true, ...body })
   // Only a machine that runs LDS has work to interrupt: the others stop at once.
@@ -217,10 +219,10 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
     <div className="flex flex-wrap gap-2">
       {machine.phase === 'ready' && <button type="button" className={PRIMARY} onClick={() => open()} disabled={busy}>Open LDS Cloud</button>}
       {machine.phase === 'ready' && <button type="button" className={BTN} onClick={() => open({ direct: true })} disabled={busy}>Direct address</button>}
-      {canStop && <button type="button" className={BTN} onClick={() => (working ? setAsking('stop') : stop())}
+      {canStop && <button type="button" className={BTN} onClick={() => (working ? ask('stop') : stop())}
         disabled={busy || leaving}>{working ? 'Stop…' : 'Stop'}</button>}
       {canStart && <button type="button" className={PRIMARY} onClick={() => act('start')} disabled={busy || leaving}>Start again</button>}
-      {known && <button type="button" className={DANGER} onClick={() => setAsking('destroy')} disabled={busy || leaving}>Destroy…</button>}
+      {known && <button type="button" className={DANGER} onClick={() => ask('destroy')} disabled={busy || leaving}>Destroy…</button>}
       {!known && <VastLink path="/instances/" className={BTN}>Open the vast.ai console</VastLink>}
     </div>
     {machine.phase === 'ready' && <p className="text-xs text-content-muted">Open LDS Cloud uses the machine's secure link. For a file
@@ -290,8 +292,9 @@ export default function LdsCloudPage() {
   const [introSeen, setIntroSeen] = useState(() => remembered(STORE.intro))
   const [accountSeen, setAccountSeen] = useState(() => remembered(STORE.account))
   const timer = useRef(null)
-  const load = useCallback(async () => {
-    try { setStatus(await apiFetch(`${BASE}/status`, { background: true })); setError(null) } catch (e) {
+  const load = useCallback(async (fresh) => {
+    const path = `${BASE}/status${fresh === true ? '?fresh=1' : ''}`
+    try { setStatus(await apiFetch(path, { background: true })); setError(null) } catch (e) {
       setError({ message: e.message })
     }
   }, [])

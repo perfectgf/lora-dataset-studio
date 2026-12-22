@@ -352,6 +352,17 @@ def capture(link, record):
     return data.get('fingerprint')
 
 
+def refresh(key, record):
+    """Read the machine again now, for the question Stop or Destroy opens: the last report can be a
+    minute old and miss what was just started. A machine that does not answer keeps that report."""
+    try:
+        link = connect(key, record)
+        if link is not None:
+            capture(link, record)
+    except (channel.ChannelError, vast.VastError):
+        pass
+
+
 # ── the backup: the machine's work, saved here ──────────────────────────────
 
 def _wait(link, path, label, timeout=STEP_TIMEOUT):

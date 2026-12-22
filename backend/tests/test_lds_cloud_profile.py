@@ -804,6 +804,30 @@ def test_save_and_stop_saves_the_work_here_first(client, rental):
     assert machine.load(worker.folder()) == rental.record          # still rented, and nothing left to finish
 
 
+def test_the_stop_and_destroy_questions_say_what_the_machine_is_doing_now(client, rental, monkeypatch):
+    doing = {'running': ['a generation'], 'not_saved': [], 'problems': []}
+    monkeypatch.setattr(rental.link, 'get_json', lambda path, timeout=None: (
+        200, {'ok': True, 'profile': snapshot(), 'machine': dict(doing), 'fingerprint': 'fp-1'}))
+    monkeypatch.setattr(machine, 'view', lambda *_args, **_kw: {'id': '501', 'phase': 'ready'})
+
+    def running(query=''):
+        report = client.get('/api/lds-cloud/status' + query).get_json()['sync']['report']
+        return report and report['running']
+
+    assert running() is None                                   # nothing was asked yet
+    assert running('?fresh=1') == ['a generation']
+    doing['running'] = []                                      # over since then
+    assert running() == ['a generation'] and running('?fresh=1') == []
+    doing['running'] = ['a training']
+    assert running('?fresh=1') == ['a training']
+
+    def silent(*_args, **_kw):
+        raise channel.ChannelError('The machine did not answer.')
+
+    monkeypatch.setattr(rental.link, 'get_json', silent)
+    assert running('?fresh=1') == ['a training']               # its last report, and the page still answers
+
+
 def test_a_machine_that_does_not_answer_stops_unsaved_only_when_the_person_says_so(client, rental):
     rental.link = None
     worker.stop('k-secret', rental.record)

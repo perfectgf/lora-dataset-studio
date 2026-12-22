@@ -82,6 +82,8 @@ def status():
             # showing it, with what is saved here and the field to paste a new key.
             view, problem = machine.last_known(_data_dir()), str(exc)
             other_key = isinstance(exc, machine.OtherKey)
+        if request.args.get('fresh') == '1' and (view or {}).get('phase') == 'ready':
+            worker.refresh(key, machine.load(_data_dir()))     # what it is doing now, not a minute ago
         account = vast.account(key) if key else None
         return jsonify({'ok': True, 'key': bool(key), 'account': account,
                         'needs_key': not key or other_key or bool(account.get('refused')),
