@@ -119,9 +119,8 @@ export function pollDelay(machine, sync = null) {
 
 // Whether files move between the machine and this computer right now, or are about to.
 export function isMoving(sync, machine = null) {
-  if (['datasets', 'bring', 'backup'].some(name => sync?.[name]?.state === 'running')) return true
-  return machine?.phase === 'ready' && sync?.prepare?.state !== 'running' && sync?.datasets?.state !== 'paused'
-    && (sync?.waiting || []).some(item => !item.error)
+  if (['prepare', 'return', 'datasets', 'bring', 'backup'].some(name => sync?.[name]?.state === 'running')) return true
+  return machine?.phase === 'ready' && sync?.datasets?.state !== 'paused' && (sync?.waiting || []).some(item => !item.error)
 }
 
 // 1 234 567 890 -> "1.2 GB", 56 075 028 -> "56 MB", null -> "".
@@ -163,7 +162,7 @@ export function stepLine(step, setupLabel = (action) => action) {
 // "Preparing your machine: 7 of 12 done", or its outcome.
 export function prepareLine(prepare) {
   if (!prepare) return ''
-  if (prepare.state === 'running') return `Preparing your machine: ${prepare.done} of ${prepare.total} done`
+  if (prepare.state === 'running') return `Preparing your machine${prepare.total ? `: ${prepare.done} of ${prepare.total} done` : ''}`
   if (prepare.state === 'paused') return prepare.message || ''
   if (prepare.state === 'done' && prepare.total) {
     const failed = prepare.failed?.length || 0

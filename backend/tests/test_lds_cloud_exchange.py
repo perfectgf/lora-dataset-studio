@@ -267,4 +267,9 @@ def test_the_page_follows_what_waits_and_what_failed(studio, client):
     client.post('/api/lds-cloud/machine/prepare')
     record = machine.load(worker.folder())
     assert (record['prepared'], record['prepared_steps'], record['failed_steps']) == (False, ['settings'], [])
+    # Ready, and its preparation starts in a moment: the page already says to wait.
+    assert worker.status('7')['prepare'] is None
+    machine.save(worker.folder(), {**record, 'ready_at': 2})
+    shown = client.get('/api/lds-cloud/work/progress').get_json()['sync']['prepare']
+    assert (shown['state'], shown['opens']) == ('running', False)
     shutil.rmtree(worker.folder())

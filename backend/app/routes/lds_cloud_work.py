@@ -50,8 +50,7 @@ def work():
 def progress():
     """What moves right now, without a word to vast.ai: the page asks often while something does."""
     record = machine.load(worker.folder()) or {}
-    sync = worker.status(record.get('id'))
-    return jsonify({'ok': True, 'waiting': exchange.waiting(), **{name: sync[name] for name in ('datasets', 'bring', 'backup')}})
+    return jsonify({'ok': True, 'sync': worker.status(record.get('id')), 'waiting': exchange.waiting()})
 
 
 @bp.get('/datasets')
@@ -84,7 +83,7 @@ def add_dataset():
     data = _body()
     if not isinstance(data.get('save'), str) or not _is_id(data.get('id')):
         return _error('Choose a dataset first.')
-    if not worker.spawn('bring', exchange.bring, data['save'], data['id']):
+    if not exchange.start(data['save'], data['id']):
         return _error('LDS is already adding a dataset. Wait until it is done.', 409)
     return jsonify({'ok': True})
 

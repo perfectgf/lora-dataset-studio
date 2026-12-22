@@ -101,10 +101,12 @@ def status(machine_id=None):
         if out[name] and out[name].get('machine') != machine_id:
             out[name] = None
     record = machine.load(folder()) if out['prepare'] is None and machine_id else None
-    if record and record.get('id') == machine_id and record.get('prepared') and record.get('failed_steps'):
-        steps = len(record.get('prepared_steps') or [])          # prepared by an earlier run of LDS
-        out['prepare'] = {'machine': machine_id, 'state': 'done', 'total': steps, 'done': steps, 'active': [], 'notes': [],
-                          'failed': record['failed_steps'], 'message': ''}
+    if record and record.get('id') == machine_id:
+        view, steps = {'machine': machine_id, 'active': [], 'notes': [], 'failed': [], 'message': ''}, len(record.get('prepared_steps') or [])
+        if record.get('prepared') and record.get('failed_steps'):       # by an earlier run of LDS
+            out['prepare'] = {**view, 'state': 'done', 'total': steps, 'done': steps, 'failed': record['failed_steps']}
+        elif record.get('prepare') and record.get('ready_at') and not record.get('prepared') and not record.get('restore_failed'):
+            out['prepare'] = {**view, 'state': 'running', 'total': 0, 'done': steps, 'opens': False}      # it starts in a moment
     return out
 
 
@@ -130,13 +132,15 @@ def dismiss():
         machine.unnote(folder(), record.get('id'), 'leaving')
 
 
-def spawn(name, target, *args):
+def spawn(name, target, *args, showing=None):
     """Run ``target`` in its own thread unless a job of that name already runs, or the other one of
-    Stop and Destroy."""
+    Stop and Destroy. ``showing``: what the page reads at once, before the thread starts."""
     with _state_lock:
         if name in _running or (name in LEAVING and _running.intersection(LEAVING)):
             return False
         _running.add(name)
+        if showing:
+            _state[name] = {**(_state.get(name) or {}), 'state': 'running', 'message': '', **showing}
 
     def run():
         try:
@@ -144,6 +148,8 @@ def spawn(name, target, *args):
                 target(*args)
         except Exception:
             log.exception('LDS Cloud %s failed', name)
+            if (_state.get(name) or {}).get('state') == 'running':
+                _set(name, state='failed', message='LDS could not finish this. Its log says why.')
         finally:
             with _state_lock:
                 _running.discard(name)
@@ -173,10 +179,16 @@ def wake():
 
 def save_now():
     """The person looks at what is saved here: save the machine's last work first, unless it was just done."""
-    if not busy('backup') and time.time() - ((status()['backup'] or {}).get('looked') or 0) > LOOK_AGAIN:
-        _set('backup', looked=time.time())
-        _last['backup'] = 0.0
-        wake()
+    key, record, now = _vast_key(), machine.load(folder()), time.time()
+    if (key and record and record.get('id') and not record.get('restore_failed') and _may_save(record)
+            and not any(busy(name) for name in LEAVING) and now - ((status()['backup'] or {}).get('looked') or 0) > LOOK_AGAIN):
+        if spawn('backup', periodic_backup, key, record, showing={'done': 0, 'total': 0, 'looked': now}):
+            _last['backup'] = now
+
+
+def _may_save(record):
+    """A machine still being prepared has nothing of the person before their saved work is back on it."""
+    return not record.get('prepare') or bool(record.get('prepared') or (record.get('returning') or {}).get('placed'))
 
 
 def send_now():
@@ -275,7 +287,7 @@ def tick():
     if back.get('placed') and not back.get('whole') and now - _last['return'] >= PREPARE_RETRY:
         _last['return'] = now
         spawn('return', bring_rest, key, record)
-    if (not preparing or back.get('placed')) and now - _last['backup'] >= BACKUP_EVERY:
+    if _may_save(record) and now - _last['backup'] >= BACKUP_EVERY:
         _last['backup'] = now
         spawn('backup', periodic_backup, key, record)
     if now - _last['datasets'] >= PREPARE_RETRY and exchange.due(record):
@@ -623,6 +635,7 @@ def periodic_backup(key, record):
         link = connect(key, record, force=True)
         if link is not None:
             save_backup(link, record)
+        _set('backup', state='done', message='')
     except (BackupError, channel.ChannelError, vast.VastError) as exc:
         _set('backup', state='failed', message=str(exc))
 

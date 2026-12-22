@@ -474,6 +474,36 @@ def _sync(name):
     return worker.status(_record()['id'])[name]
 
 
+def test_the_list_of_the_saved_work_first_saves_the_machine_and_says_so_at_once(rented, client, monkeypatch):
+    _worked(rented)
+    hold, real = threading.Event(), worker.periodic_backup
+    monkeypatch.setattr(worker, 'periodic_backup', lambda *args: (hold.wait(20), real(*args)))
+    monkeypatch.setattr(worker, 'LOOK_AGAIN', 0)
+
+    def ask():
+        found = client.get('/api/lds-cloud/work?fresh=1').get_json()['work']
+        return found, client.get('/api/lds-cloud/work/progress').get_json()['sync']['backup']
+
+    def finished():
+        end = time.time() + 20
+        while worker.busy('backup'):
+            assert time.time() < end
+            time.sleep(0.01)
+        return client.get('/api/lds-cloud/work/progress').get_json()['sync']['backup']['state']
+    assert ask() == (None, None)                          # a machine being prepared has nothing of the person yet
+    machine.note(worker.folder(), _record()['id'], prepared=True)
+    found, saving = ask()
+    assert found is None and saving['state'] == 'running'
+    hold.set()
+    assert finished() == 'done'
+    # The machine stopped: what is saved here is still listed, and nothing hangs.
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: None)
+    assert ask()[0]['id'] == vault.latest()['id'] and finished() == 'done'
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: 1 / 0)
+    ask()
+    assert finished() == 'failed'
+
+
 def test_a_destroyed_machine_comes_back_whole_on_the_next_one(rented):
     one = _worked(rented)
     with one.inside():

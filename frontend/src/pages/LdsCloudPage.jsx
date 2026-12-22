@@ -215,6 +215,7 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
   const destroy = (body) => act('destroy', { confirm: true, ...body })
   // Only a machine that runs LDS has work to interrupt: the others stop at once.
   const working = machine.phase === 'ready' || machine.phase === 'restarting'
+  const early = sync?.prepare?.state === 'running' && sync.prepare.opens === false
   const known = Boolean(machine.id) && machine.phase !== 'unreachable'
   const canStop = known && ['starting', 'installing', 'restarting', 'ready', 'waiting'].includes(machine.phase)
   const canStart = machine.phase === 'stopped' || (machine.phase === 'failed' && machine.used)
@@ -229,7 +230,7 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
     <InstallTrouble machine={machine} report={report} busy={busy} onPortal={() => open({ portal: true })} />
     {working && <Preparation prepare={sync?.prepare} back={sync?.return} busy={busy} onRetry={() => act('prepare')} />}
     <div className="flex flex-wrap gap-2">
-      {machine.phase === 'ready' && <button type="button" className={PRIMARY} onClick={() => open()} disabled={busy}>Open LDS Cloud</button>}
+      {machine.phase === 'ready' && <button type="button" className={early ? BTN : PRIMARY} onClick={() => open()} disabled={busy}>Open LDS Cloud</button>}
       {machine.phase === 'ready' && <button type="button" className={BTN} onClick={() => open({ direct: true })} disabled={busy}>Direct address</button>}
       {canStop && <button type="button" className={BTN} onClick={() => (working ? ask('stop') : stop())}
         disabled={busy || leaving}>{working ? 'Stop…' : 'Stop'}</button>}
@@ -245,7 +246,7 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
       onCancel={() => setAsking('')} />}
     {asking === 'destroy' && known && !leaving && <DestroyDialog machine={machine} report={report} saved={saved} busy={busy}
       onDestroy={destroy} onStart={() => act('start')} onCancel={() => setAsking('')} />}
-    {job && (leaving || !asking) && <LeaveProgress job={job} busy={busy} onKeep={() => act('keep')}
+    {job && (leaving || !asking) && <LeaveProgress job={job} backup={sync?.backup} busy={busy} onKeep={() => act('keep')}
       onRetry={() => (job.action === 'stop' ? stop({ save: true }) : destroy())}
       onSkipSave={() => (job.action === 'stop' ? stop() : destroy({ skip_save: true }))} />}
   </>
@@ -313,8 +314,8 @@ export default function LdsCloudPage() {
   }, [])
   const look = useCallback(async () => {
     try {
-      const { waiting, datasets, bring, backup } = await apiFetch(`${BASE}/work/progress`, { background: true })
-      setProgress({ waiting, datasets, bring, backup })
+      const { sync, waiting } = await apiFetch(`${BASE}/work/progress`, { background: true })
+      setProgress({ ...sync, waiting })
     } catch { setProgress(last => ({ ...last })) }   // this LDS restarts: a new object plans the next look
   }, [])
   const onMove = useCallback(async () => { await look(); load() }, [look, load])

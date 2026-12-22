@@ -84,18 +84,21 @@ function ToMachine({ sync, ready, onMove }) {
 }
 
 // What one save holds, with what this computer already has.
-export function SavedList({ work, bring, busy, onAdd, onAddLora }) {
+export function SavedList({ work, bring, busy, onAdd, onAddLora, children }) {
   const adding = bring?.state === 'running'
   return <>
     {work.problem && <p role="alert" className="text-amber-500">{work.problem}</p>}
     {!work.problem && !work.datasets.length && !work.loras.length && <p className="text-content-muted">
       This save holds no dataset and no LoRA.</p>}
+    {work.datasets.length > 0 && <p className="text-xs font-medium text-content-muted">Datasets</p>}
     {work.datasets.length > 0 && <ul aria-label="Saved datasets" className={LIST}>
       {work.datasets.map(item => <Row key={item.id} name={item.name} detail={datasetDetail(item)}>
         <button type="button" className={BTN} disabled={busy || adding} onClick={() => onAdd(item.id)}>
           {adding && bring.id === item.id ? 'Adding…' : item.here ? 'Add a copy' : 'Add to this LDS'}</button>
       </Row>)}
     </ul>}
+    {children}
+    {work.loras.length > 0 && <p className="text-xs font-medium text-content-muted">LoRAs</p>}
     {work.loras.length > 0 && <ul aria-label="Saved LoRAs" className={LIST}>
       {work.loras.map(item => <Row key={`${item.root}/${item.path}`} name={item.name} detail={loraDetail(item)}>
         {item.can_add && !item.here && <button type="button" className={BTN} disabled={busy} onClick={() => onAddLora(item)}>
@@ -171,8 +174,9 @@ function FromMachine({ sync, saved, ready, onMove }) {
             {new Date((save.at || 0) * 1000).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</option>)}
         </select>
       </label>}
-      {work && <SavedList work={work} bring={sync.bring} busy={busy} onAdd={add} onAddLora={addLora} />}
-      {followed && <Added bring={sync.bring} />}
+      {work && <SavedList work={work} bring={sync.bring} busy={busy} onAdd={add} onAddLora={addLora}>
+        {followed && <Added bring={sync.bring} />}
+      </SavedList>}
       {work && !work.problem && <button type="button" className={BTN} disabled={busy} onClick={openFiles}>Open the saved files</button>}
       {folder && <p className="break-all text-xs text-content-muted">Your saved files: {folder}</p>}
     </>}

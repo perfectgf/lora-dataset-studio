@@ -1,6 +1,6 @@
 // Stop and Destroy on the LDS Cloud page: what each interrupts, saves and erases, then how it went.
 // LDS saves the machine's work on this computer first, which only a machine that answers allows.
-import { formatDollars, formatDuration, isLeaving } from '../../utils/ldsCloud'
+import { formatDollars, formatDuration, isLeaving, percent } from '../../utils/ldsCloud'
 import { BTN, DANGER, PRIMARY } from './styles'
 
 const BOX = 'space-y-2 rounded-lg border p-3 '
@@ -74,11 +74,12 @@ export function DestroyDialog({ machine, report, saved, busy, onDestroy, onStart
 }
 
 // The Stop or Destroy under way, or why it did not end: it runs in LDS, whatever the page does.
-export function LeaveProgress({ job, busy, onRetry, onSkipSave, onKeep }) {
+export function LeaveProgress({ job, backup, busy, onRetry, onSkipSave, onKeep }) {
   const stop = job.action === 'stop'
   if (isLeaving(job)) {
     return <p role="status" className="text-content-muted">{job.state === 'saving'
-      ? <>Saving your work to this computer… The machine is {stop ? 'stopped' : 'destroyed'} right after. Keep LDS open: if you
+      ? <>Saving your work to this computer{backup?.state === 'running' && percent(backup.done, backup.total)}… The machine
+        is {stop ? 'stopped' : 'destroyed'} right after. Keep LDS open: if you
         close it, it finishes this the next time it runs, and the machine stays billed until then.</>
       : stop ? 'Stopping the machine…' : 'Destroying the machine…'}</p>
   }

@@ -356,6 +356,11 @@ def add_lora(save_id, path):
 
 # ── one dataset ─────────────────────────────────────────────────────────────
 
+def start(save_id, dataset_id):
+    """``bring`` in the background. False while another dataset is being added."""
+    return worker.spawn('bring', bring, save_id, dataset_id, showing={'id': dataset_id, 'save': save_id, 'added': None, 'skipped': []})
+
+
 def bring(save_id, dataset_id):
     """Add a dataset of a save to this LDS, with its training runs, LoRAs and Test Studio pictures."""
     from .. import full_backup

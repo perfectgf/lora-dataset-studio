@@ -99,6 +99,7 @@ test('a stopped machine shows the price of its disk, not the hourly price of its
 test('the preparation says where it is and how it ended', () => {
   const label = (a) => ({ krea_vae: 'Krea 2 VAE' }[a] || a)
   assert.equal(prepareLine({ state: 'running', done: 7, total: 12, active: [] }), 'Preparing your machine: 7 of 12 done')
+  assert.equal(prepareLine({ state: 'running', done: 0, total: 0 }), 'Preparing your machine')
   assert.equal(stepLine({ kind: 'setup', key: 'krea_vae', label: 'Installing krea_vae', done: 2, total: 5 }, label), 'Installing Krea 2 VAE (40%)')
   assert.equal(stepLine({ kind: 'setup', key: 'aitoolkit_install', label: 'Installing AI Toolkit' }, label), 'Installing AI Toolkit')
   assert.equal(stepLine({ kind: 'work', key: '20261222-1', label: 'Bringing your work back', done: 0, total: 9 }, label),
@@ -121,7 +122,7 @@ test('the larger files that come back behind the person are followed to their en
 
 test('the page follows closely what moves between the machine and this computer, and only then', () => {
   const ready = { phase: 'ready' }
-  for (const name of ['datasets', 'bring', 'backup']) assert.equal(isMoving({ [name]: { state: 'running' } }), true)
+  for (const name of ['prepare', 'return', 'datasets', 'bring', 'backup']) assert.equal(isMoving({ [name]: { state: 'running' } }), true)
   assert.equal(isMoving({ waiting: [{ id: 1 }] }, ready), true)
   assert.equal(isMoving({ waiting: [{ id: 1 }] }, { phase: 'stopped' }), false)
   assert.equal(isMoving({ waiting: [{ id: 1, error: 'Full.' }] }, ready), false)
