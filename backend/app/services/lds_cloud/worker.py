@@ -4,12 +4,14 @@ A background thread of the local LDS. Every few seconds it collects the Civitai 
 the machine and answers each one with Civitai's description of the file and a temporary download
 link, both read here with the Civitai key. Cloud settings copy keys separately. Every minute it
 merges what was installed on the machine into the cloud profile. Every half hour, when the work
-changed, it saves a full backup of the machine on this computer, and Destroy saves one first.
+changed, it saves a full backup of the machine on this computer. Stop and Destroy save one first,
+and finish at the next start when LDS closes meanwhile.
 Once per new machine, after Ready, it prepares the machine from the profile (``profile.plan``)
 and shows its progress on the LDS Cloud page.
 """
 import logging
 import os
+import secrets
 import threading
 import time
 import urllib.parse
@@ -33,11 +35,15 @@ RESTART_TIMEOUT = 300
 HOLD_SECONDS = 15 * 60    # the machine holds its automatic ComfyUI restarts this long after each renewal
 HOLD_EVERY = 5 * 60       # and the preparation renews that hold this often while it runs
 KEEP_BACKUPS = 2
+LEAVING = ('stop', 'destroy')       # never both at once
+RESUME_WITHIN = 24 * 3600           # an interrupted Stop or Destroy older than this is asked again
+RESUME_UNSAVED_WITHIN = 10 * 60     # and sooner when it erases the machine without saving it
 RESTORE_PAUSED = ('LDS could not confirm a complete restore. Your previous backup is protected. '
                   'Save any new work manually from the machine before destroying it without saving.')
 
+_RUN = secrets.token_hex(8)          # tells a Stop or Destroy of this run of LDS from one an earlier run left
 _state_lock = threading.Lock()
-_state = {'prepare': None, 'backup': None, 'destroy': None, 'report': None}
+_state = {'prepare': None, 'backup': None, 'stop': None, 'destroy': None, 'report': None}
 _cache_lock = threading.Lock()
 _cache = {'machine': None, 'link': None, 'until': 0.0}
 _backup_lock = threading.Lock()
@@ -71,11 +77,11 @@ def _civitai_key():
 # ── what the page reads ─────────────────────────────────────────────────────
 
 def status(machine_id=None):
-    """The sync's view for the LDS Cloud page: preparation and Destroy of this machine, what it
-    last said of itself, last backup."""
+    """The sync's view for the LDS Cloud page: preparation, Stop and Destroy of this machine, what
+    it last said of itself, last backup."""
     with _state_lock:
         out = {name: dict(value) if value else None for name, value in _state.items()}
-    for name in ('prepare', 'destroy', 'report'):
+    for name in ('prepare', 'stop', 'destroy', 'report'):
         if out[name] and out[name].get('machine') != machine_id:
             out[name] = None
     return out
@@ -91,10 +97,18 @@ def reset(name):
         _state[name] = None
 
 
+def dismiss():
+    """The person moved on: forget how the last Stop or Destroy ended."""
+    for name in LEAVING:
+        if not busy(name):
+            reset(name)
+
+
 def spawn(name, target, *args):
-    """Run ``target`` in its own thread unless a job of that name already runs."""
+    """Run ``target`` in its own thread unless a job of that name already runs, or the other one of
+    Stop and Destroy."""
     with _state_lock:
-        if name in _running:
+        if name in _running or (name in LEAVING and _running.intersection(LEAVING)):
             return False
         _running.add(name)
 
@@ -188,8 +202,11 @@ def tick():
     now = time.time()
     if _last['machine'] != record['id']:       # a new machine: read it now, first backup in half an hour
         _last.update(machine=record['id'], capture=0.0, backup=now, prepare=0.0)
+    leaving = any(busy(name) for name in LEAVING)
     try:
         link = connect(key, record)
+        if _resume(key, record, link):
+            return TICK
         if link is None:
             return IDLE
         resolve_waiting(link)
@@ -203,10 +220,10 @@ def tick():
     if record.get('restore_failed'):
         _set('prepare', machine=record['id'], state='paused', message=RESTORE_PAUSED)
     elif record.get('prepare') and not record.get('prepared'):
-        if now - _last['prepare'] >= PREPARE_RETRY and not busy('destroy'):
+        if now - _last['prepare'] >= PREPARE_RETRY and not leaving:
             _last['prepare'] = now
             spawn('prepare', prepare, key, record)
-    elif now - _last['backup'] >= BACKUP_EVERY and not busy('destroy'):
+    elif now - _last['backup'] >= BACKUP_EVERY and not leaving:
         _last['backup'] = now
         spawn('backup', periodic_backup, key, record)
     return TICK
@@ -508,31 +525,91 @@ def unlink_patreon(key, record):
                 'remove its Patreon link. ' + PATREON_LEFT}
 
 
+def _leave(action, doing, key, record, save, finish):
+    """The common part of Stop and Destroy: save the work here unless the person chose not to, then
+    ``finish(inst)``, with vast.ai's answer about the machine or None once it is gone.
+
+    The wish stays in the record until this ends, one way or the other: LDS closed during a long
+    backup would otherwise leave the machine billed, and nobody told (_resume)."""
+    _set(action, machine=record['id'], state='saving' if save else doing, message='')
+    try:
+        machine.note(folder(), record['id'],
+                     leaving={'action': action, 'save': save, 'at': time.time(), 'run': _RUN})
+        inst = machine.ours(key, record)              # a relabelled machine is left alone, its API too
+        off = inst is not None and vast.intended(inst) == 'stopped'
+        if save and inst is not None and not (off and action == 'stop'):
+            link = connect(key, record, force=True)
+            if link is None:
+                raise BackupError('The machine is not answering, so LDS cannot save your work first. Try again '
+                                  f'in a moment, or {action} it without saving.')
+            save_backup(link, record)
+            inst = machine.ours(key, record)
+        _set(action, state=doing)
+        finish(inst)
+        _forget_link()
+        _set(action, state='done')
+    except (BackupError, channel.ChannelError) as exc:
+        _set(action, state='save_failed', message=str(exc))
+    except vast.VastError as exc:
+        _set(action, state='failed', message=str(exc))
+    except OSError:
+        _set(action, state='failed', message='LDS could not update the rental record. Check the vast.ai console.')
+    finally:
+        machine.unnote(folder(), record['id'], 'leaving')
+
+
+def stop(key, record):
+    """Stop once the work is saved here: a stopped machine cannot be read, and its GPU may be rented
+    to someone else when the person wants it back."""
+    def finish(inst):
+        if inst is None:
+            raise vast.VastError('The machine is no longer available. Refresh LDS Cloud.', 409)
+        vast.set_state(key, record['id'], 'stopped')
+    _leave('stop', 'stopping', key, record, True, finish)
+
+
 def destroy(key, record, save=True):
     """Destroy, after saving the work here unless the person chose not to. Either way the machine's
     LDS unlinks Patreon first, as a best effort: a machine that does not answer is destroyed anyway."""
-    _set('destroy', machine=record['id'], state='saving' if save else 'destroying', message='')
-    try:
-        inst = machine.ours(key, record)              # a relabelled machine is left alone, its API too
-        if save and inst is not None:
-            link = connect(key, record, force=True)
-            if link is None:
-                raise BackupError('The machine is not answering, so LDS cannot save your work first. Start the '
-                                  'machine and try again, or destroy it without saving.')
-            save_backup(link, record)
-            inst = machine.ours(key, record)
-        _set('destroy', state='destroying')
+    def finish(inst):
         patreon = unlink_patreon(key, record) if inst is not None else {'at': time.time(), 'state': 'gone'}
         machine.note(folder(), record['id'], patreon=patreon)
         machine.destroy(key, folder(), record, already_gone=inst is None)
-        _forget_link()
-        _set('destroy', state='done')
-    except (BackupError, channel.ChannelError) as exc:
-        _set('destroy', state='save_failed', message=str(exc))
-    except vast.VastError as exc:
-        _set('destroy', state='failed', message=str(exc))
-    except OSError:
-        _set('destroy', state='failed', message='LDS could not update the rental record. Check the vast.ai console.')
+    _leave('destroy', 'destroying', key, record, save, finish)
+
+
+def _interrupted(record):
+    """The Stop or Destroy that an earlier run of LDS did not finish, or None."""
+    wish = (record or {}).get('leaving')
+    return wish if isinstance(wish, dict) and wish.get('action') in LEAVING and wish.get('run') != _RUN else None
+
+
+def _resume(key, record, link):
+    """Finish the Stop or Destroy that closing LDS interrupted. Returns whether there was one.
+
+    Things may have changed since. An old wish, or a machine that is working, goes back to the
+    person: the page then says that it is still running."""
+    if not _interrupted(record):
+        return False
+    if link is not None:
+        capture(link, record)              # what it is doing now
+    record = machine.load(folder())        # the person may have asked again meanwhile
+    wish = _interrupted(record)
+    if not wish:
+        return True
+    action, save = wish['action'], wish.get('save') is not False
+    working = (status(record['id'])['report'] or {}).get('running')
+    if working or time.time() - wish['at'] > (RESUME_WITHIN if save else RESUME_UNSAVED_WITHIN):
+        machine.unnote(folder(), record['id'], 'leaving')
+        now = f', and the machine is working now ({", ".join(working)})' if working else ''
+        _set(action, machine=record['id'], state='failed',
+             message=f'LDS was closed before it could {action} the machine{now}. '
+                     f'The machine is still billed: {action} it again if you no longer need it.')
+    elif action == 'stop':
+        spawn('stop', stop, key, record)
+    else:
+        spawn('destroy', destroy, key, record, save)
+    return True
 
 
 # ── the next machine, prepared from the profile ─────────────────────────────

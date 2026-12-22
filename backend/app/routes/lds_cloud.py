@@ -4,7 +4,8 @@ The key is the core's VAST_API_KEY secret, shared with cloud training, and ``/ke
 the core's secret store without ever answering it back. Renting needs the person's explicit
 confirmation of the offer they saw (``confirm: true``), and the offer is checked again just before
 renting. Stop, start and destroy only ever name the machine this installation rented; destroy also
-checks the machine still carries its label.
+checks the machine still carries its label. Stop and destroy can save the machine's work here first:
+they then run in the background, and the page follows them in ``sync``.
 """
 import time
 
@@ -209,12 +210,31 @@ def _change(state):
         if state == 'running':          # the start window, which phase() tells from a failure
             machine.note(_data_dir(), record['id'], started_at=time.time())
         vast.set_state(key, record['id'], state)
+        worker.dismiss()
         return jsonify({'ok': True, 'machine': machine.view(key, _data_dir(), probe=False)})
+    return _answer(run)
+
+
+def _leave(action, job, *args, **answer):
+    """Start Stop or Destroy in the background; the page follows it in ``sync``."""
+    key = _key()
+    if not key:
+        return _needs_key()
+
+    def run():
+        record = machine.remembered(_data_dir())
+        machine.ours(key, record)                 # a relabelled machine is refused at once
+        if not worker.spawn(action, job, key, record, *args):
+            raise vast.VastError('LDS is already stopping or destroying the machine.', 409)
+        return jsonify({'ok': True, **answer})
     return _answer(run)
 
 
 @bp.post('/machine/stop')
 def stop_machine():
+    """Stop at once, or with ``save`` as soon as the work is saved on this computer."""
+    if (request.get_json(silent=True) or {}).get('save') is True:
+        return _leave('stop', worker.stop, saving=True, stopping=True)
     return _change('stopped')
 
 
@@ -226,20 +246,16 @@ def start_machine():
 @bp.post('/machine/destroy')
 def destroy_machine():
     """Destroy saves the work on this computer first (a full backup), unless ``skip_save`` says the
-    person chose not to; either way the machine's LDS unlinks Patreon first, as a best effort. It
-    runs in the background and the page follows it in ``sync.destroy``."""
-    key = _key()
-    if not key:
-        return _needs_key()
+    person chose not to; either way the machine's LDS unlinks Patreon first, as a best effort."""
     data = request.get_json(silent=True) or {}
     if data.get('confirm') is not True:
         return _error('Confirm before destroying the machine: everything on it is erased.')
+    save = data.get('skip_save') is not True
+    return _leave('destroy', worker.destroy, save, saving=save, destroying=True)
 
-    def run():
-        record = machine.remembered(_data_dir())
-        machine.ours(key, record)                 # a relabelled machine is refused at once
-        save = data.get('skip_save') is not True
-        if not worker.spawn('destroy', worker.destroy, key, record, save):
-            raise vast.VastError('LDS is already destroying the machine.', 409)
-        return jsonify({'ok': True, 'saving': save, 'destroying': True})
-    return _answer(run)
+
+@bp.post('/machine/keep')
+def keep_machine():
+    """The person keeps the machine after a Stop or a Destroy that did not end: nothing more to say."""
+    worker.dismiss()
+    return jsonify({'ok': True})

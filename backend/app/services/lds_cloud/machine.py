@@ -252,6 +252,15 @@ def note(data_dir, machine_id, **fields):
         return record
 
 
+def unnote(data_dir, machine_id, field):
+    """Take a field back out of the record, only while it is still the same machine."""
+    with _lock:
+        record = load(data_dir)
+        if record is not None and record.get('id') == machine_id and field in record:
+            del record[field]
+            save(data_dir, record)
+
+
 def ours(key, record):
     """The remembered machine as vast.ai describes it, or None once it is gone. Raises while it no
     longer carries the label LDS gave it: LDS then leaves it alone, its API included."""
