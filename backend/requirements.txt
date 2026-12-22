@@ -4,6 +4,9 @@ Flask-WTF==1.3.0
 SQLAlchemy==2.0.52
 Werkzeug==3.1.9
 requests==2.34.2
+# Authorities trusted by requests. Releases before 2026.10.18 include one whose
+# intermediate keys were compromised (GHSA-6q48-6c7w-9gw2).
+certifi>=2026.10.19
 python-dotenv==1.2.3
 # Pillow 13 and filelock 4.2 (below) need Python 3.11 or newer.
 Pillow==13.0.0
