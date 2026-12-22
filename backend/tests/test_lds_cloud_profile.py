@@ -3,16 +3,19 @@ download pipeline, the profile's capture and merge, the order a new machine is p
 Destroy saving the work first. Fake channels stand for the machine, a fake Civitai for Civitai."""
 import io
 import json
+import sqlite3
 import struct
+import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
 from app import config as cfg
 from app.routes import lds_cloud as routes
 from app.services import civitai_link
-from app.services.lds_cloud import journal, machine, models, profile, vast, worker
+from app.services.lds_cloud import channel, journal, machine, models, profile, vast, worker
 
 SHA = 'ab' * 32
 
@@ -602,9 +605,9 @@ def _zip(**overrides):
     return buffer.getvalue()
 
 
-def _quiet(timeout=10):
+def _quiet(name='destroy', timeout=10):
     deadline = time.time() + timeout
-    while worker.busy('destroy') and time.time() < deadline:
+    while worker.busy(name) and time.time() < deadline:
         time.sleep(0.05)
 
 
@@ -752,3 +755,290 @@ def test_the_machine_side_exists_only_on_a_rented_machine(client, monkeypatch):
     monkeypatch.setattr(models, '_jobs', None)
     monkeypatch.setattr(models, '_pc_seen', 0.0)
     assert client.get('/api/cloud-machine/models').get_json() == {'ok': True, 'jobs': [], 'computer_online': False}
+
+
+# ── Stop, and what closing LDS interrupts ───────────────────────────────────
+
+@pytest.fixture
+def rental(computer, monkeypatch):
+    """A machine with the person's work on it. ``did`` lists, in order, what was saved here and
+    what vast.ai was asked; ``link`` is the machine as this computer reaches it, or None."""
+    monkeypatch.setenv('VAST_API_KEY', 'k-secret')
+    monkeypatch.setattr(worker, '_opened', time.time())
+    for name in ('stop', 'report'):
+        worker.reset(name)
+    out = SimpleNamespace(did=[], link=FakeMachine(_zip()),
+                          inst={'id': 501, 'label': computer['label'], 'actual_status': 'running',
+                                'intended_status': 'running'},
+                          record=machine.note(worker.folder(), '501', prepared=True, ready_at=2))
+    download = out.link.download
+
+    def saved(*args, **kwargs):
+        out.did.append('saved')
+        return download(*args, **kwargs)
+
+    def destroyed(*_):
+        out.did.append('destroyed')
+        out.inst = None
+
+    monkeypatch.setattr(out.link, 'download', saved)
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: out.link)
+    monkeypatch.setattr(vast, 'instance', lambda *_: out.inst)
+    monkeypatch.setattr(vast, 'still_listed', lambda *_: False)
+    monkeypatch.setattr(vast, 'set_state', lambda _key, _mid, state: out.did.append(state))
+    monkeypatch.setattr(vast, 'destroy', destroyed)
+    monkeypatch.setattr(vast, 'account', lambda key: {'connected': True, 'credit': 5})
+    return out
+
+
+def _interrupted(action, save=True, ago=60, run='an earlier run of LDS'):
+    machine.note(worker.folder(), '501', leaving={'action': action, 'save': save, 'at': time.time() - ago, 'run': run})
+
+
+def test_save_and_stop_saves_the_work_here_first(client, rental):
+    answer = client.post('/api/lds-cloud/machine/stop', json={'save': True})
+    assert answer.status_code == 200 and answer.get_json()['saving'] is True
+    _quiet('stop')
+    assert rental.did == ['saved', 'stopped'] and worker.status('501')['stop']['state'] == 'done'
+    assert profile.load(worker.folder())['backup']['machine'] == '501'
+    assert machine.load(worker.folder()) == rental.record          # still rented, and nothing left to finish
+
+
+def test_a_machine_that_does_not_answer_stops_unsaved_only_when_the_person_says_so(client, rental):
+    rental.link = None
+    worker.stop('k-secret', rental.record)
+    state = worker.status('501')['stop']
+    assert state['state'] == 'save_failed' and 'stop it without saving' in state['message'] and rental.did == []
+    assert client.post('/api/lds-cloud/machine/stop', json={}).status_code == 200
+    assert rental.did == ['stopped'] and worker.status('501')['stop'] is None
+
+
+def test_an_unexpected_error_never_leaves_the_page_on_stopping(rental, monkeypatch):
+    monkeypatch.setattr(vast, 'set_state', lambda *_: {}['unexpected'])
+    worker.stop('k-secret', rental.record)
+    state = worker.status('501')['stop']
+    assert state['state'] == 'failed' and 'could not stop the machine' in state['message']
+    assert machine.load(worker.folder()) == rental.record
+
+
+def test_the_page_names_what_the_machine_could_not_save(rental):
+    rental.link.backup_result.update(datasets_total=2, datasets_backed_up=1,
+                                     skipped=[{'name': 'Alice', 'reason': 'it is being captioned.'}])
+    worker.stop('k-secret', rental.record)
+    state = worker.status('501')['stop']
+    assert state['state'] == 'save_failed' and '"Alice": it is being captioned.' in state['message']
+    assert rental.did == []
+
+
+def test_the_work_is_saved_every_half_hour_when_it_changed(rental, monkeypatch):
+    def half_an_hour_later():
+        monkeypatch.setitem(worker._last, 'backup', time.time() - worker.BACKUP_EVERY - 1)
+        worker.tick()
+        _quiet('backup')
+
+    for links in ('resolve_waiting', 'resolve_gated'):
+        monkeypatch.setattr(worker, links, lambda _link: 0)
+    monkeypatch.setitem(worker._last, 'machine', '501')
+    half_an_hour_later()
+    assert rental.did == ['saved']
+    half_an_hour_later()                                          # the machine's fingerprint is the same
+    assert rental.did == ['saved']
+    kept = profile.load(worker.folder())
+    kept['backup']['fingerprint'] = 'before the new work'
+    profile.save(worker.folder(), kept)
+    worker.tick()                                                 # new work, not due yet
+    _quiet('backup')
+    with monkeypatch.context() as during:
+        during.setattr(worker, '_running', {'stop'})              # a Stop under way saves it itself
+        half_an_hour_later()
+    assert rental.did == ['saved']
+    half_an_hour_later()
+    assert rental.did == ['saved', 'saved']
+
+
+def test_the_first_answer_marks_the_machine_as_holding_work(computer, monkeypatch):
+    """From then on, Destroy saves first and the page never calls it a failed machine."""
+    monkeypatch.setattr(vast, 'instance', lambda *_: {'id': 501, 'label': computer['label'], 'actual_status': 'running'})
+    monkeypatch.setattr(vast, 'lds_answers', lambda inst, pem=None: (True, 'PEM'))
+    monkeypatch.setattr(channel, 'Machine', lambda inst, pem: SimpleNamespace(host='h', port=1, token='t', pem=pem))
+    try:
+        assert worker.connect('k-secret', computer, force=True).pem == 'PEM'
+    finally:
+        worker._forget_link()
+    saved = machine.load(worker.folder())
+    assert saved['pem'] == 'PEM' and saved['ready_at'] and machine.last_known(worker.folder())['used'] is True
+
+
+def test_a_second_request_is_refused_while_the_first_one_runs(client, rental, monkeypatch):
+    monkeypatch.setattr(worker, 'spawn', lambda *_: False)
+    for path, body in (('stop', {'save': True}), ('destroy', {'confirm': True})):
+        answer = client.post('/api/lds-cloud/machine/' + path, json=body)
+        assert answer.status_code == 409 and 'already' in answer.get_json()['error']
+    assert rental.did == []
+
+
+def test_the_portal_opens_on_a_machine_whose_lds_does_not_answer(client, rental):
+    rental.link = None
+    rental.inst.update(public_ipaddr='203.0.113.7', jupyter_token='tok', ports={'1111/tcp': [{'HostPort': '23100'}]})
+    answer = client.post('/api/lds-cloud/machine/open', json={'portal': True}).get_json()
+    assert answer['url'] == 'https://203.0.113.7:23100/?token=tok' and answer['via'] == 'direct'
+
+
+def test_stop_and_destroy_never_run_at_once():
+    done = threading.Event()
+    try:
+        assert worker.spawn('stop', done.wait) is True
+        assert worker.spawn('destroy', done.wait) is False
+    finally:
+        done.set()
+        _quiet('stop')
+
+
+@pytest.mark.parametrize('action, asked', [('stop', 'stopped'), ('destroy', 'destroyed')])
+def test_what_closing_lds_interrupted_is_finished_when_it_opens_again(rental, action, asked):
+    _interrupted(action)
+    worker.tick()
+    _quiet(action)
+    assert rental.did == ['saved', asked] and worker.status('501')[action]['state'] == 'done'
+    assert machine.load(worker.folder()) == (rental.record if action == 'stop' else None)
+
+
+@pytest.mark.parametrize('action, save, ago, doing', [
+    ('stop', True, 60, ['a LoRA training']),
+    ('destroy', True, 60, ['a LoRA training']),
+    ('stop', True, worker.RESUME_WITHIN + 60, []),
+    ('destroy', True, worker.RESUME_WITHIN + 60, []),
+    ('destroy', False, worker.RESUME_UNSAVED_WITHIN + 60, []),
+])
+def test_a_working_machine_or_an_old_wish_goes_back_to_the_person(rental, monkeypatch, action, save, ago, doing):
+    read = rental.link.get_json
+
+    def says(path, timeout=None):
+        code, data = read(path, timeout)
+        return code, {**data, 'machine': {'running': doing, 'not_saved': [], 'problems': []}} \
+            if path == '/api/cloud-machine/profile' else data
+
+    monkeypatch.setattr(rental.link, 'get_json', says)
+    _interrupted(action, save, ago)
+    worker.tick()
+    assert not worker.busy(action) and rental.did == []
+    state = worker.status('501')[action]
+    assert state['state'] == 'failed' and 'still billed' in state['message']
+    assert all(phrase in state['message'] for phrase in doing)
+    assert machine.load(worker.folder()) == rental.record          # said once, not at every look
+
+
+def test_a_machine_slow_to_answer_is_waited_for_before_the_resumed_stop_gives_up(rental, monkeypatch):
+    rental.link = None
+    _interrupted('stop')
+    worker.tick()
+    assert worker.status('501')['stop'] is None and 'leaving' in machine.load(worker.folder())
+    monkeypatch.setattr(worker, '_opened', time.time() - worker.RESUME_PATIENCE - 1)
+    worker.tick()
+    _quiet('stop')
+    assert worker.status('501')['stop']['state'] == 'save_failed' and rental.did == []
+
+
+def test_the_stop_under_way_is_not_taken_for_an_interrupted_one(rental, monkeypatch):
+    monkeypatch.setattr(worker, '_opened', 0)
+    rental.link = None
+    _interrupted('stop', ago=worker.RESUME_WITHIN + 60, run=worker._RUN)
+    worker.tick()
+    assert worker.status('501')['stop'] is None and 'leaving' in machine.load(worker.folder())
+
+
+@pytest.mark.parametrize('choice', ['start', 'stop', 'keep'])
+def test_the_persons_next_choice_replaces_an_interrupted_one(client, rental, choice):
+    _interrupted('destroy')
+    worker._set('destroy', machine='501', state='save_failed', message='no')
+    assert client.post('/api/lds-cloud/machine/' + choice, json={}).status_code == 200
+    assert 'leaving' not in machine.load(worker.folder()) and worker.status('501')['destroy'] is None
+
+
+# ── the rental, while vast.ai does not say how it is ────────────────────────
+
+@pytest.mark.parametrize('answer, needs_key', [
+    (vast.VastError('vast.ai did not answer about your machine. Try again in a moment.'), False),
+    (machine.OtherKey('The key changed and the rental cannot be verified.', 409), True),
+])
+def test_the_rental_stays_on_the_page_without_news_from_vast(client, rental, monkeypatch, answer, needs_key):
+    def silent(*_):
+        raise answer
+    monkeypatch.setattr(vast, 'instance', silent)
+    status = client.get('/api/lds-cloud/status').get_json()
+    assert status['machine']['id'] == '501' and status['machine']['phase'] == 'unreachable'
+    assert status['machine']['used'] is True and status['problem'] == str(answer)
+    assert status['needs_key'] is needs_key
+
+
+def test_a_removed_or_refused_key_asks_for_a_new_one_beside_the_rental(client, rental, monkeypatch):
+    refused = {'connected': False, 'refused': True, 'reason': 'vast.ai refused this key.'}
+    monkeypatch.setattr(vast, 'account', lambda key: refused)
+    assert client.get('/api/lds-cloud/status').get_json()['needs_key'] is True
+    monkeypatch.delenv('VAST_API_KEY')
+    status = client.get('/api/lds-cloud/status').get_json()
+    assert status['needs_key'] is True and status['machine']['id'] == '501' and status['account'] is None
+
+
+# ── what the machine says of itself ─────────────────────────────────────────
+
+def test_every_kind_of_work_asks_for_a_new_backup(app, tmp_path):
+    """The computer skips a backup while the machine's fingerprint stays the same."""
+    base = sqlite3.connect(cfg.data_dir() / 'studio.db')           # the tests' own database is in memory
+    base.execute('pragma journal_mode=wal')
+    base.execute('create table work (id integer primary key)')
+
+    def in_the_database():
+        base.execute('insert into work default values')
+        base.commit()
+
+    def file(*parts):
+        path = tmp_path.joinpath(*parts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'W')
+
+    with app.app_context():
+        folders = {'comfyui': {'loras_dir': str(tmp_path / 'loras')}, 'aitoolkit': {'dir': str(tmp_path / 'aitk')}}
+        cfg.save_config(folders)
+        seen = [journal.backup_fingerprint()]
+        assert journal.backup_fingerprint() == seen[0]             # nothing new: nothing to save again
+        for work in (in_the_database, in_the_database,
+                     lambda: cfg.save_config({**folders, 'paths': {'checkpoints_dir': str(tmp_path / 'elsewhere')}}),
+                     lambda: file('loras', 'sdxl', 'lora_alice.safetensors'),
+                     lambda: file('aitk', 'output', 'lora_alice', 'lora_alice_000000500.safetensors')):
+            work()
+            seen.append(journal.backup_fingerprint())
+    base.close()
+    assert len(set(seen)) == len(seen)
+
+
+def test_the_machine_says_what_it_is_doing_and_what_its_backup_leaves_out(app, client, monkeypatch):
+    from app.extensions import db
+    from app.models import ImageBank
+    from app.services import dataset_activity
+    from app.services.lds_cloud import work
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    monkeypatch.setattr(models, '_jobs', None)
+    dataset_activity.reset()
+
+    def says():
+        answer = client.get('/api/cloud-machine/profile').get_json()
+        assert answer['ok'] is True and answer['fingerprint']
+        return worker._machine_report(answer['machine'])
+
+    assert says() == {'known': True, 'running': [], 'not_saved': [], 'problems': []}
+    with app.app_context():
+        db.session.add(ImageBank(name='Holidays', source_path='/workspace/holidays'))
+        db.session.commit()
+    (cfg.data_dir() / work.INSTALL_REPORT).write_text(json.dumps({'failed': ['ollama', 'later']}), encoding='utf-8')
+    backup = dataset_activity.begin(1, 'backup')               # the one this computer asked for
+    assert says()['running'] == []
+    task = dataset_activity.begin(2, 'caption')
+    try:
+        said = says()
+    finally:
+        for token in (backup, task):
+            dataset_activity.end(token)
+    assert said['running'] == ['a task on a dataset'] and said['not_saved'] == ['1 image bank']
+    assert 'Ollama' in said['problems'][0] and said['problems'][1] == 'the step "later" failed'
+    assert 'Holidays' not in json.dumps(said)

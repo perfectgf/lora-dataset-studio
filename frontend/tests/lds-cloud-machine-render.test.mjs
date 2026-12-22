@@ -1,0 +1,85 @@
+/**
+ * What the LDS Cloud page offers before Stop and Destroy, and what it warns about: a wrong button here
+ * erases someone's work or leaves a machine billed.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { render } from './support/mountJsx.mjs'
+
+const { StopDialog, DestroyDialog, LeaveProgress } = await import('../src/components/ldsCloud/LeaveMachine.jsx')
+const { InstallTrouble, RentalNotes } = await import('../src/components/ldsCloud/MachineNotes.jsx')
+
+const buttons = (html) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
+const now = () => Date.now() / 1000
+const QUIET = { known: true, running: [], not_saved: [], problems: [] }
+
+test('Stop saves first only while LDS answers on the machine', () => {
+  const ready = render(StopDialog, { machine: { phase: 'ready' }, report: QUIET })
+  assert.deepEqual(buttons(ready), ['Save and stop', 'Stop now', 'Cancel'])
+  assert.doesNotMatch(ready, /interrupts/)
+  assert.deepEqual(buttons(render(StopDialog, { machine: { phase: 'installing' } })), ['Stop now', 'Cancel'])
+})
+
+test('Stop and Destroy say what they interrupt, also on a machine whose LDS does not tell', () => {
+  const machine = { id: '1', phase: 'ready', used: true }
+  for (const Dialog of [StopDialog, DestroyDialog]) {
+    assert.match(render(Dialog, { machine, report: { ...QUIET, running: ['a LoRA training'] } }),
+      /In progress on the machine: a LoRA training\./)
+    assert.match(render(Dialog, { machine, report: null }), /interrupts any training or generation/)
+  }
+})
+
+test('Destroy names what the save leaves out', () => {
+  const machine = { id: '1', phase: 'ready', used: true }
+  const html = render(DestroyDialog, { machine, report: { ...QUIET, not_saved: ['1 image bank'] } })
+  assert.deepEqual(buttons(html), ['Save and destroy', 'Cancel'])
+  assert.match(html, /erased with the machine: 1 image bank\./)
+  assert.match(render(DestroyDialog, { machine, report: null }), /Image banks and videos are not saved/)
+})
+
+test('a stopped machine is offered a start before its work is destroyed, with the age of the last save', () => {
+  const machine = { id: '1', phase: 'stopped', used: true }
+  const saved = render(DestroyDialog, { machine, saved: { machine: '1', at: now() - 7200 } })
+  assert.deepEqual(buttons(saved), ['Start it to save first', 'Destroy without saving', 'Cancel'])
+  assert.match(saved, /The last save on this computer was 2 h ago\./)
+  assert.match(render(DestroyDialog, { machine, saved: { machine: 'another', at: now() } }), /Nothing from this machine is saved/)
+  const unused = render(DestroyDialog, { machine: { ...machine, used: false } })
+  assert.deepEqual(buttons(unused), ['Destroy', 'Cancel'])
+  assert.match(unused, /nothing to save/)
+})
+
+test('a Stop or Destroy that did not end always leaves a way out', () => {
+  assert.deepEqual(buttons(render(LeaveProgress, { job: { action: 'stop', state: 'saving' } })), [])
+  assert.deepEqual(buttons(render(LeaveProgress, { job: { action: 'stop', state: 'save_failed', message: 'no' } })),
+    ['Try again', 'Stop without saving', 'Keep it running'])
+  assert.deepEqual(buttons(render(LeaveProgress, { job: { action: 'destroy', state: 'save_failed', message: 'no' } })),
+    ['Try again', 'Destroy without saving', 'Keep the machine'])
+  const failed = render(LeaveProgress, { job: { action: 'destroy', state: 'failed', message: 'Still billed.' } })
+  assert.deepEqual(buttons(failed), ['Keep the machine'])
+  assert.match(failed, /Still billed\./)
+})
+
+test('low credit and the end of the rental raise a warning, and only then', () => {
+  const machine = { phase: 'ready', per_hour: 0.5, ends_at: now() + 30 * 86400 }
+  const fine = render(RentalNotes, { machine, credit: 10 })
+  assert.match(fine, /\$10\.00 of vast\.ai credit left, about 20 h at this price · rental ends /)
+  assert.doesNotMatch(fine, /role="alert"/)
+  assert.match(render(RentalNotes, { machine, credit: 1 }), /Your vast\.ai credit is low\./)
+  assert.match(render(RentalNotes, { machine, credit: 0 }), /You have no vast\.ai credit left\./)
+  assert.match(render(RentalNotes, { machine: { ...machine, ends_at: now() + 5.5 * 3600 }, credit: 10 }), /This rental ends in 5 h/)
+  assert.match(render(RentalNotes, { machine: { ...machine, ends_at: now() - 60 }, credit: 10 }), /This rental has ended/)
+  assert.equal(render(RentalNotes, { machine: { phase: 'ready' }, credit: null }), '')
+})
+
+test('an installation that is stuck or incomplete says what to do', () => {
+  const stuck = { phase: 'installing', silent_since: now() - 3 * 3600 }
+  const first = render(InstallTrouble, { machine: stuck })
+  assert.match(first, /Destroy it and rent another one/)
+  assert.deepEqual(buttons(first), ['Open the machine&#x27;s portal'])
+  assert.doesNotMatch(render(InstallTrouble, { machine: { ...stuck, used: true } }), /Destroy/)
+  assert.equal(render(InstallTrouble, { machine: { ...stuck, silent_since: now() - 60 } }), '')
+  assert.equal(render(InstallTrouble, { machine: { phase: 'ready' }, report: QUIET }), '')
+  assert.match(render(InstallTrouble, { machine: { phase: 'ready' }, report: { ...QUIET, problems: ['Ollama is missing'] } }),
+    /The installation is not complete: Ollama is missing\./)
+})

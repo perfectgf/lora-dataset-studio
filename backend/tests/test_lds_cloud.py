@@ -421,6 +421,71 @@ def test_the_phase_follows_the_wish_through_stop_and_start(inst, since, now, exp
     assert machine.phase(inst, False, since=since, now=now) == expected
 
 
+@pytest.mark.parametrize('actual, message, elapsed, expected', [
+    ('exited', '', 30, 'starting'),
+    ('exited', '', machine.GPU_WAIT + 1, 'waiting'),              # its GPU was rented to someone else
+    ('offline', '', machine.START_GRACE * 10, 'waiting'),         # late is never a failure
+    ('exited', 'Error response from daemon', machine.GPU_WAIT + 1, 'failed'),
+    ('loading', '', machine.START_GRACE * 10, 'starting'),
+])
+def test_a_machine_with_work_on_it_waits_for_its_gpu(actual, message, elapsed, expected):
+    inst = {'actual_status': actual, 'intended_status': 'running', 'status_msg': message}
+    assert machine.phase(inst, False, since=0, now=elapsed, used=True) == expected
+
+
+def test_the_page_knows_since_when_a_machine_is_silent_and_when_its_rental_ends(fake, tmp_path, monkeypatch):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    fake.instances[int(record['id'])].update(actual_status='running', intended_status='running', end_date=1_900_000_000)
+    first = machine.view('k-secret', tmp_path)
+    assert first['phase'] == 'installing' and first['silent_since'] == first['started_at']     # since the rental
+    assert first['used'] is False and first['ends_at'] == 1_900_000_000
+
+    monkeypatch.setattr(vast, 'lds_answers', lambda inst, pem=None, timeout=8: (True, pem))
+    assert machine.view('k-secret', tmp_path)['phase'] == 'ready'
+    monkeypatch.setattr(vast, 'lds_answers', lambda inst, pem=None, timeout=8: (False, pem))
+    monkeypatch.setitem(machine._heard, record['id'], first['started_at'] + 5000)
+    later = machine.view('k-secret', tmp_path)
+    assert later['used'] is True and later['silent_since'] == first['started_at'] + 5000       # since its last answer
+
+
+@pytest.mark.parametrize('code, refused', [(401, True), (403, True), (500, False), (0, False)])
+def test_only_a_refused_key_asks_for_a_new_one(monkeypatch, code, refused):
+    monkeypatch.setattr(vast, 'call', lambda *args, **kwargs: (code, {'_error': 'no'}))
+    answer = vast.account('k-secret')
+    assert answer['connected'] is False and answer.get('refused', False) is refused
+
+
+def test_start_is_accepted_while_someone_else_has_the_gpu(fake, tmp_path, monkeypatch):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    fake.instances[int(record['id'])].update(actual_status='exited', intended_status='stopped')
+
+    def queued(key, method, path, body=None, **kwargs):
+        code, data = fake(key, method, path, body, **kwargs)
+        return (code, {'success': False, 'msg': 'no GPU available'}) if method == 'PUT' else (code, data)
+
+    monkeypatch.setattr(vast, 'call', queued)
+    vast.set_state('k-secret', record['id'], 'running')           # vast.ai starts it once the GPU is free
+    with pytest.raises(vast.VastError, match='did not stop'):
+        vast.set_state('k-secret', record['id'], 'stopped')
+
+
+def test_a_machine_still_listed_just_after_its_destruction_is_destroyed(fake, tmp_path, monkeypatch):
+    record = machine.rent('k-secret', tmp_path, vast.rank(fake.offers)[0])
+    late = []
+
+    def slow(key, method, path, body=None, **kwargs):
+        if method == 'DELETE':
+            late.append(fake.instances[int(record['id'])])
+            return fake(key, method, path, body, **kwargs)
+        if late and path == f'/instances/{record["id"]}/':
+            return 200, {'instances': late.pop()}                 # one more look finds it
+        return fake(key, method, path, body, **kwargs)
+
+    monkeypatch.setattr(vast, 'call', slow)
+    machine.destroy('k-secret', tmp_path, record)
+    assert machine.load(tmp_path) is None and late == []
+
+
 def test_start_is_not_read_as_a_failure(fake, client, monkeypatch):
     monkeypatch.setenv('VAST_API_KEY', 'k-secret')
     record = machine.rent('k-secret', routes._data_dir(), vast.rank(fake.offers)[0])

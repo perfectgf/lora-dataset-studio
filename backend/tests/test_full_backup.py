@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import time
 import zipfile
 
 import pytest
@@ -851,3 +852,300 @@ def test_download_route_validates_basename(app, client, tmp_path):
 
     for bad in ('../config.json', 'nope.zip', 'sub/dir.zip'):
         assert client.get(f'/api/backup/full/download?name={bad}').status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# What only a rented machine's backup carries: destroying it erases the rest
+# ---------------------------------------------------------------------------
+
+_STUDIO_MODELS = ('LoraTestImage', 'CheckpointPreview', 'CheckpointNote', 'CivitaiLink', 'CanvasNodePosition',
+                  'CanvasImageNode', 'CanvasLanePlacement', 'CanvasLayoutPreset', 'TrainingPreset',
+                  'TrainingRunRecord')
+
+
+def _wipe(svc, user):
+    """Another machine: no dataset, no run, nothing of the Test Studio."""
+    from app import models
+    for ds in list(svc.list_datasets(user)):
+        svc.delete_dataset(user, ds.id)
+    for name in _STUDIO_MODELS:
+        getattr(models, name).query.delete()
+    svc.db.session.commit()
+    svc.db.session.expunge_all()
+
+
+def _studio_picture(svc, dataset_id, run, filename, **fields):
+    from app.models import LoraTestImage
+    with open(os.path.join(svc._dataset_dir(dataset_id), filename), 'wb') as fh:
+        fh.write(_png((0, 90, 200)))
+    row = LoraTestImage(**{'dataset_id': dataset_id, 'checkpoint': 'sdxl/lora_alice.safetensors', 'strength': 0.8,
+                           'filename': filename, 'status': 'done', 'record_id': run.id,
+                           'prompt': 'prompt of ' + filename, **fields})
+    svc.db.session.add(row)
+    svc.db.session.commit()
+    return row
+
+
+@pytest.mark.parametrize('already_used', [False, True])
+def test_studio_pictures_notes_and_presets_come_back_on_another_machine(app, tmp_path, already_used):
+    """``already_used``: the other machine has its own run and picture, so every number is taken and
+    each link has to follow the row it points at."""
+    from app import models as m
+    from app.config import LOCAL_USER
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+
+    with app.app_context():
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        first, second = (_register_run(LOCAL_USER, alice.id) for _ in range(2))
+        second.parent_record_id, second.resumed_from, second.note = first.id, 500, 'softer light'
+        plain = _studio_picture(svc, alice.id, first, 'test_1.png', rating=1)
+        edited = _studio_picture(svc, alice.id, second, 'test_2.png', parent_image_id=plain.id)
+        _studio_picture(svc, alice.id, second, 'test_3.png', status='failed')
+        lost = _studio_picture(svc, alice.id, second, 'test_4.png')
+        os.remove(os.path.join(svc._dataset_dir(alice.id), lost.filename))
+        board = {'positions': {str(alice.id): [{'record_id': second.id, 'x': 1, 'y': 2}]},
+                 'images': {str(alice.id): [{'image_id': edited.id, 'x': 3, 'y': 4}]}, 'lanes': {}}
+        svc.db.session.add_all([
+            m.CheckpointNote(record_id=second.id, step=1000, note='best one'),
+            m.CheckpointPreview(record_id=first.id, step=500, dataset_id=alice.id, lora_test_image_id=plain.id),
+            m.CivitaiLink(record_id=second.id, step=1000, dataset_id=alice.id, model_id=7, version_id=8),
+            m.CanvasNodePosition(dataset_id=alice.id, record_id=second.id, x=3.5),
+            m.CanvasImageNode(dataset_id=alice.id, image_id=edited.id, x=12.5),
+            m.CanvasLanePlacement(dataset_id=alice.id, x=1.5),
+            m.TrainingPreset(name='My recipe', settings='{"rank": 32}'),
+            m.CanvasLayoutPreset(user_id=str(LOCAL_USER), name='Board', payload=json.dumps(board))])
+        svc.db.session.commit()
+        run_ids = [first.id, second.id]
+        out = str(tmp_path / 'master.zip')
+        result = fb.build_full_backup(LOCAL_USER, out, include_loras=True, include_studio=True)
+        assert result['studio_included'] is True and result['studio_pictures'] == 2
+        fb.check_cloud_backup(out, result)         # what the computer asks before it destroys the machine
+
+        _wipe(svc, LOCAL_USER)
+        if already_used:
+            zoe = _dataset_with_image(svc, LOCAL_USER, 'Zoe', 'zoe')
+            _studio_picture(svc, zoe.id, _register_run(LOCAL_USER, zoe.id), 'zoe.png')
+        report = fb.restore_full_backup(LOCAL_USER, out)
+        assert report['studio_restored'] == 2 and report['studio_skipped'] == [] and report['runs_restored'] == 2
+
+        new = next(d for d in svc.list_datasets(LOCAL_USER) if d.name == 'Alice')
+        parent, child = m.TrainingRunRecord.query.filter_by(dataset_id=new.id).order_by(m.TrainingRunRecord.id)
+        assert child.parent_record_id == parent.id and child.resumed_from == 500 and child.note == 'softer light'
+        assert ([parent.id, child.id] == run_ids) is not already_used
+        pictures = {row.filename: row for row in m.LoraTestImage.query.filter_by(dataset_id=new.id)}
+        assert set(pictures) == {'test_1.png', 'test_2.png'}
+        assert all(os.path.isfile(os.path.join(svc._dataset_dir(new.id), name)) for name in pictures)
+        plain, edited = pictures['test_1.png'], pictures['test_2.png']
+        assert (plain.rating, plain.prompt, plain.record_id) == (1, 'prompt of test_1.png', parent.id)
+        assert (edited.parent_image_id, edited.record_id) == (plain.id, child.id)
+        assert m.CheckpointNote.query.filter_by(record_id=child.id).one().note == 'best one'
+        preview = m.CheckpointPreview.query.filter_by(dataset_id=new.id).one()
+        assert (preview.record_id, preview.lora_test_image_id) == (parent.id, plain.id)
+        assert m.CivitaiLink.query.filter_by(dataset_id=new.id).one().record_id == child.id
+        assert m.CanvasNodePosition.query.filter_by(dataset_id=new.id).one().record_id == child.id
+        assert m.CanvasImageNode.query.filter_by(dataset_id=new.id).one().image_id == edited.id
+        assert m.CanvasLanePlacement.query.filter_by(dataset_id=new.id).one().x == 1.5
+        assert m.TrainingPreset.query.filter_by(name='My recipe').one().settings == '{"rank": 32}'
+        assert json.loads(m.CanvasLayoutPreset.query.filter_by(name='Board').one().payload) == {
+            'positions': {str(new.id): [{'record_id': child.id, 'x': 1, 'y': 2}]},
+            'images': {str(new.id): [{'image_id': edited.id, 'x': 3, 'y': 4}]}, 'lanes': {}}
+
+
+def test_a_persons_own_backup_leaves_the_studio_out_and_every_app_reads_it(app, tmp_path):
+    from app.config import LOCAL_USER
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+
+    with app.app_context():
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        _studio_picture(svc, alice.id, _register_run(LOCAL_USER, alice.id), 'test_1.png')
+        out = str(tmp_path / 'master.zip')
+        result = fb.build_full_backup(LOCAL_USER, out)
+    with zipfile.ZipFile(out) as z:
+        manifest = json.loads(z.read('manifest.json'))
+        assert not [name for name in z.namelist() if name.startswith('studio/') or name == 'presets.json']
+    assert manifest['version'] == 2 and 'studio' not in manifest and result['studio_included'] is False
+
+
+def test_the_last_save_never_imported_is_in_a_rented_machines_backup(app, tmp_path, monkeypatch):
+    from app import config as cfg
+    from app.config import LOCAL_USER
+    from app.services import checkpoint_registry as reg
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+    from app.services import lora_training as lt
+
+    def loras(name):
+        out = str(tmp_path / (name + '.zip'))
+        result = fb.build_full_backup(LOCAL_USER, out, include_loras=True)
+        with zipfile.ZipFile(out) as z:
+            names = [os.path.basename(n) for n in z.namelist() if n.startswith('loras/')]
+        assert result['loras_total'] == len(names)
+        return names, out
+
+    with app.app_context():
+        cfg.save_config({'comfyui': {'loras_dir': str(tmp_path / 'loras')}, 'aitoolkit': {'dir': str(tmp_path / 'aitk')}})
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        run_id = reg.register_launch(LOCAL_USER, alice.id, 'zimage', 'local', base_model='', variant='turbo',
+                                     steps=1000).id
+        folder = lt._run_dir(LOCAL_USER, alice.id, '', 'zimage', 'turbo')
+        os.makedirs(folder)
+        for step in (500, 1000):
+            with open(os.path.join(folder, f'lora_alice_{step:09d}.safetensors'), 'wb') as fh:
+                fh.write(b'\x08\x00\x00\x00\x00\x00\x00\x00{}\x00\x00' + bytes([step % 251]) * 4096)
+
+        monkeypatch.delenv('LDS_CLOUD_MACHINE', raising=False)
+        assert loras('own')[0] == []                       # on their own computer, it stays on the disk
+        monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+        (last,), archive = loras('rented')
+        assert '000001000' in last and lt.parse_deployed_run(last) == ('local', run_id)
+
+        _wipe(svc, LOCAL_USER)
+        shutil.rmtree(tmp_path / 'aitk')
+        report = fb.restore_full_backup(LOCAL_USER, archive)
+        assert report['loras_restored'] == 1 and report['loras_skipped'] == []
+        new = svc.list_datasets(LOCAL_USER)[0]
+        found, = lt.list_imported_checkpoints(LOCAL_USER, new.id, family='zimage')
+        assert found['run_id'] == run_id                   # the restored file is known as this run's
+
+
+def test_an_imported_save_is_the_one_a_rented_machine_saves(app, tmp_path, monkeypatch):
+    from app import config as cfg
+    from app.config import LOCAL_USER
+    from app.services import checkpoint_registry as reg
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+    from app.services import lora_training as lt
+
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    with app.app_context():
+        cfg.save_config({'comfyui': {'loras_dir': str(tmp_path / 'loras')}, 'aitoolkit': {'dir': str(tmp_path / 'aitk')}})
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        reg.register_launch(LOCAL_USER, alice.id, 'zimage', 'local', base_model='', variant='turbo', steps=1000)
+        folder = lt._run_dir(LOCAL_USER, alice.id, '', 'zimage', 'turbo')
+        os.makedirs(folder)
+        for step in (500, 1000):
+            with open(os.path.join(folder, f'lora_alice_{step:09d}.safetensors'), 'wb') as fh:
+                fh.write(b'\x08\x00\x00\x00\x00\x00\x00\x00{}\x00\x00' + bytes([step % 251]) * 4096)
+        chosen = os.path.basename(lt.import_checkpoint(LOCAL_USER, alice.id, 'lora_alice_000000500.safetensors',
+                                                       base_model='', family='zimage', variant='turbo'))
+        out = str(tmp_path / 'master.zip')
+        fb.build_full_backup(LOCAL_USER, out, include_loras=True)
+    with zipfile.ZipFile(out) as z:
+        assert [os.path.basename(n) for n in z.namelist() if n.startswith('loras/')] == [chosen]
+
+
+def test_the_studio_is_in_the_backup_only_when_the_computer_asks(app, client):
+    """LDS Cloud sends include_studio; the person's own backup button does not."""
+    from app.config import LOCAL_USER
+    from app.services import face_dataset_service as svc
+
+    with app.app_context():
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        _studio_picture(svc, alice.id, _register_run(LOCAL_USER, alice.id), 'test_1.png')
+
+    def backup(**asked):
+        assert client.post('/api/backup/full/start', json=asked).status_code == 200
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            state = client.get('/api/backup/full/status').get_json()
+            if state['state'] != 'running':
+                break
+            time.sleep(0.05)
+        assert state['state'] == 'done', state
+        return state['result']
+
+    asked = backup(include_loras=True, include_studio=True)
+    assert (asked['studio_included'], asked['studio_pictures']) == (True, 1)
+    assert backup(include_loras=True)['studio_included'] is False
+
+
+@pytest.mark.parametrize('lost', ['a LoRA', 'the Test Studio'])
+def test_a_copy_that_missed_a_file_never_stands_for_the_machine(app, tmp_path, monkeypatch, lost):
+    from app import config as cfg
+    from app.config import LOCAL_USER
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+    from app.services import lora_training as lt
+    from app.services import studio_backup
+
+    def unreadable(*_args):
+        raise OSError('the disk does not answer')
+
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    out = str(tmp_path / 'master.zip')
+    with app.app_context():
+        cfg.save_config({'comfyui': {'loras_dir': str(tmp_path / 'loras')}})
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        _register_run(LOCAL_USER, alice.id)
+        if lost == 'a LoRA':
+            monkeypatch.setattr(lt, 'deployed_lora_paths', lambda *a, **k: [str(tmp_path / 'lora_gone.safetensors')])
+        else:
+            monkeypatch.setattr(studio_backup, 'write_package', unreadable)
+        result = fb.build_full_backup(LOCAL_USER, out, include_loras=True, include_studio=True)
+    assert result['datasets_backed_up'] == 1                       # everything else is there all the same
+    with pytest.raises(ValueError, match='incomplete cloud backup'):
+        fb.check_cloud_backup(out, result)
+
+
+def test_a_picture_whose_file_is_lost_never_keeps_the_others_from_being_saved(app, tmp_path):
+    from app.config import LOCAL_USER
+    from app.models import FaceDatasetImage
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+
+    with app.app_context():
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        lost = FaceDatasetImage(dataset_id=alice.id, filename='gone.png', status='keep', framing='face')
+        svc.db.session.add(lost)
+        svc.db.session.commit()
+        with open(os.path.join(svc._dataset_dir(alice.id), 'larger.png'), 'wb') as fh:
+            fh.write(_png((0, 90, 200)))
+        svc.db.session.add(FaceDatasetImage(dataset_id=alice.id, filename='larger.png', status='keep', framing='face',
+                                            caption='made from the lost one', parent_image_id=lost.id,
+                                            derivation_kind=svc.KLEIN_SMALL_IMAGE))
+        svc.db.session.commit()
+        out = str(tmp_path / 'master.zip')
+        result = fb.build_full_backup(LOCAL_USER, out)
+        assert result['skipped'] == [] and result['datasets_backed_up'] == 1
+
+        _wipe(svc, LOCAL_USER)
+        assert fb.restore_full_backup(LOCAL_USER, out)['restored'] == 1
+        new, = svc.list_datasets(LOCAL_USER)
+        back = {row.caption: row for row in FaceDatasetImage.query.filter_by(dataset_id=new.id)}
+        assert set(back) == {'a portrait', 'made from the lost one'}
+        assert back['made from the lost one'].parent_image_id is None
+
+
+def test_a_studio_package_comes_back_whole_or_not_at_all(app, tmp_path, monkeypatch):
+    from app.config import LOCAL_USER
+    from app.models import LoraTestImage
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+    from app.services import studio_backup
+
+    def refused(*_args):
+        raise RuntimeError('the database refuses these rows')
+
+    with app.app_context():
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        run = _register_run(LOCAL_USER, alice.id)
+        for name in ('good.png', 'damaged.png'):
+            _studio_picture(svc, alice.id, run, name)
+        with open(os.path.join(svc._dataset_dir(alice.id), 'damaged.png'), 'wb') as fh:
+            fh.write(b'<html>not a picture</html>')
+        out = str(tmp_path / 'master.zip')
+        fb.build_full_backup(LOCAL_USER, out, include_studio=True)
+
+        _wipe(svc, LOCAL_USER)
+        report = fb.restore_full_backup(LOCAL_USER, out)
+        assert report['studio_restored'] == 1 and report['studio_skipped'] == []
+        assert [row.filename for row in LoraTestImage.query] == ['good.png']
+
+        _wipe(svc, LOCAL_USER)
+        monkeypatch.setattr(studio_backup, '_restore_rows', refused)
+        report = fb.restore_full_backup(LOCAL_USER, out)
+        assert report['restored'] == 1 and report['studio_restored'] == 0 and len(report['studio_skipped']) == 1
+        new, = svc.list_datasets(LOCAL_USER)
+        assert os.listdir(svc._dataset_dir(new.id)) == ['img1.png'] and LoraTestImage.query.count() == 0

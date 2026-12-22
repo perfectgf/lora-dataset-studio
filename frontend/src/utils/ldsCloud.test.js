@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  currentStep, formatBytes, formatDollars, formatDuration, offerLine, phaseInfo, pollDelay, prepareLine, priceCap,
-  profileDetail, profileLabel, FAST_POLL_MS, SLOW_POLL_MS,
+  currentStep, formatBytes, formatDollars, formatDuration, leaveJob, offerLine, phaseInfo, pollDelay, prepareLine,
+  priceCap, profileDetail, profileLabel, rentalEnd, FAST_POLL_MS, SLOW_POLL_MS,
 } from './ldsCloud.js'
 
 test('the walkthrough goes from the introduction to the machine, skipping what is already done', () => {
@@ -41,6 +41,32 @@ test('the page polls fast while LDS prepares the machine or saves it before Dest
   assert.equal(pollDelay({ phase: 'ready' }, { prepare: { state: 'running' } }), FAST_POLL_MS)
   assert.equal(pollDelay({ phase: 'ready' }, { destroy: { state: 'saving' } }), FAST_POLL_MS)
   assert.equal(pollDelay({ phase: 'ready' }, { prepare: { state: 'done' }, destroy: { state: 'save_failed' } }), SLOW_POLL_MS)
+})
+
+test('a machine that holds work is never sent to Destroy by its state', () => {
+  assert.match(phaseInfo('failed').text, /Destroy it/)
+  assert.doesNotMatch(phaseInfo('failed', true).text, /Destroy/)
+  for (const phase of ['waiting', 'unreachable']) assert.doesNotMatch(phaseInfo(phase).text, /Destroy/)
+  assert.equal(pollDelay({ phase: 'unreachable' }), FAST_POLL_MS)
+  assert.equal(pollDelay({ phase: 'waiting' }), SLOW_POLL_MS)          // its GPU can stay rented for days
+})
+
+test('the Stop or Destroy under way is shown before one that did not end', () => {
+  assert.equal(leaveJob(null), null)
+  assert.equal(leaveJob({ stop: { state: 'done' }, destroy: null }), null)
+  assert.equal(leaveJob({ stop: { state: 'saving' }, destroy: { state: 'save_failed' } }).action, 'stop')
+  assert.deepEqual(leaveJob({ stop: { state: 'failed', message: 'no' } }), { state: 'failed', message: 'no', action: 'stop' })
+  assert.equal(pollDelay({ phase: 'ready' }, { stop: { state: 'saving' } }), FAST_POLL_MS)
+  assert.equal(pollDelay({ phase: 'ready' }, { stop: { state: 'save_failed' } }), SLOW_POLL_MS)
+})
+
+test('the end of the rental calls for a warning two days before', () => {
+  const now = 1_800_000_000
+  assert.equal(rentalEnd(null), null)
+  assert.equal(rentalEnd(now + 30 * 86400, now).soon, false)
+  const { soon, over, left } = rentalEnd(now + 5 * 3600, now)
+  assert.deepEqual({ soon, over, left }, { soon: true, over: false, left: '5 h' })
+  assert.equal(rentalEnd(now - 1, now).over, true)
 })
 
 test('the cloud profile reads as labels, sizes and times', () => {
