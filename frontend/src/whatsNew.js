@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-23-z-lds-cloud-both-ways', date: '2026-12-23',
+    title: 'Send your datasets to a rented GPU and bring the LoRAs back',
+    blurb: 'Pick datasets of your computer in LDS Cloud, even before renting: LDS copies them to your machine. What you make there comes back into this LDS and your ComfyUI, also once the machine is destroyed. Everything on the machine is now saved here, image banks, videos and training saves included. Your next machine puts it all back, installs several things at once and tells you when to open it. If someone takes the machine you chose, LDS rents the next one like it.',
+    to: '/lds-cloud',
+  },
+  {
     id: '2026-12-22-zz-panorama-360-catalog', date: '2026-12-22',
     title: 'Turn your photos or a description into a 360° panorama',
     blurb: 'Install 360° Panorama from Plugins, then describe a place, add up to four photos of it, or both. Look around in the panorama LDS makes from them and download it for any 360° viewer. It runs on your own ComfyUI. One click installs the models: 18.2 GB, less if you already use FLUX.2 Klein 9B. Requires ComfyUI 0.27 or newer and an NVIDIA GPU with 16 GB. The Iris-360 model is for non-commercial use.',

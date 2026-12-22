@@ -24,6 +24,7 @@ from pathlib import Path
 
 from ... import config as cfg
 from ...config import LOCAL_USER
+from ..dataset_storage import dataset_path
 from . import channel, profile, vault, worker, workset
 
 log = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ def datasets():
     """The datasets of this computer, to pick from, with the size of their pictures."""
     from .. import face_dataset_service as svc
     pictures, sent = _pictures(), _load()['sent']
-    return [{'id': ds.id, 'name': ds.name, 'images': len(pictures[ds.id]), 'bytes': _size(svc._dataset_dir(ds.id), pictures[ds.id]),
+    return [{'id': ds.id, 'name': ds.name, 'images': len(pictures[ds.id]), 'bytes': _size(dataset_path(ds.id), pictures[ds.id]),
              'sent_at': (sent.get(str(ds.id)) or {}).get('at')} for ds in svc.list_datasets(LOCAL_USER)]
 
 
@@ -186,7 +187,7 @@ def _send(link, record, entry):
                 return item['id']
     folder = worker.folder() / WORKING
     archive = folder / f'{secrets.token_hex(4)}.zip'
-    full_backup.ensure_free_space([(folder, _size(svc._dataset_dir(ds.id), _pictures(ds.id)[ds.id]))], 'prepare this dataset')
+    full_backup.ensure_free_space([(folder, _size(dataset_path(ds.id), _pictures(ds.id)[ds.id]))], 'prepare this dataset')
     folder.mkdir(parents=True, exist_ok=True)
     try:
         with open(archive, 'wb') as out:

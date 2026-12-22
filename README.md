@@ -45,9 +45,9 @@ Complete **Setup**, then create a dataset or install the plugins you need. Impor
 | Rented RunPod GPU | [RunPod guide](docs/guide/runpod.md) |
 | Rented vast.ai GPU, from LDS itself | [LDS Cloud](docs/guide/vast.md) |
 
-**Train and generate without a local GPU.** Choose **LDS Cloud** in **Setup** to rent a GPU on [vast.ai](https://cloud.vast.ai/?ref_id=683073) and run LDS in your browser. LDS installs the tools on the rented machine and copies your settings and configured service keys there. Your vast.ai key stays on your computer.
+**Train and generate without a local GPU.** Choose **LDS Cloud** in **Setup** to rent a GPU on [vast.ai](https://cloud.vast.ai/?ref_id=683073) and run LDS in your browser. LDS installs the tools on the rented machine and copies your settings and configured service keys there. Send it datasets from your computer, then bring the LoRAs and datasets you made there back. Your vast.ai key stays on your computer.
 
-**Before you remove a cloud machine**, check [what the backup includes](docs/guide/vast.md#your-work-and-your-cloud-profile). LDS can restore saved image datasets, training runs and LDS-trained LoRAs on the next machine. **Copy videos and image banks separately.** If you choose **Stop**, you still pay for disk storage. **Destroy** erases the disk and ends the rental.
+**Before you remove a cloud machine**, check [what the backup includes](docs/guide/vast.md#your-work-and-your-cloud-profile). LDS saves your work on your computer and puts it back on the next machine. **Download models you merged there or added by hand.** If you choose **Stop**, you still pay for disk storage. **Destroy** erases the disk and ends the rental.
 
 **Update LDS** from **Settings → Maintenance → Updates** and **plugins** from **Plugins → Updates**. Find [public releases on GitHub](https://github.com/perfectgf/lora-dataset-studio/releases). [Member updates](#latest-member-updates) come through the linked Patreon service.
 

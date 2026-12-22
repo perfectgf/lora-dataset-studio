@@ -273,21 +273,30 @@ it with your Hugging Face token (Settings → API keys) and passes only temporar
 links. Until the base is on the machine, starting the training says how far its
 download is.
 
+**Move datasets and LoRAs.** **Your datasets and LoRAs**, on the LDS Cloud
+page, works in both directions. **Choose datasets** copies datasets of this
+computer to your machine, or as soon as you have one. **Show datasets and
+LoRAs** lists what you made there, even once the machine is destroyed: **Add to
+this LDS** brings a dataset here with its training runs, LoRAs and Test Studio
+pictures, **Add to ComfyUI** or **Download** takes one LoRA, and **Open the
+saved files** shows everything in folders.
+
 **Your work and your cloud profile.** Your work lives on the machine, and LDS
-on this computer saves it here: settings without API keys, datasets, training
-runs, LoRAs trained by LDS and Test Studio pictures, every half hour when
-something changed. **Destroy…** saves it once more before erasing the machine,
-and **Stop…** can do the same; if the machine does not answer, LDS says so and
-offers to go on without saving. Image banks, videos, the other saves of a
-training that you did not import, and plugin files are not saved: download them
-before you destroy the machine. LDS also records what you
+on this computer saves it here every half hour when something changed: settings
+without API keys, datasets, image banks, videos, training runs with their saves,
+LoRAs, Test Studio pictures and the data of your plugins. **Destroy…** saves it
+once more before erasing the machine, and **Stop…** can do the same; if the
+machine does not answer, LDS says so and offers to go on without saving. A model
+you merged on the machine or added there by hand is not saved: Destroy says so,
+download it first. LDS also records what you
 install on the machine: Setup models, plugins, and the models you add from a
 Civitai link. **Your cloud profile**, on the LDS Cloud page, lists all of it with
 its size and the time it takes to put back: remove what you no longer want, or
 add a model from its Civitai link before renting. The offer prices count these
-downloads. Once your next machine is ready, LDS prepares it by itself and shows
-its progress on the page: your saved work first, then the Setup models, the
-plugins and the models. Members plugins come back once Patreon is linked on the
+downloads. Once your next machine is ready, LDS prepares it by itself, several
+things at once, and shows its progress on the page: your datasets and plugins
+first, then it says when to open the machine, and the models and your larger
+files arrive while you work. Members plugins come back once Patreon is linked on the
 machine; the page names the ones waiting. A stopped machine is not storage: if
 someone rents its GPU meanwhile, the page shows **Waiting for its GPU** and it
 starts again only once that GPU is free.
