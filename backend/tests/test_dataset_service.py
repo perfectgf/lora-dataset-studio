@@ -563,11 +563,12 @@ def test_backup_writer_refuses_reader_budgets_before_opening_destination(
         assert output.getvalue() == b''
 
 
-def test_backup_writer_refuses_601_rows_before_opening_destination(app):
+def test_backup_writer_refuses_too_many_rows_before_opening_destination(app, monkeypatch):
     from app.config import LOCAL_USER
     from app.models import FaceDatasetImage
     from app.services import face_dataset_service as svc
 
+    monkeypatch.setattr(svc, '_BACKUP_MAX_ROWS', 3)
     with app.app_context():
         ds = svc.create_dataset(LOCAL_USER, 'Too many rows', 'too_many_rows')
         svc.db.session.add_all([

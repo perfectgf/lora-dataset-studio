@@ -377,6 +377,18 @@ def _checked_backup(path, size, result=None):
     return True
 
 
+def _left_out(result):
+    """Why the machine's backup is not complete, with the dataset it could not save and the reason it
+    gave: waiting only helps when that dataset is being worked on."""
+    skipped = [item for item in (result.get('skipped') if isinstance(result, dict) else None) or []
+               if isinstance(item, dict) and item.get('name')]
+    if not skipped:
+        return 'The machine could not back up all your work. Wait for any active jobs to finish and retry.'
+    others = f' and {len(skipped) - 1} more' if len(skipped) > 1 else ''
+    reason = str(skipped[0].get('reason') or 'no reason given').rstrip('.')
+    return f'The machine could not back up the dataset "{skipped[0]["name"]}"{others}: {reason}.'
+
+
 def _save_backup(link, record):
     # Destroy can be requested while a new machine is still preparing. Even a perfectly
     # valid export of that machine could replace the only complete copy of the old one.
@@ -409,7 +421,7 @@ def _save_backup(link, record):
             or type(result.get('datasets_total')) is not int
             or result.get('datasets_backed_up') != result['datasets_total']
             or result.get('loras_included') is not True):
-        raise BackupError('The machine could not back up all your work. Wait for any active jobs to finish and retry.')
+        raise BackupError(_left_out(result))
     name, size = str(result.get('name') or ''), result.get('size_bytes')
     if not name.startswith('lds-full-backup-') or not name.endswith('.zip') or os.path.basename(name) != name:
         raise BackupError('The machine did not name its backup.')

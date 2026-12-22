@@ -200,10 +200,13 @@ def _tree_bytes(root) -> int:
 
 
 def check_disk_space() -> dict:
-    """Raise DiskSpaceError when the data volume can't hold the archive.
+    """Raise DiskSpaceError when the data volume can't hold the archive. Each dataset is
+    staged alone next to it first (_new_temp), so a very large one counts twice.
     Returns {'needed_bytes', 'free_bytes'} on success."""
     root = cfg.dataset_images_root()
-    needed = int(_tree_bytes(root) * _DISK_HEADROOM_FACTOR) + _DISK_SAFETY_BYTES
+    total = _tree_bytes(root)
+    largest = max((_tree_bytes(path) for path in root.iterdir() if path.is_dir()), default=0)
+    needed = int(max(total * _DISK_HEADROOM_FACTOR, total + largest)) + _DISK_SAFETY_BYTES
     try:
         free = shutil.disk_usage(str(cfg.backups_dir())).free
     except OSError:

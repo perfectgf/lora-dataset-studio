@@ -3129,15 +3129,19 @@ def purge_unused(user_id, dataset_id):
 # Distinct from a training export.
 BACKUP_FORMAT = 'lds-dataset-backup'
 BACKUP_VERSION = 2
-_BACKUP_MAX_FILES = 1400
-_BACKUP_MAX_ROWS = 600
-_BACKUP_MAX_BYTES = 2 * 1024 * 1024 * 1024   # 2 GB uncompressed (zip-bomb guard)
+# As many images as one action on a dataset takes (BATCH_MAX_IMAGES), rejected ones included. Each
+# may bring one analysis cache; the 200 others are for the reference photos.
+_BACKUP_MAX_ROWS = 10_000
+_BACKUP_MAX_FILES = 2 * _BACKUP_MAX_ROWS + 200
 _BACKUP_MAX_METADATA_BYTES = 192 * 1024 * 1024
 _BACKUP_MAX_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024
 # The import raster budget permits at most 16 Mi pixels.  96 MiB leaves room for
 # a valid 16 MP RGBA/BMP source plus container overhead, while making a single
 # archive entry incapable of filling a disk or RAM by itself.
 _BACKUP_MAX_IMAGE_BYTES = 96 * 1024 * 1024
+# No smaller ceiling on the total: the free space of the drive decides, checked from the sizes the
+# archive declares before anything is unpacked (_bkp_restore_validated), as for a full backup.
+_BACKUP_MAX_BYTES = _BACKUP_MAX_FILES * _BACKUP_MAX_IMAGE_BYTES
 _BACKUP_NAME_RE = re.compile(r'^[\w.-]+\.(webp|jpg|jpeg|png|bmp)$', re.IGNORECASE)
 _BACKUP_WINDOWS_DEVICE_RE = re.compile(
     r'^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])$', re.IGNORECASE)
@@ -3235,7 +3239,8 @@ def _validate_backup_limits(member_sizes=(), *, row_count=None) -> None:
     for name, size in members:
         total += size
         if total > _BACKUP_MAX_BYTES:
-            raise ValueError('backup too large (max 2 GB uncompressed)')
+            raise ValueError(
+                f'backup too large (max {_BACKUP_MAX_BYTES // 1024 ** 3} GB uncompressed)')
         if (name.startswith(('images/', 'ref/'))
                 and size > _BACKUP_MAX_IMAGE_BYTES):
             basename = name.rsplit('/', 1)[-1]
@@ -3506,12 +3511,32 @@ def _portable_train_base_model(value):
     return value
 
 
+def _rows_without_their_file(rows, image_file_names) -> set:
+    """Ids of the rows whose picture is gone from the disk, for the backup to leave out: there is
+    nothing left to restore from them, and one lost file must not keep all the others from being
+    saved. A rescue that has no picture yet goes with its lost source."""
+    lost, seen = set(), set()
+    for img in rows:
+        name = _backup_basename(img.filename)
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            raise ValueError(f'two images of the dataset use the same file: {name}')
+        seen.add(key)
+        if key not in image_file_names:
+            lost.add(img.id)
+    lost.update([img.id for img in rows if not img.filename and img.parent_image_id in lost])
+    return lost
+
+
 def _write_backup_zip_locked(user_id: int, dataset_id: int,
                              output: BinaryIO, *, activity_token=None) -> None:
     """Self-contained backup of one dataset: manifest.json (settings) +
-    images.json (rows) + ref/ + images/ files. Ordinary rows without a file are
-    skipped, but small-image rescue metadata rows are retained so their pair can
-    never become orphaned after restore."""
+    images.json (rows) + ref/ + images/ files. Rows without a file are skipped
+    (a picture never made, or gone from the disk), but small-image rescue
+    metadata rows are retained so their pair can never become orphaned after
+    restore."""
     ds = get_dataset(user_id, dataset_id)
     if not ds:
         raise ValueError('dataset not found')
@@ -3562,9 +3587,11 @@ def _write_backup_zip_locked(user_id: int, dataset_id: int,
         if (name := _backup_basename(img.filename))
         and os.path.isfile(os.path.join(dsdir, name))
     }
-    file_backed_rows = [img for img in rows if _backup_basename(img.filename)]
-    if len(image_file_names) != len(file_backed_rows):
-        raise ValueError('dataset has duplicate or missing image files')
+    lost_ids = _rows_without_their_file(rows, image_file_names)
+    if lost_ids:
+        logger.warning('dataset backup: %d image(s) of #%s have no file on disk any more, left out',
+                       len(lost_ids), dataset_id)
+        rows = [img for img in rows if img.id not in lost_ids]
     collisions = ref_name_keys.intersection(image_file_names)
     if collisions:
         collision = image_file_names[next(iter(collisions))]
@@ -3623,6 +3650,9 @@ def _write_backup_zip_locked(user_id: int, dataset_id: int,
                 activity_token, detail='sealing backup metadata')
         row = dict({'backup_image_id': img.id},
                    **{f: getattr(img, f) for f in _BACKUP_IMG_FIELDS})
+        if img.derivation_kind == KLEIN_SMALL_IMAGE and img.parent_image_id in lost_ids:
+            # The restore refuses a rescue without its source: this one goes on as a plain image.
+            row['derivation_kind'] = row['parent_image_id'] = None
         # Archive a structured, revalidated object rather than the raw TEXT
         # column. A malformed legacy/local row can never export arbitrary links.
         row['source_metadata'] = normalize_source_metadata(img.source_metadata)
@@ -3741,7 +3771,7 @@ def _write_backup_zip_locked(user_id: int, dataset_id: int,
         }
         if (current_manifest_generation != manifest_generation
                 or current_row_generations != row_generations
-                or current_row_ids != set(row_generations)
+                or current_row_ids - lost_ids != set(row_generations)
                 or any(_backup_file_generation(path) != generation
                        for path, generation in file_generations.items())):
             raise ValueError('dataset changed while the backup was created')
@@ -4157,6 +4187,10 @@ def _bkp_restore_validated(user_id: int, z: zipfile.ZipFile, manifest,
     # dataset folder, so promotion is a single rename.  The database transaction is
     # only opened after extraction succeeds; no empty dataset can become visible.
     root = str(cfg.dataset_images_root())
+    from .full_backup import ensure_free_space
+    ensure_free_space([(root, sum(info.file_size for info in infos)
+                        + sum(len(raw) for raw in validated_cache_payloads.values()))],
+                      'restore this dataset')
     staging_dir = os.path.join(root, f'.restore-{uuid.uuid4().hex}.tmp')
     os.mkdir(staging_dir)
     final_dir = None
