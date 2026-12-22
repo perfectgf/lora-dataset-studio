@@ -98,10 +98,15 @@ def reset(name):
 
 
 def dismiss():
-    """The person moved on: forget how the last Stop or Destroy ended."""
+    """The person moved on: forget how the last Stop or Destroy ended, or the one that an earlier
+    run of LDS left. One that runs now goes on."""
+    if any(busy(name) for name in LEAVING):
+        return
     for name in LEAVING:
-        if not busy(name):
-            reset(name)
+        reset(name)
+    record = machine.load(folder())
+    if record is not None:
+        machine.unnote(folder(), record.get('id'), 'leaving')
 
 
 def spawn(name, target, *args):
@@ -544,6 +549,7 @@ def _leave(action, doing, key, record, save, finish):
                 raise BackupError('The machine is not answering, so LDS cannot save your work first. Try again '
                                   f'in a moment, or {action} it without saving.')
             save_backup(link, record)
+            _last['backup'] = time.time()             # no periodic one on a machine that is going away
             inst = machine.ours(key, record)
         _set(action, state=doing)
         finish(inst)

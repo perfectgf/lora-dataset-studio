@@ -262,5 +262,7 @@ def destroy_machine():
 @bp.post('/machine/keep')
 def keep_machine():
     """The person keeps the machine after a Stop or a Destroy that did not end: nothing more to say."""
-    worker.dismiss()
-    return jsonify({'ok': True})
+    def run():
+        worker.dismiss()
+        return jsonify({'ok': True})
+    return _answer(run)
