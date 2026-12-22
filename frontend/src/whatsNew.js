@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-22-zz-panorama-360-catalog', date: '2026-12-22',
+    title: 'Turn your photos or a description into a 360° panorama',
+    blurb: 'Install 360° Panorama from Plugins, then describe a place, add up to four photos of it, or both. Look around in the panorama LDS makes from them and download it for any 360° viewer. It runs on your own ComfyUI. One click installs the models: 18.2 GB, less if you already use FLUX.2 Klein 9B. Requires ComfyUI 0.27 or newer and an NVIDIA GPU with 16 GB. The Iris-360 model is for non-commercial use.',
+    to: '/plugins?plugin=panorama_360',
+  },
+  {
     id: '2026-12-19-similar-dataset-images', date: '2026-12-19',
     title: 'Review similar images before training',
     blurb: 'In Dataset → Images, choose Find similar images to compare kept and undecided shots side by side. Reject a repeat without deleting the file or starting a training run.',

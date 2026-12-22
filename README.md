@@ -234,6 +234,7 @@ Install optional features from **Plugins → Store**, configure and prepare them
 
 | Plugin | What it does | Main requirements |
 |---|---|---|
+| [360° Panorama](bundled/panorama_360/) | Turn a description, up to four photos or both into a 360° panorama you can look around in, and save it for any 360° viewer | ComfyUI 0.27 or newer and an NVIDIA card with 16 GB; 18.2 GB of models, partly shared with FLUX.2 Klein; preparation included. Iris-360 is non-commercial |
 | [API image engines](bundled/api_engines/) | Generate images with Gemini/Nano Banana, ChatGPT or OpenRouter; experimental ChatGPT subscription connection | Provider credentials; API usage is billed by the provider |
 | [Camera angles](bundled/camera_angles/) | Create new viewpoints of Gallery or dataset images with controls for direction, height and distance | ComfyUI, Qwen-Image-Edit and Multiple-Angles LoRA |
 | [Canvas](bundled/canvas/) | Arrange runs and checkpoints on a visual board, compare or blend LoRAs, generate images and export layouts | ComfyUI for generation; one model family per generation batch |
