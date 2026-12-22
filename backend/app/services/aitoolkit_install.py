@@ -426,7 +426,9 @@ def plan(dest=None, *, facts=None) -> dict:
     """What Install would do here, without side effects -- the dry run.
 
     state: ready | installed | existing | blocked | unsupported | running.
-    The commands are listed whatever the state, so the dry run always shows them."""
+    The commands are listed whatever the state, so the dry run always shows them.
+    `cause` names a refusal in the closed words of the opt-in statistics
+    (usage_statistics.ERROR_REASONS), without the machine detail `reason` gives."""
     facts = machine_facts() if facts is None else facts
     journal = load_journal()
     # A path pasted from Explorer often keeps its quotes.
@@ -455,11 +457,11 @@ def plan(dest=None, *, facts=None) -> dict:
         'pinokio': bool(facts.get('pinokio')),
         'commands': commands(target, source=source, build=build,
                              base_python=(python or {}).get('path')),
-        'state': 'ready', 'reason': '',
+        'state': 'ready', 'reason': '', 'cause': 'none',
     }
 
-    def verdict(state, reason):
-        out.update(state=state, reason=reason)
+    def verdict(state, reason, cause='none'):
+        out.update(state=state, reason=reason, cause=cause)
         return out
 
     if facts.get('docker'):
@@ -467,7 +469,7 @@ def plan(dest=None, *, facts=None) -> dict:
             'LDS is running in Docker. AI Toolkit cannot be installed inside this '
             'container: its GPU environment would be lost on every rebuild. Use Cloud '
             'training, or install AI Toolkit with its own instructions on a machine that '
-            'runs LDS natively.'))
+            'runs LDS natively.'), 'machine_unsupported')
     configured = facts.get('configured') or {}
     if configured.get('ok'):
         return verdict('installed', f"AI Toolkit is already installed at {configured.get('detail')}. "
@@ -476,30 +478,33 @@ def plan(dest=None, *, facts=None) -> dict:
         return verdict('running', 'AI Toolkit is being installed into this folder.')
     if (facts.get('os') or '') == 'Darwin':
         return verdict('blocked', 'AI Toolkit training through LDS needs an NVIDIA GPU, '
-                                  'which macOS does not support. Use Cloud training.')
+                                  'which macOS does not support. Use Cloud training.',
+                       'machine_unsupported')
     if gpu_problem:
-        return verdict('blocked', gpu_problem)
+        return verdict('blocked', gpu_problem, 'machine_unsupported')
     if (facts.get('os') or '') == 'Windows' and facts.get('arch') in ('arm64', 'aarch64'):
         return verdict('blocked', (
             "Windows on ARM needs AI Toolkit's own installer, which sets up the x64 stack "
             'its PyTorch build requires: run `python -m manager install` in an AI Toolkit '
-            'checkout, then select its folder.'))
+            'checkout, then select its folder.'), 'machine_unsupported')
     if facts.get('training'):
-        return verdict('blocked', 'Local training is running. Install AI Toolkit after it finishes.')
+        return verdict('blocked', 'Local training is running. Install AI Toolkit after it finishes.',
+                       'work_in_progress')
     problem = _destination_problem(target, journal)
     if problem:
-        return verdict(*problem)
+        return verdict(*problem, 'install_folder_unusable')
     if pending and journal.get('commit') != AITOOLKIT_RELEASE['commit']:
         return verdict('blocked', (
             'An unfinished install from another LDS version is in this folder. Choose '
-            'another folder, or delete this one first.'))
+            'another folder, or delete this one first.'), 'install_folder_unusable')
     if free is not None and free < need:
         return verdict('blocked', (
             f'AI Toolkit needs about {need} GB free on {drive} ({free:.1f} GB free now). '
-            'Free some space or choose a folder on another drive.'))
+            'Free some space or choose a folder on another drive.'), 'low_disk_space')
     if python is None:
         return verdict('blocked', ('No Python 3.10-3.12 was found and LDS cannot download one '
-                                   'for this system. Install Python 3.12, then check again.'))
+                                   'for this system. Install Python 3.12, then check again.'),
+                       'python_missing')
     return out
 
 

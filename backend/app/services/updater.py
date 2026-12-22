@@ -33,6 +33,9 @@ import threading
 from pathlib import Path
 
 from ..config import REPO_ROOT, get as _cfg_get
+from ..usage_statistics import (defer_operation, finish_operation, operation_context,
+                                operation_ticket, reason_code)
+from .install_usage import error_cause, log_cause
 
 _GIT_TIMEOUT = 120
 
@@ -423,6 +426,9 @@ def apply_update(root=None) -> dict:
     This function never invokes pip: the route passes ``deps_changed`` to
     :func:`schedule_restart`, whose detached helper installs requirements only
     after this process has exited and released imported package files.
+
+    Here and in the ZIP path, a failure's `cause` is its closed name for the opt-in
+    statistics (usage_statistics.ERROR_REASONS); `reason` is the text people read.
     """
     root = root or REPO_ROOT
     if not is_git_checkout(root):
@@ -439,9 +445,9 @@ def apply_update(root=None) -> dict:
         before = (_git(root, 'rev-parse', 'HEAD').stdout or '').strip()
         pull = _git(root, 'pull', '--ff-only', 'origin', branch)
     except FileNotFoundError:
-        return {'ok': False, 'reason': 'git is not installed / not on PATH.'}
+        return {'ok': False, 'cause': 'git_missing', 'reason': 'git is not installed / not on PATH.'}
     except subprocess.SubprocessError:
-        return {'ok': False, 'reason': 'git pull timed out.'}
+        return {'ok': False, 'cause': 'network_unavailable', 'reason': 'git pull timed out.'}
     log = ((pull.stdout or '') + (pull.stderr or '')).strip()
     if pull.returncode != 0:
         # A fast-forward is impossible. The usual cause is local edits, but it is
@@ -457,7 +463,8 @@ def apply_update(root=None) -> dict:
             # and config.json (API keys) live INSIDE this folder, ignored by git —
             # deleting it to start over destroys all of it. Point at the recovery
             # that keeps them instead, and name what is actually in the way.
-            return {'ok': False,
+            cause = log_cause([log])
+            return {'ok': False, 'cause': 'local_changes' if cause == 'unknown' else cause,
                     'reason': "Couldn't fast-forward: you have local changes, or this "
                               'checkout has diverged from the project history. Your '
                               'datasets, database and settings are NOT in git and are '
@@ -494,9 +501,10 @@ def latest_release(repo=None, timeout=6) -> dict:
         r = requests.get(f'https://api.github.com/repos/{repo}/releases/latest',
                          timeout=network_timeout(timeout), headers={'Accept': 'application/vnd.github+json'})
     except requests.RequestException:
-        return {'reason': 'offline or GitHub unreachable'}
+        return {'reason': 'offline or GitHub unreachable', 'cause': 'network_unavailable'}
     if r.status_code != 200:
-        return {'reason': f'release feed answered {r.status_code} (no public release yet?)'}
+        return {'reason': f'release feed answered {r.status_code} (no public release yet?)',
+                'cause': 'download_refused'}
     j = r.json()
     tag = (j.get('tag_name') or '').strip()
     zip_url, zip_size = None, 0
@@ -654,7 +662,7 @@ def apply_zip_update(root=None, *, release=None, on_progress=None, download=None
     from ..config import data_dir
     rel = release or latest_release()
     if rel.get('reason'):
-        return {'ok': False, 'reason': rel['reason']}
+        return {'ok': False, 'cause': rel.get('cause', 'unknown'), 'reason': rel['reason']}
     latest = rel.get('version')
     if not latest:
         return {'ok': False, 'reason': 'the latest release has no version tag to update to.'}
@@ -690,21 +698,22 @@ def apply_zip_update(root=None, *, release=None, on_progress=None, download=None
         else:
             _download_file(rel['zip_url'], zip_path, on_progress=on_bytes)
     except Exception as exc:
-        return {'ok': False, 'reason': f'download failed: {exc}'}
+        return {'ok': False, 'cause': error_cause(exc), 'reason': f'download failed: {exc}'}
     _emit('extracting')
     import zipfile
     try:
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(staging)
     except (zipfile.BadZipFile, OSError) as exc:
-        return {'ok': False, 'reason': f'the downloaded release is not a readable ZIP: {exc}'}
+        return {'ok': False, 'cause': error_cause(exc),
+                'reason': f'the downloaded release is not a readable ZIP: {exc}'}
 
     app_root = _staged_app_root(staging)
     if not (app_root / 'backend' / 'app').is_dir() or not (app_root / 'backend' / 'run.py').exists():
-        return {'ok': False,
+        return {'ok': False, 'cause': 'check_failed',
                 'reason': 'the release archive is missing backend/ — refusing to swap.'}
     if expected_version is not None and _staged_versions(app_root) != (expected_version, expected_version):
-        return {'ok': False,
+        return {'ok': False, 'cause': 'check_failed',
                 'reason': f'the release archive does not contain the signed version {expected_version} '
                           '(build_info.json and APP_VERSION must both name it). Nothing was changed.'}
     deps_changed = _requirements_changed(app_root, root)
@@ -712,7 +721,8 @@ def apply_zip_update(root=None, *, release=None, on_progress=None, download=None
         try:
             before_install()
         except Exception as exc:
-            return {'ok': False, 'reason': str(exc) or 'the update could not start installing.'}
+            return {'ok': False, 'cause': error_cause(exc),
+                    'reason': str(exc) or 'the update could not start installing.'}
 
     # Move out of any directory being replaced before the swap: after an in-app
     # restart the process CWD is backend/, and Windows refuses to move the CWD or
@@ -725,7 +735,7 @@ def apply_zip_update(root=None, *, release=None, on_progress=None, download=None
     try:
         apply_release_files(app_root, root, backup)
     except Exception as exc:
-        return {'ok': False,
+        return {'ok': False, 'cause': error_cause(exc),
                 'reason': f'installing the new files failed and was rolled back: {exc}',
                 'backup': str(backup)}
     return {'ok': True, 'changed': True, 'from': APP_VERSION, 'to': latest,
@@ -797,7 +807,7 @@ def start_zip_update(root=None, *, force_public=False) -> dict:
         return {'ok': False, 'channel': 'patreon', 'can_force': True, 'reason': PATREON_RELEASE_REASON}
     rel = latest_release()
     if rel.get('reason'):
-        return {'ok': False, 'reason': rel['reason']}
+        return {'ok': False, 'cause': rel.get('cause', 'unknown'), 'reason': rel['reason']}
     latest = rel.get('version')
     if not latest:
         return {'ok': False, 'reason': 'the latest release has no version tag to update to.'}
@@ -820,7 +830,8 @@ def start_zip_update(root=None, *, force_public=False) -> dict:
                           **{'from': APP_VERSION, 'to': latest})
     try:
         threading.Thread(target=_run_zip_update, args=(root, rel),
-                         kwargs={'leave_patreon': on_patreon}, daemon=True).start()
+                         kwargs={'leave_patreon': on_patreon, 'usage': operation_ticket()},
+                         daemon=True).start()
     except Exception as exc:
         # Reserving the lifecycle happens before starting the worker so two
         # requests cannot launch competing swaps.  If the runtime cannot start
@@ -854,14 +865,16 @@ def start_verified_zip_update(root, rel, *, download, reserve, channel=None, exp
             return {'ok': False, 'restarting': True,
                     'reason': 'A server restart is already scheduled; try again after it returns.'}
         if _zip_state.get('phase') in _ACTIVE_PHASES:
-            return {'ok': False, 'reason': 'Another update is already in progress.'}
+            return {'ok': False, 'cause': 'work_in_progress',
+                    'reason': 'Another update is already in progress.'}
         _zip_state.clear()
         _zip_state.update(phase='downloading', downloaded=0, total=rel.get('zip_size') or 0,
                           **{'from': APP_VERSION, 'to': rel['version']})
     try:
         threading.Thread(target=_run_zip_update, args=(root, rel),
                          kwargs={'download': download, 'reserve': reserve, 'channel': channel,
-                                 'expected_version': expected_version},
+                                 'expected_version': expected_version,
+                                 'usage': operation_ticket()},
                          daemon=True).start()
     except Exception as exc:
         reason = f'The update worker could not start: {exc}'
@@ -874,7 +887,7 @@ def start_verified_zip_update(root, rel, *, download, reserve, channel=None, exp
 
 
 def _run_zip_update(root, rel, *, download=None, reserve=None, channel=None,
-                    leave_patreon=False, expected_version=None) -> None:
+                    leave_patreon=False, expected_version=None, usage=None) -> None:
     """Worker body: run the update, mirror its phase into `_zip_state`, and on
     success schedule the restart. Apply failures land as phase ``error`` after
     their rollback; a later restart-scheduling failure instead records that the
@@ -883,7 +896,9 @@ def _run_zip_update(root, rel, *, download=None, reserve=None, channel=None,
     `channel`: Patreon marker written before the first file moves, as the Git
     channel moves its ref before HEAD, and restored when nothing installed.
     `leave_patreon`: a forced public release removes the marker once installed.
-    Both fail closed: a marker that cannot be restored or removed stays."""
+    Both fail closed: a marker that cannot be restored or removed stays.
+    `usage`: the request's opt-in statistics ticket. A success is reported by the next
+    start, which runs the new files; a failure, by its closed cause, here."""
     def cb(phase, done=0, total=0):
         with _zip_lock:
             _zip_state['phase'] = phase
@@ -918,6 +933,15 @@ def _run_zip_update(root, rel, *, download=None, reserve=None, channel=None,
     if gate is not None and not installed:
         gate.release()  # Same thread as reserve(): nothing was installed.
         gate = None
+    if installed:
+        defer_operation(usage, 'update')
+    elif not res.get('ok'):
+        cause = res.get('cause', 'unknown')
+        with _zip_lock:
+            phase = _zip_state.get('phase')
+        finish_operation(usage, 'settings', 'update', 'failed', reason_code(cause), cause,
+                         context=operation_context(execution='local'),
+                         stage=phase if phase in ('downloading', 'installing') else 'preparation')
     with _zip_lock:
         if res.get('ok') and res.get('changed'):
             _zip_state.update(phase='restarting', deps_changed=bool(res.get('deps_changed')))

@@ -2,10 +2,12 @@
 // plugin name or dataset identifier is never an analytics property.
 export const USAGE_FEATURES = new Set([
   'datasets', 'bank', 'training', 'studio', 'gallery',
-  'setup', 'plugins', 'settings', 'guide',
+  'setup', 'plugins', 'settings', 'guide', 'plugin_pages', 'lds_cloud',
 ])
 
-export function usageFeature(pathname) {
+// A plugin chooses the address of its pages, so only its registered routes can tell one
+// apart: `isPluginPage` answers yes or no. Which plugin it is never leaves the browser.
+export function usageFeature(pathname, isPluginPage = () => false) {
   if (typeof pathname !== 'string') return null
   const path = pathname.split(/[?#]/, 1)[0].replace(/\/$/, '')
   if (path === '/datasets') return 'datasets'
@@ -17,7 +19,8 @@ export function usageFeature(pathname) {
   if (path === '/plugins' || /^\/plugins\/[^/]+\/settings$/.test(path)) return 'plugins'
   if (path === '/settings' || /^\/settings\/[^/]+$/.test(path)) return 'settings'
   if (path === '/guide' || path === '/help' || /^\/guide\/[^/]+$/.test(path)) return 'guide'
-  return null
+  if (path === '/lds-cloud') return 'lds_cloud'
+  return isPluginPage(path) ? 'plugin_pages' : null
 }
 
 export function shouldSendUsageActivity({ enabled, trusted, visible, feature, now, lastSent }) {

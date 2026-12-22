@@ -41,7 +41,8 @@ def discard(run_token):
 def finish(run_token, returncode, *, resume_failed=False, cause=None, stage=None):
     """`cause`: the closed reason training_crash.classify read off the log, or
     None when it proved none (then training_process_failed). `stage`: the phase
-    training_crash.phase read there (else training)."""
+    training_crash.phase read there (else training; unknown for a stopped run, which
+    nothing proves had reached training)."""
     with _lock:
         receipt = _runs.pop(run_token, None)
     if receipt is None:
@@ -61,6 +62,6 @@ def finish(run_token, returncode, *, resume_failed=False, cause=None, stage=None
     if resume_failed:
         stage = 'preparation'
     elif stage not in _CRASH_STAGES:
-        stage = 'training'
+        stage = 'unknown' if was_cancelled else 'training'
     finish_operation(ticket, 'training', 'train_run', result, code, reason,
                      context=context, stage=stage)

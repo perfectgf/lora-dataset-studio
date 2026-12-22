@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify, request
 from .. import capabilities
 from .. import config as cfg
 from .. import setup_installer
-from ..services import comfyui_control
+from ..services import comfyui_control, readiness_usage
 
 bp = Blueprint('setup', __name__, url_prefix='/api/setup')
 
@@ -145,7 +145,9 @@ def aitoolkit_install_plan():
     (git clone or archive), the Python base and the exact commands, with the
     reason when it cannot run here. Read-only: nothing is downloaded or written."""
     from ..services import aitoolkit_install
-    response = jsonify(aitoolkit_install.plan(request.args.get('dest', '')))
+    plan = aitoolkit_install.plan(request.args.get('dest', ''))
+    readiness_usage.trainer_plan_seen(plan)
+    response = jsonify(plan)
     response.headers['Cache-Control'] = 'no-store'
     return response
 

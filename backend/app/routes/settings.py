@@ -371,8 +371,10 @@ def delete_secret(name):
 
 @bp.get('/capabilities')
 def get_capabilities():
-    force = bool(request.args.get('force'))
-    return jsonify(capabilities.probe(force=force))
+    from ..services import readiness_usage
+    caps = capabilities.probe(force=bool(request.args.get('force')))
+    readiness_usage.capabilities_seen(caps)
+    return jsonify(caps)
 
 
 @bp.get('/capabilities/startup')
@@ -775,6 +777,7 @@ def update_apply():
     if updater.is_docker_runtime():
         return jsonify({
             'ok': False,
+            'cause': 'managed_elsewhere',
             'reason': 'Docker installs must be updated by rebuilding the image.',
             **updater.docker_update_payload(),
         })
@@ -784,6 +787,7 @@ def update_apply():
     if updater.is_pinokio_runtime():
         return jsonify({
             'ok': False,
+            'cause': 'managed_elsewhere',
             'reason': 'Pinokio installs are updated from the launcher: '
                       'Stop, then Update, then Start.',
             **updater.pinokio_update_payload(),

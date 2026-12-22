@@ -23,6 +23,7 @@ from ..services import dataset_activity
 from ..services.dataset_storage import dataset_path, ensure_dataset_dir
 from ..services import dataset_thumbs
 from ..services import lora_test_studio as lts
+from ..services import readiness_usage
 from ..services import studio_grid_export as sge
 from ..services.face_variations import (NSFW_VARIATION_CATALOG, VARIATION_CATALOG,
                                         is_nsfw_label, select_preset,
@@ -2392,6 +2393,7 @@ def lora_test_status(dataset_id):
     pending count and persisted best_settings. family scopes the pipeline
     (ZIT/SDXL/Krea); absent means the dataset's effective default family."""
     payload = lts.studio_payload(LOCAL_USER, dataset_id, family=request.args.get('family'))
+    readiness_usage.studio_models_seen((payload or {}).get('generation_readiness'))
     return (jsonify(payload), 200) if payload else (jsonify({'error': 'not found'}), 404)
 
 

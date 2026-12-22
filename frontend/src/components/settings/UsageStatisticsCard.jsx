@@ -13,7 +13,8 @@ export default function UsageStatisticsCard() {
       <div className="space-y-3 text-sm text-content-muted">
         <p>
           If you agree, LDS shares a random installation ID, activity dates and event times, coarse feature names,
-          operation outcomes, error categories and failure stages, model families, captioning engines,
+          operation outcomes (installations and updates included), what Setup or the Studio still lacks,
+          error categories and failure stages, model families, captioning engines,
           local/cloud operation categories, LDS version, operating system and approximate durations
           with the maintainer via <strong className="font-medium text-content">PostHog Cloud EU</strong>.
         </p>

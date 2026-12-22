@@ -21,6 +21,8 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 from .. import config as cfg
 from .hooks import run_filter
 from ..services import updater
+from ..services.install_usage import error_cause
+from ..usage_statistics import record_refusal
 from .api import LDS_PLUGIN_API_MAJOR, LDS_PLUGIN_API_MINOR
 from .compatibility import IncompatiblePackage, installation_issues
 from .install import ArchiveError, file_is_safe_to_serve, inspect_plugin_zip
@@ -141,6 +143,7 @@ def prepare_plugin(plugin_id):
 
 def _change_blocker(plugin_id, *, disabling=True):
     if setup_installer.plugin_install_busy(plugin_id) or environment.running(plugin_id):
+        record_refusal('work_in_progress')
         return jsonify({'error': 'Wait for this plugin’s installation or running work to finish.'}), 409
     if not disabling:
         return None
@@ -217,7 +220,8 @@ def install_plugin():
     with state_change_lock:
         try:
             return _install_plugin_locked()
-        except (OSError, storage.StorageError, zipfile.BadZipFile):
+        except (OSError, storage.StorageError, zipfile.BadZipFile) as exc:
+            record_refusal(error_cause(exc))
             return jsonify({'error': 'Could not prepare the plugin package. Existing files and data are retained.'}), 409
 
 
@@ -238,6 +242,7 @@ def _install_plugin_locked():
         try:
             manifest, prefix = inspect_plugin_zip(tmp)
         except ArchiveError as exc:
+            record_refusal(error_cause(exc))
             return jsonify({'error': str(exc)}), 400
         registry = _registry()
         if registry is not None and manifest.id in registry.records and registry.records[manifest.id].bundled:
@@ -281,12 +286,12 @@ def _install_plugin_locked():
             storage.prepare_install(external_dir(), tmp, manifest, prefix, replacing=dest.exists(),
                                     desired_enabled=True if desired is None else bool(desired), preflight=preflight)
         except IncompatiblePackage as exc:
+            record_refusal(error_cause(exc))
             return jsonify({'error': str(exc), 'code': 'incompatible_plugin',
                             'compatibility_issues': exc.issues}), 409
-        except ArchiveError as exc:
-            return jsonify({'error': str(exc)}), 400
-        except storage.StorageError as exc:
-            return jsonify({'error': str(exc)}), 409
+        except (ArchiveError, storage.StorageError) as exc:
+            record_refusal(error_cause(exc))
+            return jsonify({'error': str(exc)}), 400 if isinstance(exc, ArchiveError) else 409
         if registry and manifest.id in registry.records:
             registry.records[manifest.id].pending_restart = True
         return jsonify({'ok': True, 'installed': manifest.summary(), 'install_dir': str(dest),

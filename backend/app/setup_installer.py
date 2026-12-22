@@ -53,7 +53,8 @@ import requests
 from . import capabilities
 from . import config as cfg
 from .utils.redact import redact_tokens, redact_user_paths
-from .services import infer_env, managed_python, plugin_tool_sources
+from .services import infer_env, install_usage, managed_python, plugin_tool_sources
+from .usage_statistics import operation_ticket
 from .version import APP_VERSION
 
 logger = logging.getLogger(__name__)
@@ -534,7 +535,12 @@ class AlreadyRunning(Exception):
 
 
 class Precondition(Exception):
-    pass
+    """An install refused before any work. `usage_reason`: its closed cause for the opt-in
+    statistics (usage_statistics.ERROR_REASONS), never the message."""
+
+    def __init__(self, message='', usage_reason='unknown'):
+        super().__init__(message)
+        self.usage_reason = usage_reason
 
 
 class Cancelled(Exception):
@@ -565,7 +571,7 @@ def _append(action, line):
         del log[:-_LOG_MAX]
 
 
-def _finish_run(action, returncode, state):
+def _finish_run(action, returncode, state, error=None):
     """Stamp a worker's final state, tolerating an entry cleared under it —
     same contract as _append, for the same orphaned-thread reason."""
     run = _runs.get(action)
@@ -573,6 +579,7 @@ def _finish_run(action, returncode, state):
         return
     run['returncode'] = returncode
     run['state'] = state
+    install_usage.finished(action, run, error)
 
 
 def _note(action, line):
@@ -936,7 +943,11 @@ def start(action, options=None) -> dict:
     # destination folder); every other action ignores it.
     from .plugins.lifecycle import state_change_lock
     with state_change_lock:
-        return _start_locked(action, options)
+        try:
+            return _start_locked(action, options)
+        except Precondition as exc:
+            install_usage.refused(action, exc)
+            raise
 
 
 def cancel(action) -> dict:
@@ -1006,13 +1017,13 @@ def _check_ollama_precondition():
     _ollama_pull_base_url()
     model = (cfg.get('ollama.vision_model') or '').strip()
     if not model:
-        raise Precondition('ollama.vision_model not configured')
+        raise Precondition('ollama.vision_model not configured', 'vision_model_missing')
     # A model whose size is known is refused here, before anything starts, when
     # it cannot fit. Network-free: this runs under the registry lock.
     from .services import ollama_control
     problem = ollama_control.pull_space_problem(model)
     if problem:
-        raise Precondition(problem)
+        raise Precondition(problem, 'low_disk_space')
 
 
 def _comfyui_root() -> str:
@@ -1021,7 +1032,8 @@ def _comfyui_root() -> str:
     multi-GB files, nor clone third-party code, under a wrong folder."""
     r = capabilities.resolve_comfyui_base(cfg.get('comfyui.base_dir') or '')
     if not r['valid']:
-        raise Precondition('point the app at a valid ComfyUI folder first (Setup, ComfyUI step)')
+        raise Precondition('point the app at a valid ComfyUI folder first (Setup, ComfyUI step)',
+                           'comfyui_folder_invalid')
     return r['resolved']
 
 
@@ -1104,7 +1116,8 @@ def _check_download_precondition(action):
         free_gb = shutil.disk_usage(probe).free / 1e9
         if free_gb < spec['min_free_gb']:
             raise Precondition(f'not enough disk space: {free_gb:.1f} GB free, '
-                               f"~{spec['min_free_gb']} GB needed for this file")
+                               f"~{spec['min_free_gb']} GB needed for this file",
+                               'low_disk_space')
     except OSError:
         pass
 
@@ -1416,7 +1429,7 @@ def _execute(action):
             _finish_run(action, 1, 'error')
         else:
             _append(action, f'error: {e}')
-            _finish_run(action, -1, 'error')
+            _finish_run(action, -1, 'error', e)
     finally:
         # Always hand the pip worker to the next queued install, even on failure — a
         # crashed install must not wedge the queue behind it.
@@ -3090,7 +3103,8 @@ def _aitoolkit_install_options(options) -> dict:
         raise Precondition('dest must be a folder path')
     checked = aitoolkit_install.plan(dest)
     if checked['state'] != 'ready':
-        raise Precondition(checked['reason'] or 'AI Toolkit cannot be installed here.')
+        raise Precondition(checked['reason'] or 'AI Toolkit cannot be installed here.',
+                           checked.get('cause', 'unknown'))
     return {'dest': checked['dest']}
 
 
@@ -3356,6 +3370,7 @@ def _start_locked(action, options=None) -> dict:
             if run and run['state'] in ('running', 'queued'):
                 raise AlreadyRunning(action)
         admitted = _aitoolkit_install_options(options)
+    ticket = operation_ticket()
     with _lock:
         run = _runs.get(action)
         if run and run['state'] in ('running', 'queued'):
@@ -3363,22 +3378,25 @@ def _start_locked(action, options=None) -> dict:
         if admitted is None:
             check_start_preconditions(action)
         _runs[action] = _new_run()
+        _runs[action]['usage'] = ticket
         if admitted is not None:
             _runs[action]['options'] = admitted
         if action == 'aitoolkit_install':
             from flask import current_app
             _runs[action]['app'] = current_app._get_current_object()
-        if _is_pip_action(action) and _pip_current is not None:
+        queued = _is_pip_action(action) and _pip_current is not None
+        if queued:
             # A pip install already owns the worker -> queue this one (FIFO, click
             # order) instead of racing it into the same environment. It starts on its
             # own when the current install finishes (see _release_pip_slot).
             _runs[action]['state'] = 'queued'
             _runs[action]['waiting_for'] = _pip_current
             _pip_queue.append(action)
-            return status(action)
-        if _is_pip_action(action):
+        elif _is_pip_action(action):
             _pip_current = action
-    threading.Thread(target=_execute, args=(action,), daemon=True).start()
+    install_usage.accepted(ticket, action)
+    if not queued:
+        threading.Thread(target=_execute, args=(action,), daemon=True).start()
     return status(action)
 
 
@@ -3424,7 +3442,7 @@ def check_start_preconditions(action):
             try:
                 comfyui_node_install.check_target()
             except comfyui_node_install.NodeInstallError as exc:
-                raise Precondition(str(exc)) from exc
+                raise Precondition(str(exc), 'comfyui_folder_invalid') from exc
 
 
 def plugin_install_busy(plugin_id) -> bool:

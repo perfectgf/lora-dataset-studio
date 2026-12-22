@@ -49,7 +49,9 @@ from ..plugins.storage import managed_path
 from ..plugins.store.client import MAX_CATALOG_BYTES, StoreError, StoreNotConfigured, StoreSession
 from ..plugins.store.patreon import (VERIFICATION_UNAVAILABLE, MembershipRequired, PatreonClient,
                                      VerificationUnavailable, access_summary, patreon_core_source)
+from ..usage_statistics import record_refusal
 from . import updater
+from .install_usage import error_cause
 
 CORE_PRODUCT = 'lds_core'
 CORE_RELEASES_TARGET = 'core-releases.json'
@@ -100,6 +102,11 @@ _CREDENTIAL_MAX_BYTES = 16384
 
 class CoreChannelError(StoreError):
     """A user-facing reason the Patreon core update stops; no file changed."""
+
+
+class LocalChanges(CoreChannelError):
+    """The checkout holds work of its own that the update would overwrite."""
+    usage_reason = 'local_changes'
 
 
 @dataclass(frozen=True)
@@ -399,9 +406,9 @@ def _update_ref(root, value):
 def _fast_forward(root, release):
     """Fast-forward only, under the idle gate. Marker before HEAD moves."""
     if _dirty(root):
-        raise CoreChannelError('Modified tracked files would be overwritten. Commit or discard them, then retry.')
+        raise LocalChanges('Modified tracked files would be overwritten. Commit or discard them, then retry.')
     if not updater._is_ancestor(root, 'HEAD', release.commit):
-        raise CoreChannelError(LOCAL_HISTORY)
+        raise LocalChanges(LOCAL_HISTORY)
     before = _head(root)
     old = updater.patreon_marker(root)
     # A marker already in HEAD's history keeps protecting the new HEAD, which
@@ -431,14 +438,14 @@ def apply_git(root, channel, *, pinokio=False):
     calling thread, which must keep it until the process exits."""
     release = channel.release
     if _dirty(root):
-        raise CoreChannelError('Modified tracked files would be overwritten. Commit or discard them, then retry.')
+        raise LocalChanges('Modified tracked files would be overwritten. Commit or discard them, then retry.')
     if _git_has_release(root, release):
         return {'ok': True, 'changed': False, 'version': release.version}, None
     # Decided before the download: a checkout ahead of the release, or with
     # work of its own, is told so instead of after fetching the bundle.
     blocker = _fast_forward_blocker(root, release, fetch=True)
     if blocker:
-        raise CoreChannelError(blocker)
+        raise LocalChanges(blocker)
     folder = managed_path(cfg.data_dir(), 'plugin-store', 'core')
     bundle = _download(release, release.bundle, channel.bundle_info,
                        destination=folder / (channel.bundle_info.hashes['sha256'] + '.bundle'))
@@ -447,7 +454,7 @@ def apply_git(root, channel, *, pinokio=False):
     finally:
         Path(bundle).unlink(missing_ok=True)
     if not updater._is_ancestor(root, 'HEAD', release.commit):
-        raise CoreChannelError(LOCAL_HISTORY)
+        raise LocalChanges(LOCAL_HISTORY)
     gate = restart.freeze_when_idle(IDLE_ACTION)
     try:
         result = _fast_forward(root, release)
@@ -492,20 +499,22 @@ def apply_response(root=None):
     """Body of ``POST /api/update/patreon/apply`` (admin and CSRF checked by the route)."""
     root = Path(root or REPO_ROOT)
 
-    def refuse(reason, code='update_refused'):
+    def refuse(reason, code='update_refused', cause='unknown'):
+        record_refusal(cause)
         # `error` is what the shared fetch client shows; `reason` matches /update/apply.
         return jsonify(ok=False, code=code, reason=reason, error=reason), 409
 
     if not _apply_lock.acquire(blocking=False):
-        return refuse('An LDS update is already being prepared.')
+        return refuse('An LDS update is already being prepared.', cause='work_in_progress')
     try:
         if updater.zip_update_in_progress():
-            return refuse('Another update is already in progress.')
+            return refuse('Another update is already in progress.', cause='work_in_progress')
         if _installed:
-            return refuse('An LDS update is already installed. Restart LDS to finish it.')
+            return refuse('An LDS update is already installed. Restart LDS to finish it.',
+                          cause='work_in_progress')
         mode = install_mode(root)
         if mode == 'docker':
-            return refuse(DOCKER_HOST_UPDATE, 'docker_limit')
+            return refuse(DOCKER_HOST_UPDATE, 'docker_limit', 'managed_elsewhere')
         channel = read_channel()
         if channel is None:
             return jsonify(ok=True, changed=False, reason='No Patreon release is published yet.')
@@ -518,7 +527,8 @@ def apply_response(root=None):
         if mode == 'zip':
             result = apply_zip(root, channel)
             if not result.get('ok'):
-                return refuse(result.get('reason') or 'The update could not start.')
+                return refuse(result.get('reason') or 'The update could not start.',
+                              cause=result.get('cause', 'unknown'))
             return jsonify(result)
         result, gate = apply_git(root, channel, pinokio=mode == 'pinokio')
         if gate is None:
@@ -543,19 +553,20 @@ def apply_response(root=None):
         response.call_on_close(gate.finished.wait)
         return response
     except restart.RestartBlocked as exc:
-        return refuse(str(exc), 'update_blocked')
+        return refuse(str(exc), 'update_blocked', 'work_in_progress')
     except MembershipRequired as exc:
         forget_status()
         return refuse(str(exc), 'patreon_required')
     except VerificationUnavailable as exc:
         return refuse(str(exc), 'verification_required')
     except updater.UpdateInProgressError:
-        return refuse('Another update is already in progress.')
+        return refuse('Another update is already in progress.', cause='work_in_progress')
     except StoreNotConfigured as exc:
         return refuse(str(exc), 'not_configured')
     except (StoreError, OSError, ValueError) as exc:
         return refuse(str(exc) if isinstance(exc, StoreError)
-                      else 'The Patreon update could not be prepared. Your files were not changed.')
+                      else 'The Patreon update could not be prepared. Your files were not changed.',
+                      cause=error_cause(exc))
     finally:
         _apply_lock.release()
 

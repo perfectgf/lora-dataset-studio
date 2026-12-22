@@ -1046,10 +1046,23 @@ cloud training, plus Studio generation after its image has been saved. Operation
 recovered after a server restart are not counted; earlier activity and missing
 context are not reconstructed.
 
+Supported outcomes also cover:
+
+- **what you install from Setup, LDS updates and plugin installations**: started,
+  completed or failed, with a general cause such as *no network* or *disk full*, and the
+  kind of component (a trainer, an image model, a plugin's tool), never its name. An
+  update or a plugin only shows its result at the next start, so LDS keeps its kind and
+  time on this computer until then;
+- **what a Setup step or the Studio still lacks**, such as ComfyUI not running or a model
+  file missing. This comes from checks LDS had already made, and only on a day you use
+  that page;
+- **how far a cancelled operation had got**, such as preparing or training.
+
 **Not collected:** images or videos, prompts, captions, dataset names or IDs,
 file names or paths, account names, tokens or API keys, log contents, key presses,
 screen recordings or complete page addresses. Plugin names and private routes
-are not sent. The browser only reports a coarse feature after a real pointer or
+are not sent: a page added by a plugin only counts as *a plugin page*. When a tool cannot
+run on this computer, the statistics say just that, not which hardware it has. The browser only reports a coarse feature after a real pointer or
 keyboard interaction in the visible app; leaving a tab open does not create
 an activity heartbeat. The action or text entered is never reported.
 

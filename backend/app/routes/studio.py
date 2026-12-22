@@ -17,6 +17,7 @@ from ..config import LOCAL_USER
 from ..gpu_window import gpu_exclusive_vision_window
 from ..services import face_dataset_service as fds
 from ..services import lora_test_studio as lts
+from ..services import readiness_usage
 # The engine-preflight misses answer the SAME actionable 409 here as in the
 # dataset lane — the body is what itemizes the missing assets and starts their
 # download. Imported rather than re-derived (routes/bank.py does the same).
@@ -199,6 +200,7 @@ def studio_base_models():
     elif kind == 'zimage':
         from ..services.trained_image_models import zimage_studio_readiness
         capabilities['generation_readiness'] = zimage_studio_readiness()
+    readiness_usage.studio_models_seen(capabilities.get('generation_readiness'))
     return jsonify({**capabilities, 'models': out, 'axes': axes,
                     'model_defaults': _base_defaults(kind, out)})
 

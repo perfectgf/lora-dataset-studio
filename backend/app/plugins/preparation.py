@@ -7,6 +7,7 @@ admission, FIFO, progress and retry rules.
 from __future__ import annotations
 
 from .. import setup_installer as installer
+from ..services import install_usage
 from . import environment, storage
 from .lifecycle import state_change_lock
 
@@ -72,6 +73,7 @@ def start(plugin_id, payload, *, registry, root):
                     if callable(preflight):
                         preflight()
                 except (installer.Precondition, ValueError) as exc:
+                    install_usage.refused(action, exc)
                     raise PreparationError(str(exc)) from exc
         statuses = {}
         for action in actions:

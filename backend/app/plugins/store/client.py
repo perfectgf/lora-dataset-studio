@@ -62,6 +62,10 @@ class StoreNotConfigured(StoreError):
     pass
 
 
+class NoCompatibleVersions(StoreError):
+    usage_reason = 'plugin_incompatible'   # Its closed name in the opt-in statistics.
+
+
 def _base_url(value):
     if not isinstance(value, str):
         raise StoreError('The store URL is invalid.')

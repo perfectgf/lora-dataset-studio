@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation } from 'react-router'
+import { matchPath, useLocation } from 'react-router'
 import { apiFetch, fetchWithCsrfRetry, getCsrfToken, putJson } from '../api/fetchClient'
+import { routes as pluginRoutes } from '../plugins/registry.js'
 import { shouldSendUsageActivity, usageFeature } from './activity.js'
 import { USAGE_POLICY_VERSION } from './policy.js'
 
 const UsageStatisticsContext = createContext(null)
 const CHANGE_KEY = 'lds:usage-statistics-changed'
+const isPluginPage = (path) => pluginRoutes().some((route) => matchPath(route.path, path))
 
 export function UsageStatisticsProvider({ children }) {
   const { pathname } = useLocation()
@@ -101,7 +103,7 @@ export function UsageStatisticsProvider({ children }) {
   }, [pause, refresh])
 
   useEffect(() => {
-    const feature = usageFeature(pathname)
+    const feature = usageFeature(pathname, isPluginPage)
     const onActivity = (event) => {
       const now = performance.now()
       if (!shouldSendUsageActivity({

@@ -509,3 +509,77 @@ def test_bank_worker_reports_caption_availability_like_the_dataset_route(configu
     assert (props['error_code'], props['error_reason']) == ('unavailable', 'caption_backend_unavailable')
     assert (props['failure_stage'], props['execution'], props['caption_backend']) == ('preparation', 'local', 'lmstudio')
     assert 'private-engine-details' not in service.path.read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('seconds,bucket', [
+    (599, '1_to_10m'), (600, '10_to_30m'), (1800, '30_to_60m'), (3600, '1_to_3h'),
+    (3 * 3600, '3_to_8h'), (8 * 3600, 'over_8h')])
+def test_a_long_operation_keeps_a_useful_duration(recorder, seconds, bucket):
+    service, _, _ = recorder
+    service.set_enabled(True)
+    service.operation(service.consent_generation(), 'training', 'train_run', 'completed', seconds=seconds)
+    assert service._state['events'][0]['properties']['duration_bucket'] == bucket
+
+
+def test_an_outbox_from_the_previous_duration_ranges_is_still_sent(recorder):
+    service, sent, now = recorder
+    service.set_enabled(True)
+    service.operation(service.consent_generation(), 'training', 'train_run', 'completed')
+    service._state['events'][0]['properties']['duration_bucket'] = 'over_10m'
+    service._save()
+    again = UsageStatistics(service.path.parent, project_token=TOKEN, start_worker=False,
+                            clock=lambda: now[0], sender=lambda payload: sent.append(payload) or True)
+    assert again.flush_once()
+    assert sent[0]['batch'][0]['properties']['duration_bucket'] == 'over_10m'
+
+
+def test_an_observed_state_needs_a_real_use_of_its_page_and_is_sent_once_a_day(recorder):
+    service, _, now = recorder
+
+    def states():
+        return [(row['properties']['result'], row['properties']['error_reason'])
+                for row in service._state['events'] if row['event'] == 'lds_action_result']
+
+    service.observe('setup', 'step_comfyui', 'blocked', 'comfyui_unreachable')
+    service.set_enabled(True)
+    service.activity('setup')
+    assert states() == []           # Seen before consent: never reported.
+    service.observe('setup', 'step_comfyui', 'blocked', 'comfyui_unreachable')
+    service.observe('setup', 'step_comfyui', 'blocked', 'comfyui_unreachable')
+    service.observe('setup', 'step_comfyui', 'ready')
+    assert states() == [('blocked', 'comfyui_unreachable'), ('ready', 'none')]
+    now[0] += 86400
+    service.observe('setup', 'step_comfyui', 'ready')
+    assert len(states()) == 2       # An open tab on another day reports nothing by itself.
+    service.activity('setup')
+    assert len(states()) == 3
+    service.observe('setup', 'step_comfyui', 'failed', 'comfyui_unreachable')
+    assert len(states()) == 3       # An observed state is never counted as a failure.
+
+
+def test_a_deferred_outcome_survives_a_restart_but_not_a_withdrawal(recorder):
+    service, _, now = recorder
+
+    def restart():
+        return UsageStatistics(service.path.parent, project_token=TOKEN, start_worker=False,
+                               clock=lambda: now[0])
+
+    service.set_enabled(True)
+    service.defer(service.consent_generation(), 'private-change')
+    service.defer('stale-consent', 'update')
+    assert service._state['deferred'] == {}
+    service.defer(service.consent_generation(), 'update')
+    now[0] += 20
+    again = restart()
+    again.settle('update', 'completed')
+    again.settle('update', 'completed')
+    assert [(row['properties']['action'], row['properties']['result'], row['properties']['duration_bucket'])
+            for row in again._state['events']] == [('update', 'completed', '10_to_60s')]
+    again.defer(again.consent_generation(), 'update')
+    again.set_enabled(False)
+    again.set_enabled(True)
+    again.settle('update', 'completed')
+    assert again._state['events'] == []
+    again.defer(again.consent_generation(), 'update')
+    now[0] += MAX_AGE + 1
+    assert restart()._state['deferred'] == {}

@@ -9,8 +9,9 @@ from .. import capabilities
 from ..gpu_window import GpuBusyError
 from ..job_queue import (ComfyUIRecoveryRequired, auto_resolve_comfyui_barrier,
                          require_comfyui_enqueue_ready)
+from ..services import readiness_usage
 from ..services.vision_ollama import LocalOllamaFenceError
-from ..usage_statistics import record_operation_error
+from ..usage_statistics import record_operation_error, record_refusal
 from ..operation_errors import LocalLlmUnavailable
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,7 @@ def _require_comfyui(*, force=False):
         # the user to re-check a URL that was correct. capabilities publishes WHICH
         # it is; the wording lives there so this 409 and the engine cards agree.
         slow = comfy.get('status') == 'slow'
+        record_refusal(readiness_usage.comfyui_reason(comfy.get('status')))
         return jsonify({'error': ('ComfyUI is answering too slowly' if slow
                                   else 'ComfyUI is not reachable'),
                         'hint': comfy.get('hint') or 'Check the URL in Settings'}), 409
@@ -166,6 +168,7 @@ def _require_no_stalled_comfyui():
                 return None
             except ComfyUIRecoveryRequired as retried:
                 e = retried  # another barrier appeared meanwhile: still refuse
+        record_refusal('comfyui_restart_needed')
         return jsonify({
             'ok': False,
             'code': 'comfyui_recovery_required',
@@ -227,6 +230,8 @@ def _studio_missing_response(e):
     Shared by the per-dataset run and the comparison run."""
     fam = _STUDIO_FAMILY_LABELS.get(e.family, e.family)
     invalid = getattr(e, 'invalid_files', None) or []
+    record_refusal(readiness_usage.missing_reason(
+        files=e.missing_files, invalid=invalid, nodes=e.missing_nodes), model_family=e.family)
     files = _krea_setup_files(e.missing_files) if e.family == 'krea' else e.missing_files
     msg = f"The {fam} test pipeline can't run. "
     if files:

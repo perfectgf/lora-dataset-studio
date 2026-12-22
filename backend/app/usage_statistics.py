@@ -29,14 +29,29 @@ MAX_ATTEMPTS = 5
 FEATURES = frozenset({
     'datasets', 'bank', 'training', 'studio', 'gallery', 'setup',
     'plugins', 'settings', 'guide',
+    # Any page a plugin adds, and the LDS Cloud page. Which plugin is never sent.
+    'plugin_pages', 'lds_cloud',
+})
+# The five steps the Setup page shows, and what kind of component an installation
+# puts in place: never which plugin or which file.
+SETUP_STEPS = frozenset({'step_images', 'step_comfyui', 'step_vision', 'step_quality',
+                         'step_trainer'})
+SETUP_INSTALLS = frozenset({
+    'install_trainer', 'install_vision_engine', 'install_vision_model',
+    'install_quality_tools', 'install_image_model', 'install_comfyui_nodes',
+    'install_plugin_tool',
 })
 ACTIONS = frozenset({
     'create', 'import', 'caption', 'export', 'generate', 'train',
     'scan', 'faces', 'score', 'framing', 'watermark', 'promote', 'setup',
     'semantic_index', 'semantic_dedup', 'text', 'angles', 'medium', 'pipeline',
     'train_start', 'train_resume', 'train_enqueue', 'train_run',
-})
-RESULTS = frozenset({'completed', 'accepted', 'partial', 'failed', 'cancelled'})
+    'install', 'update', 'comfyui', 'models',
+}) | SETUP_STEPS | SETUP_INSTALLS
+# The last three are a state a page showed, not the outcome of an operation: kept
+# apart so that an optional tool nobody installed never counts as a failure.
+STATES = frozenset({'ready', 'blocked', 'skipped'})
+RESULTS = frozenset({'completed', 'accepted', 'partial', 'failed', 'cancelled'}) | STATES
 ERRORS = frozenset({
     'none', 'invalid_input', 'not_found', 'busy', 'unavailable',
     'out_of_memory', 'timeout', 'dependency_missing', 'operation_failed',
@@ -94,6 +109,42 @@ CAPTION_FAILURE_REASONS = frozenset({
 })
 _CAPTION_PREPARATION_REASONS = frozenset({
     'vision_engine_missing', 'vision_engine_stopped', 'vision_model_missing'})
+# What was missing before any work: on a Setup step, when the Studio opens or when it
+# turns a launch away. Read from states LDS already holds (services/readiness_usage.py).
+READINESS_REASONS = frozenset({
+    'comfyui_not_configured', 'comfyui_folder_invalid', 'comfyui_unreachable',
+    'comfyui_slow', 'comfyui_restart_needed', 'comfyui_nodes_missing',
+    'image_model_missing', 'image_model_damaged', 'image_model_setting_invalid',
+    'image_engine_missing', 'quality_tools_missing',
+})
+# Why an installation started from Setup, an LDS update or a plugin change stopped
+# (services/install_usage.py). A full disk is 'low_disk_space', as for training.
+CHANGE_FAILURE_REASONS = frozenset({
+    'network_unavailable', 'access_denied', 'download_refused', 'file_locked',
+    'package_unavailable', 'python_missing', 'git_missing', 'check_failed',
+    'manual_steps_needed', 'local_changes', 'work_in_progress', 'managed_elsewhere',
+    'machine_unsupported', 'install_folder_unusable', 'plugin_incompatible',
+    'plugin_start_failed',
+})
+_DOWNLOAD_REASONS = frozenset({'network_unavailable', 'access_denied', 'download_refused'})
+_REFUSED_CHANGES = frozenset({
+    'git_missing', 'local_changes', 'work_in_progress', 'managed_elsewhere',
+    'machine_unsupported', 'plugin_incompatible'})
+# The error code each of these reports under; any other cause is a plain conflict
+# with the state of this installation.
+_REASON_CODES = {
+    'comfyui_not_configured': 'dependency_missing', 'comfyui_unreachable': 'unavailable',
+    'comfyui_slow': 'timeout', 'image_model_missing': 'dependency_missing',
+    'comfyui_nodes_missing': 'dependency_missing', 'image_engine_missing': 'dependency_missing',
+    'quality_tools_missing': 'dependency_missing', 'vision_engine_missing': 'dependency_missing',
+    'vision_model_missing': 'dependency_missing', 'vision_engine_stopped': 'unavailable',
+    'training_toolkit_missing': 'dependency_missing', 'network_unavailable': 'unavailable',
+    'access_denied': 'unavailable', 'download_refused': 'unavailable',
+    'package_unavailable': 'dependency_missing', 'python_missing': 'dependency_missing',
+    'git_missing': 'dependency_missing', 'check_failed': 'operation_failed',
+    'plugin_start_failed': 'operation_failed', 'work_in_progress': 'busy',
+    'install_folder_unusable': 'invalid_input', 'unknown': 'operation_failed',
+}
 ERROR_REASONS = frozenset({
     'none', 'unknown', 'training_already_running', 'caption_backend_unavailable',
     'gpu_busy', 'dataset_busy', 'bank_busy', 'ollama_fence_blocked',
@@ -101,16 +152,18 @@ ERROR_REASONS = frozenset({
     'bank_image_limit', 'training_process_failed', 'training_resume_failed',
     'studio_generation_failed', 'studio_result_save_failed', 'cloud_training_failed',
 }) | (IMPORT_REFUSAL_REASONS | STUDIO_FAILURE_REASONS | CLOUD_FAILURE_REASONS
-      | TRAINING_REFUSAL_REASONS | TRAINING_CRASH_REASONS | CAPTION_FAILURE_REASONS)
+      | TRAINING_REFUSAL_REASONS | TRAINING_CRASH_REASONS | CAPTION_FAILURE_REASONS
+      | READINESS_REASONS | CHANGE_FAILURE_REASONS)
 CONTEXT_VALUES = {
     'execution': frozenset({'local', 'cloud', 'unknown'}),
     'model_family': frozenset({'zimage', 'krea', 'flux2klein', 'sdxl', 'flux',
-                               'anima', 'qwenimage21', 'moss', 'ltx', 'unknown'}),
+                               'anima', 'qwenimage21', 'moss', 'ideogram46', 'ltx',
+                               'unknown'}),
     'caption_backend': frozenset({'ollama', 'lmstudio', 'unknown'}),
 }
 FAILURE_STAGES = frozenset({'none', 'unknown', 'validation', 'queued', 'preparation',
                           'provisioning', 'uploading', 'generation', 'training',
-                          'downloading', 'saving', 'terminating'})
+                          'downloading', 'installing', 'saving', 'terminating'})
 
 
 def operation_context(*, execution=None, model_family=None, caption_backend=None):
@@ -139,10 +192,29 @@ def failure_stage(error_code, error_reason):
         return 'validation'
     if error_reason in IMPORT_REFUSAL_REASONS:
         return 'validation'
+    if error_reason in _DOWNLOAD_REASONS:
+        return 'downloading'
+    if error_reason in READINESS_REASONS or error_reason in _REFUSED_CHANGES:
+        return 'validation'
+    if error_reason in CHANGE_FAILURE_REASONS:
+        return 'preparation'
     if error_code in {'invalid_input', 'not_found', 'busy', 'conflict'}:
         return 'validation'
     return 'unknown'
-DURATIONS = ('under_1s', '1_to_10s', '10_to_60s', '1_to_10m', 'over_10m')
+
+
+def reason_code(reason):
+    return _REASON_CODES.get(reason, 'conflict')
+
+
+_DURATION_LIMITS = (1, 10, 60, 600, 1800, 3600, 3 * 3600, 8 * 3600)
+DURATIONS = ('under_1s', '1_to_10s', '10_to_60s', '1_to_10m', '10_to_30m', '30_to_60m',
+             '1_to_3h', '3_to_8h', 'over_8h')
+# Still valid in an outbox written before the ranges above ten minutes were split.
+_LEGACY_DURATIONS = ('over_10m',)
+# Accepted changes whose outcome only the next start of LDS knows.
+DEFERRED = {'update': ('settings', 'update'), 'plugin_install': ('plugins', 'install'),
+            'plugin_update': ('plugins', 'update')}
 EVENTS = frozenset({'lds_active_day', 'lds_feature_used', 'lds_action_result'})
 
 
@@ -164,7 +236,8 @@ def _uuid(value):
 def _empty():
     return {'choice': None, 'installation_id': None, 'generation': None,
             'binding': None, 'events': [], 'active_day': None,
-            'first_active_day': None, 'feature_days': {}, 'last_sent_at': None}
+            'first_active_day': None, 'feature_days': {}, 'deferred': {},
+            'last_sent_at': None}
 
 
 def _valid_row(row):
@@ -202,7 +275,8 @@ def _valid_row(row):
             and ('error_reason' not in props or props['error_reason'] in ERROR_REASONS)
             and all(key not in props or props[key] in values for key, values in CONTEXT_VALUES.items())
             and ('failure_stage' not in props or props['failure_stage'] in FAILURE_STAGES)
-            and ('duration_bucket' not in props or props['duration_bucket'] in DURATIONS))
+            and ('duration_bucket' not in props
+                 or props['duration_bucket'] in (*DURATIONS, *_LEGACY_DURATIONS)))
 
 
 def _post_batch(payload):
@@ -234,6 +308,7 @@ class UsageStatistics:
         self._lock = threading.RLock()
         self._send_lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread = None
         self._automatic = start_worker
         self._sender = sender or _post_batch
@@ -241,6 +316,10 @@ class UsageStatistics:
         self._state = _empty()
         self._next_send = 0
         self._failures = 0
+        # States pages showed, in memory only: waiting for a real interaction with
+        # their page, then already reported on this UTC day.
+        self._observed = {}
+        self._reported = (None, set())
         self._context = {
             'schema_version': POLICY_VERSION,
             '$process_person_profile': False,
@@ -278,6 +357,11 @@ class UsageStatistics:
                 self._state['feature_days'] = {
                     feature: today for feature in FEATURES
                     if isinstance(days, dict) and days.get(feature) == today}
+                deferred = saved.get('deferred')
+                self._state['deferred'] = {
+                    name: deferred[name] for name in DEFERRED
+                    if isinstance(deferred, dict) and type(deferred.get(name)) in (int, float)
+                    and now - MAX_AGE < deferred[name] <= now}
                 last = saved.get('last_sent_at')
                 if isinstance(last, str) and re.fullmatch(r'[0-9T:+.\-]{20,40}', last):
                     self._state['last_sent_at'] = last
@@ -330,6 +414,8 @@ class UsageStatistics:
                 raise
             self._next_send = 0
             self._failures = 0
+            self._observed.clear()
+            self._reported = (None, set())
         if enabled:
             self._ensure_worker()
         return self.status()
@@ -364,8 +450,60 @@ class UsageStatistics:
         with self._lock:
             if not self.enabled or feature not in FEATURES:
                 return
-            self._activity(feature, self._clock())
+            now = self._clock()
+            self._activity(feature, now)
             self._save()
+            self._report_observed(feature, now)
+
+    def observe(self, feature, action, result, error_reason='none', *, context=None):
+        """A state a page showed: a Setup step, whether the Studio can generate.
+
+        Reported once per UTC day and outcome, and only once that page has seen a
+        real interaction that day: an open tab still reports nothing by itself."""
+        with self._lock:
+            if not self.enabled or result not in STATES:
+                return
+            now = self._clock()
+            self._observed[(feature, action)] = (_day(now), result, error_reason, context)
+            self._report_observed(feature, now)
+
+    def _report_observed(self, feature, now):
+        today = _day(now)
+        if self._state['feature_days'].get(feature) != today:
+            return
+        if self._reported[0] != today:
+            self._reported = (today, set())
+        for key in [key for key in self._observed if key[0] == feature]:
+            day, result, reason, context = self._observed.pop(key)
+            mark = (*key, result, reason, (context or {}).get('model_family'))
+            if day != today or mark in self._reported[1]:
+                continue
+            self._reported[1].add(mark)
+            self.operation(self._state['generation'], *key, result,
+                           context=context or operation_context(execution='local'),
+                           error_code='none' if reason == 'none' else reason_code(reason),
+                           error_reason=reason)
+
+    def defer(self, generation, name):
+        """A change is in place and LDS must restart to run it. The mark is kept with
+        the consent it was made under: withdrawing erases both."""
+        with self._lock:
+            if (self.enabled and generation is not None and name in DEFERRED
+                    and generation == self._state['generation']):
+                self._state['deferred'][name] = self._clock()
+                self._save()
+
+    def settle(self, name, result, error_reason='none'):
+        """Report a deferred change, once, when LDS starts again."""
+        with self._lock:
+            since = self._state['deferred'].pop(name, None) if self.enabled else None
+            if since is not None:
+                self.operation(self._state['generation'], *DEFERRED[name], result,
+                               seconds=max(0, self._clock() - since),
+                               context=operation_context(execution='local'),
+                               error_code='none' if error_reason == 'none' else reason_code(error_reason),
+                               error_reason=error_reason,
+                               stage='preparation' if result == 'failed' else None)
 
     def operation(self, generation, feature, action, result, *, seconds=0,
                   error_code='none', error_reason='none', context=None, stage=None):
@@ -374,7 +512,11 @@ class UsageStatistics:
                 or any(not isinstance(value, str) or value not in CONTEXT_VALUES[key]
                        for key, value in context.items())):
             return
-        stage = (stage or failure_stage(error_code, error_reason)) if result in {'failed', 'partial'} else 'none'
+        if result in {'failed', 'partial'}:
+            stage = stage or failure_stage(error_code, error_reason)
+        elif result != 'cancelled':
+            stage = None
+        stage = stage or 'none'
         if not isinstance(stage, str) or stage not in FAILURE_STAGES:
             return
         with self._lock:
@@ -384,7 +526,7 @@ class UsageStatistics:
                     or result not in RESULTS or error_code not in ERRORS
                     or error_reason not in ERROR_REASONS):
                 return
-            bucket = DURATIONS[sum(seconds >= threshold for threshold in (1, 10, 60, 600))]
+            bucket = DURATIONS[sum(seconds >= limit for limit in _DURATION_LIMITS)]
             self._queue('lds_action_result', {
                 'feature': feature, 'action': action, 'result': result,
                 'error_code': error_code, 'error_reason': error_reason,
@@ -400,8 +542,20 @@ class UsageStatistics:
                                                 name='lds-usage-statistics')
                 self._thread.start()
 
+    def send_soon(self):
+        """This process is about to exit for an update. If the new version never
+        starts, only what was already sent can tell."""
+        with self._lock:
+            if not self._failures:
+                self._next_send = 0
+        self._wake.set()
+
     def _run(self):
-        while not self._stop.wait(60):
+        while True:
+            self._wake.wait(60)
+            if self._stop.is_set():
+                return
+            self._wake.clear()
             try:
                 self.flush_once()
             except Exception:
@@ -410,6 +564,7 @@ class UsageStatistics:
 
     def close(self):
         self._stop.set()
+        self._wake.set()
 
     def flush_once(self):
         with self._send_lock:
@@ -469,6 +624,8 @@ def install(app):
         app.config['LDS_DATA_DIR'], project_token=token,
         environment=os.environ.get('LDS_USAGE_ENVIRONMENT', 'production'),
         start_worker=not app.config.get('TESTING'))
+    # The files of an accepted update were in place: LDS started again on them.
+    settle_operation(app, 'update', 'completed')
     from .usage_statistics_hooks import install_hooks
     install_hooks(app)
     from .usage_lifecycle import install as install_lifecycle
@@ -480,18 +637,45 @@ def current():
     return current_app.extensions.get('lds_usage_statistics') if has_app_context() else None
 
 
-def begin_operation(feature):
-    """Capture consent at START: an opt-in never uploads older work."""
+def operation_ticket():
+    """Consent captured now, without counting a day of activity: for an installation,
+    an update or a refusal, which the page the person is on already accounts for."""
     try:
         service = current()
-        if service is not None:
-            generation = service.consent_generation()
-            if generation:
-                service.activity(feature)
-                return (service, generation, time.monotonic())
+        generation = service.consent_generation() if service is not None else None
+        return (service, generation, time.monotonic()) if generation else None
+    except Exception:
+        return None
+
+
+def begin_operation(feature):
+    """Capture consent at START: an opt-in never uploads older work."""
+    ticket = operation_ticket()
+    if ticket is not None:
+        try:
+            ticket[0].activity(feature)
+        except Exception:
+            return None
+    return ticket
+
+
+def defer_operation(ticket, name):
+    """The change is in place; its outcome is known at the next start (DEFERRED)."""
+    if ticket is None:
+        return
+    try:
+        service, generation, _started = ticket
+        service.defer(generation, name)
+        service.send_soon()
     except Exception:
         pass
-    return None
+
+
+def settle_operation(app, name, result, error_reason='none'):
+    try:
+        app.extensions['lds_usage_statistics'].settle(name, result, error_reason)
+    except Exception:
+        pass
 
 
 def error_categories(exc):
@@ -510,6 +694,15 @@ def record_operation_error(exc):
     from flask import g, has_request_context
     if has_request_context():
         g.lds_usage_error = error_categories(exc)
+
+
+def record_refusal(reason, *, model_family=None):
+    """The closed reason this request is turned away for; an unnamed one changes nothing."""
+    from flask import g, has_request_context
+    if reason in ERROR_REASONS - {'none', 'unknown'} and has_request_context():
+        g.lds_usage_error = (reason_code(reason), reason)
+        if model_family:
+            g.lds_usage_context = operation_context(execution='local', model_family=model_family)
 
 
 def finish_operation(ticket, feature, action, result, error_code='none', error_reason='none', *,

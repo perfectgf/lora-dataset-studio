@@ -26,6 +26,7 @@ MAX_MANIFEST_BYTES = 64 * 1024
 
 class ArchiveError(ValueError):
     """The archive is not a plugin, or not one we would extract."""
+    usage_reason = 'check_failed'   # Its closed name in the opt-in statistics.
 
 
 def _entry_relpath(name: str) -> str:

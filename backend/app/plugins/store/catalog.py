@@ -13,7 +13,7 @@ from packaging.version import Version
 from ..compatibility import host_issues
 from ..manifest import ManifestNeedsNewerApp, parse_manifest
 from ..ownership import conflict
-from .client import StoreError
+from .client import NoCompatibleVersions, StoreError
 from .media_contract import parse_presentation
 
 log = logging.getLogger(__name__)
@@ -243,8 +243,9 @@ def resolve(catalog, requested, installed, *, version=None, active=None, enable_
 
     solution = visit({}, roots + sorted((set(installed) | active) - set(roots)))
     if solution is None:
-        raise StoreError('No compatible set of plugin versions satisfies the installed plugins, their ownership and this app. '
-                         'Update or remove an older combined product if it reserves this feature, even when disabled.')
+        raise NoCompatibleVersions(
+            'No compatible set of plugin versions satisfies the installed plugins, their ownership and this app. '
+            'Update or remove an older combined product if it reserves this feature, even when disabled.')
     # A real cycle is rejected separately, even if an already chosen candidate
     # made the search terminate. Sort dependencies before their dependents.
     enabled = enabled_ids(solution)

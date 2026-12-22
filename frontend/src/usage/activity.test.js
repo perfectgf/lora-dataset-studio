@@ -12,9 +12,17 @@ test('only coarse core features are returned; identifiers and search never leave
   assert.equal(usageFeature('/bank'), 'bank')
   assert.equal(usageFeature('/gallery'), 'gallery')
   assert.equal(usageFeature('/setup'), 'setup')
+  assert.equal(usageFeature('/lds-cloud'), 'lds_cloud')
   for (const path of ['/unregistered-plugin/example', '/bankish', '/dataset/studio/a/b', undefined]) {
     assert.equal(usageFeature(path), null)
   }
+})
+
+test('a plugin page is only ever "a plugin page", and never hides a core one', () => {
+  const isPluginPage = (path) => path.startsWith('/private-plugin') || path === '/bank'
+  assert.equal(usageFeature('/private-plugin/private-item?x=private', isPluginPage), 'plugin_pages')
+  assert.equal(usageFeature('/bank', isPluginPage), 'bank')
+  assert.equal(usageFeature('/other', isPluginPage), null)
 })
 
 test('an activity requires consent, an actual interaction and a visible document', () => {

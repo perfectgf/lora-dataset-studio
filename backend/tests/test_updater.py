@@ -231,6 +231,7 @@ def test_apply_pull_failure_is_reported_not_raised(monkeypatch):
     assert r['ok'] is False and 'log' in r
     reason = r['reason'].lower()
     assert 'fast-forward' in reason and 'local changes' in reason
+    assert r['cause'] == 'local_changes'
     # It must NEVER suggest re-cloning: by default the user's datasets, database
     # and config.json (API keys) live inside this very folder, ignored by git, so
     # "start over with a fresh clone" reads as "delete all your work".

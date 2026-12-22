@@ -2,6 +2,8 @@
 from flask import Blueprint, Response, jsonify, request
 from packaging.version import InvalidVersion, Version
 
+from ...services.install_usage import error_cause
+from ...usage_statistics import record_refusal
 from ...version import APP_VERSION
 from ..admin import is_admin
 from ..lifecycle import state_change_lock
@@ -118,4 +120,5 @@ def install():
             result['restart'] = restart_payload()
             return jsonify(result)
     except (StoreError, OSError, ValueError) as exc:
+        record_refusal(error_cause(exc))
         return jsonify({'error': str(exc) if isinstance(exc, StoreError) else 'No package set could be prepared; existing files are retained.'}), 409

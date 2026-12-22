@@ -56,6 +56,8 @@ def host_issues(manifest, *, dependencies=None):
 
 
 class IncompatiblePackage(ValueError):
+    usage_reason = 'plugin_incompatible'   # Its closed name in the opt-in statistics.
+
     def __init__(self, issues):
         self.issues = issues
         super().__init__('This plugin cannot be installed in the current app configuration.')

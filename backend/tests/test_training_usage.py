@@ -41,6 +41,14 @@ def test_terminal_outcome_once_without_run_identity(receipt, rc, cancelled, resu
         assert 'test-run' not in receipt.path.read_text(encoding='utf-8')
 
 
+@pytest.mark.parametrize('stage,reported', [('preparation', 'preparation'), ('training', 'training'),
+                                            (None, 'unknown')])
+def test_a_stopped_training_says_how_far_it_got(receipt, stage, reported):
+    training_usage.cancelled('test-run')
+    training_usage.finish('test-run', 1, stage=stage)
+    assert receipt._state['events'][0]['properties']['failure_stage'] == reported
+
+
 def test_reconsent_does_not_attribute_an_old_training_to_a_new_identity(receipt):
     receipt.set_enabled(False)
     receipt.set_enabled(True)

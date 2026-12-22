@@ -28,7 +28,7 @@ _SELF_GATED = ('/api/plugins/apply', '/api/update/patreon/apply')
 
 
 class RestartBlocked(RuntimeError):
-    pass
+    usage_reason = 'work_in_progress'   # Its closed name in the opt-in statistics.
 
 
 class _Gate:

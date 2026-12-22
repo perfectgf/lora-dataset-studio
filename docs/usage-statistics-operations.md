@@ -45,8 +45,8 @@ usable without the analytics service.
 | Event | Meaning | Specific properties |
 |---|---|---|
 | `lds_active_day` | One UTC day with a trusted visible browser interaction or a selected user operation | None |
-| `lds_feature_used` | First interaction with a coarse core feature that UTC day | `feature` |
-| `lds_action_result` | Outcome of an explicitly instrumented request, bank worker, training run or Studio result | `feature`, `action`, `result`, `error_code`, `error_reason`, `duration_bucket`, `failure_stage`, `execution`, `model_family`, `caption_backend` |
+| `lds_feature_used` | First interaction with a coarse feature that UTC day | `feature` |
+| `lds_action_result` | Outcome of an explicitly instrumented request, bank worker, training run, Studio result, Setup installation, LDS update or plugin change; or a state Setup or the Studio showed | `feature`, `action`, `result`, `error_code`, `error_reason`, `duration_bucket`, `failure_stage`, `execution`, `model_family`, `caption_backend` |
 
 Common properties: `app_version`, `os` (windows/linux/macos/other),
 `environment` (`production` by default, or `test` for isolated checks),
@@ -56,7 +56,8 @@ The random installation UUID is `distinct_id`. Each event also has its own
 stable UUID for transport retries and a UTC timestamp. No names, addresses,
 hardware fingerprints, URLs, dataset/job IDs or user-entered text are sent.
 
-`result` is `accepted`, `completed`, `partial`, `failed` or `cancelled`.
+`result` is `accepted`, `completed`, `partial`, `failed` or `cancelled`, or, for a state
+a page showed, `ready`, `blocked` or `skipped` (see *What Setup and the Studio lack*).
 **Accepted is not completed.** Local training requests distinguish `train_start`,
 `train_resume` and `train_enqueue`; older builds used the shared action `train`.
 A refused training request is failed at the `validation` stage, with
@@ -99,7 +100,9 @@ a Windows crash code with no error written). `training_process_failed` stays
 when the log proves none, which is what older builds reported for every failed
 run. Its failure stage is the last phase the log shows before the error
 (downloading, preparation, generation or training); older builds always said
-training. The consent generation is captured before
+training. A stopped run carries the phase it had reached in the same way (`unknown`
+when its log shows none), as a cancelled cloud run or Studio cell carries its last
+observed stage; older builds reported `none` for every one of them. The consent generation is captured before
 launch, so withdrawing and re-enabling sharing cannot attribute an old run to a
 new identity. No run IDs, exit messages or logs are sent. A server restart loses
 its in-memory watcher: recovered runs do not report a final outcome.
@@ -172,21 +175,80 @@ compatible; the statistics use typed refusals rather than matching free text.
 
 Policy/schema version 2 requires a fresh opt-in for previously enabled installs;
 saved refusals remain disabled. `failure_stage` is a closed phase category, such
-as preparation, uploading, training, generation or saving, and is `none` for
-non-failure results. It describes the last observed phase, not a proven root cause.
+as preparation, uploading, training, generation, installing or saving, and is `none`
+for a result that is neither a failure nor a cancellation. It describes the last observed phase, not a proven root cause.
 `execution` is local/cloud/unknown. `model_family` accepts only known family keys,
 never a checkpoint name. `caption_backend` is ollama/lmstudio/unknown. Every
 category is validated again at send time; missing or unrecognized context stays
 unknown. No exception text, request body, engine URL or model path is transmitted.
 
 Features cover the core datasets, bank, training, studio, gallery, setup,
-plugins/settings and guide surfaces. A feature interaction does not prove a
-successful operation. Arbitrary and private plugin routes/names are not captured;
-the generic Plugins settings surface is only reported as `plugins`. The complete
+plugins/settings, guide and LDS Cloud (`lds_cloud`) surfaces. A feature interaction
+does not prove a successful operation. Any page an enabled plugin adds is reported as
+`plugin_pages`: the browser compares its address with the routes plugins registered and
+sends only that name. Plugin routes and names are not captured; the generic Plugins
+settings surface is only reported as `plugins`. The complete
 request allowlist is `backend/app/usage_statistics_hooks.py`; committed Studio
 and cloud state observation is in `backend/app/usage_lifecycle.py`. Its timestamps
 measure request/worker duration, not GPU-only execution. Export completion means
 the archive was built, not proof that the browser saved it.
+
+Durations above ten minutes are `10_to_30m`, `30_to_60m`, `1_to_3h`, `3_to_8h` and
+`over_8h`; older builds reported all of them as `over_10m`.
+
+### What Setup and the Studio lack
+
+These are states, not failures: `ready`, `blocked` with a cause, or `skipped` when the
+person chose to continue without the tool. They are read off answers LDS already gave to
+a page (`backend/app/services/readiness_usage.py`), without any extra check, and
+reported once per UTC day and outcome, only once that page has seen a real interaction
+that day. They are kept in memory until then, never in the outbox.
+
+| Feature and action | From | Causes |
+|---|---|---|
+| `setup` `step_images` | capabilities | `image_engine_missing` |
+| `setup` `step_comfyui` | capabilities | `comfyui_not_configured`, `comfyui_unreachable`, `comfyui_slow`, `comfyui_folder_invalid`, `image_model_missing`, `image_model_damaged`, `comfyui_nodes_missing` |
+| `setup` `step_vision` | capabilities | `vision_engine_missing`, `vision_engine_stopped`, `vision_model_missing` |
+| `setup` `step_quality` | capabilities | `quality_tools_missing` |
+| `setup` `step_trainer` | capabilities | `training_toolkit_missing`, `training_toolkit_python` |
+| `setup` `install_trainer` | the AI Toolkit dry run | `machine_unsupported`, `low_disk_space`, `python_missing`, `install_folder_unusable`, `work_in_progress` |
+| `studio` `comfyui` | capabilities | `comfyui_not_configured`, `comfyui_unreachable`, `comfyui_slow` |
+| `studio` `models` | the model check of the Studio page, with its `model_family` | `image_model_missing`, `image_model_damaged`, `image_model_setting_invalid`, `comfyui_nodes_missing` |
+
+SDXL and Krea publish no model check before a launch, so they report no `studio` `models`.
+`machine_unsupported` covers Docker, macOS, Windows on ARM and an absent, too old or
+unsupported GPU driver alike: which one it was is not sent.
+
+The Studio keeps its Generate button off while model files are missing, so `models` is
+the only trace of that block. A launch LDS turns away is one `studio` `generate` failed
+at the `validation` stage, with one of the causes above, `comfyui_restart_needed` or
+`gpu_busy`. An accepted launch is not reported by itself: each of its images is.
+
+### Installations, updates and plugin changes
+
+A Setup installation is `accepted`, then `completed`, `failed` or `cancelled`, as the kind
+of component it installs: `install_trainer`, `install_vision_engine`,
+`install_vision_model`, `install_quality_tools`, `install_image_model`,
+`install_comfyui_nodes` or `install_plugin_tool`. One refused before any work is failed at
+the `validation` stage. An accepted installation without an outcome was interrupted by a
+stopped server.
+
+`settings` `update`, `plugins` `install` and `plugins` `update` are accepted when the
+new files are ready, or being downloaded for a packaged LDS; their outcome is the next
+start. A completed update means LDS started again, a completed plugin change that
+plugins loaded with it, `plugin_start_failed` that its trial start was rolled back. An
+accepted update that no completed or failed one follows points at a version that did not start.
+Finding nothing newer, reading a package before confirming it, and updating through git,
+Pinokio or Docker outside LDS are not reported.
+
+A failure names one closed cause: `network_unavailable`, `access_denied` (401 or 403),
+`download_refused`, `low_disk_space`, `file_locked`, `package_unavailable` (pip found or
+built no suitable package), `python_missing`, `git_missing`, `check_failed` (what arrived
+did not pass its check), `manual_steps_needed`, `local_changes`, `work_in_progress`,
+`managed_elsewhere` (Docker or Pinokio), `machine_unsupported`, `install_folder_unusable`
+or `plugin_incompatible`. It comes from the exception's type and codes, or from fixed
+patterns in the end of the install log (`backend/app/services/install_usage.py`): no line
+of a log, package, plugin, file or address is sent. Anything else stays `unknown`.
 
 ## Dashboard definition
 
@@ -213,6 +275,16 @@ Every insight must filter `environment = production` to exclude synthetic checks
 7. **Operation durations**: counts by feature, action, outcome and duration bucket.
    Keep accepted request durations separate from terminal worker/run durations;
    these are approximate request/run times, not GPU-only timings.
+8. **Where Setup stops**: unique installations by `setup` `step_*` action and
+   `error_reason`, taking the last state of each installation: an earlier `blocked` that
+   became `ready` is progress.
+9. **What blocks the Studio**: unique installations with `studio` `comfyui`, `models` or
+   failed `generate`, by `error_reason` and `model_family`.
+10. **Stopped trainings**: cancelled `train_run` by `failure_stage` and `duration_bucket`.
+11. **Installations and updates**: accepted, completed and failed `install_*`, `install`
+    and `update`, by `error_reason` and `app_version`.
+
+Never count `ready`, `blocked` or `skipped` in a failure or success rate.
 
 The service sends no historical local activity at opt-in. Background polls or an
 idle open server do not create active days. A later opt-out and opt-in generates
@@ -223,11 +295,14 @@ a fresh identity, so it starts a new cohort.
 The outbox and preferences live in `data/usage-statistics.json` (under the
 configured `LDS_DATA_DIR`). Writes atomically replace the file. The outbox is
 limited to 500 events, seven days, five attempts per event and 50 events per batch.
-The daemon wakes every minute and uses bounded exponential backoff, a three-second
+The daemon wakes every minute, or at once when an update is about to restart LDS, and uses bounded exponential backoff, a three-second
 connect timeout and five-second read timeout. No HTTPS is performed by business
 operations. A failing collector cannot block imports, captions or rendering.
 
-Turning sharing off clears the identifier, pending events and dedupe history.
+The same file keeps, for at most seven days, the kind and time of an accepted update or
+plugin change until the next start reports its outcome; it names no version or plugin.
+
+Turning sharing off clears the identifier, pending events, that marker and dedupe history.
 An HTTPS send already in flight is allowed to finish before the opt-out response;
 after that response no old batch can start. Existing remote events are not
 deleted by opting out. Captured consent generations prevent an operation begun

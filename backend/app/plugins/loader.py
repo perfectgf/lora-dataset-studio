@@ -239,13 +239,27 @@ def load_plugins(app, csrf) -> PluginRegistry:
         return registry
 
     from .boot_transaction import boot_transaction
-    with boot_transaction(app, external_dir()) as boot:
-        registry.lifecycle_errors = storage.apply_pending(external_dir(), app=app)
-        _register_discovered(app, csrf, registry)
-        if boot is not None:
-            boot.confirm_health(registry)
+    from .transactions import PluginBootRollback
+    try:
+        with boot_transaction(app, external_dir()) as boot:
+            registry.lifecycle_errors = storage.apply_pending(external_dir(), app=app)
+            _register_discovered(app, csrf, registry)
+            if boot is not None:
+                boot.confirm_health(registry)
+    except PluginBootRollback:
+        _report_changes(app, started=False)
+        raise
+    _report_changes(app, started=not registry.lifecycle_errors)
     _purge_committed_changes()
     return registry
+
+
+def _report_changes(app, *, started):
+    """The outcome of a plugin change accepted before this start, for the opt-in
+    statistics: whether plugins started with it, never which plugin."""
+    from ..usage_statistics import settle_operation
+    for change in ('plugin_install', 'plugin_update'):
+        settle_operation(app, change, *(('completed',) if started else ('failed', 'plugin_start_failed')))
 
 
 def _purge_committed_changes():

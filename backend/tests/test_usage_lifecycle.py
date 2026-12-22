@@ -127,7 +127,7 @@ def worker_sends(job_id):
     ('refused', ('failed', 'studio_workflow_refused', 'preparation')),
     ('unreachable', ('failed', 'studio_comfyui_unreachable', 'preparation')),
     ('render_failed', ('failed', 'studio_generation_failed', 'generation')),
-    ('cancelled_while_rendering', ('cancelled', 'none', 'none')),
+    ('cancelled_while_rendering', ('cancelled', 'none', 'generation')),
     ('comfyui_restarted', ('failed', 'studio_comfyui_restarted', 'generation')),
 ])
 def test_studio_outcome_follows_the_real_queue_worker(observed, monkeypatch, case, expected):
