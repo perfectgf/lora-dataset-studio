@@ -5,18 +5,17 @@ import { apiFetch, postJson } from '../api/fetchClient'
 import { useToast } from '../components/common/Toast'
 import VastLink from '../components/common/VastLink'
 import VastReferralDisclosure from '../components/common/VastReferralDisclosure'
+import { DestroyDialog, LeaveProgress, StopDialog } from '../components/ldsCloud/LeaveMachine'
+import { InstallTrouble, RentalNotes } from '../components/ldsCloud/MachineNotes'
+import { BTN, DANGER, LINK, PRIMARY } from '../components/ldsCloud/styles'
 import { INPUT_CLASS } from '../components/settings/primitives'
 import { installActionLabel } from '../hooks/useSetupSteps'
 import { VAST_REFERRAL_ID, vastSignupUrl } from '../utils/vastReferral'
 import {
-  BASE, LOW_CREDIT, SIGNUP_DISCLOSURE, currentStep, formatBytes, formatDollars, formatDuration, offerLine, phaseInfo,
-  pollDelay, prepareLine, priceCap, profileDetail, profileLabel,
+  BASE, FAST_POLL_MS, LOW_CREDIT, SIGNUP_DISCLOSURE, currentStep, formatBytes, formatDollars, formatDuration, isLeaving,
+  leaveJob, offerLine, phaseInfo, pollDelay, prepareLine, priceCap, profileDetail, profileLabel,
 } from '../utils/ldsCloud'
 
-const BTN = 'min-h-10 inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-raised disabled:opacity-50'
-const PRIMARY = 'min-h-10 inline-flex items-center gap-2 rounded-md border border-primary bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground no-underline hover:bg-primary/90 disabled:opacity-50'
-const DANGER = 'min-h-10 inline-flex items-center gap-2 rounded-md border border-red-500/60 px-3 py-2 text-sm font-medium text-red-400 hover:bg-red-500/10 disabled:opacity-50'
-const LINK = 'text-primary underline'
 const STORE = { intro: 'ldsCloud.introSeen', account: 'ldsCloud.accountSeen' }
 
 function remembered(name) {
@@ -47,7 +46,8 @@ function Intro({ onNext }) {
     <ul className="list-disc space-y-1.5 pl-5 text-content-muted">
       <li>The whole studio on an RTX 4090 or 5090: datasets, captions, test renders and LoRA training, in your browser.</li>
       <li>About $0.45 to $0.55 per hour while the machine runs, plus its first downloads. You pay vast.ai directly, from prepaid credit (from $5, by card or crypto).</li>
-      <li>Your work lives on the machine, and LDS saves it on this computer. <strong>Stop</strong> keeps everything and costs only the disk (about $1 a day). <strong>Destroy</strong> erases the machine: your next one gets your work, models and plugins back.</li>
+      <li>Your work lives on the machine. LDS saves your datasets, training runs, LoRAs and Test Studio pictures on this computer, and puts them back on your next machine with your models and plugins. Image banks and videos are not saved: download them before you destroy the machine.</li>
+      <li><strong>Stop</strong> keeps everything on the machine and costs only its disk (about $1 a day). <strong>Destroy</strong> erases the machine and ends every charge.</li>
     </ul>
     <button type="button" className={PRIMARY} onClick={onNext}>Get started</button>
   </>
@@ -175,29 +175,35 @@ function SavedWork({ sync, saved }) {
     {` ${formatDuration(Date.now() / 1000 - saved.at)} ago`}. LDS saves it again every half hour and before Destroy.</p>
 }
 
-function Machine({ machine, sync, saved, onChanged }) {
+function Machine({ machine, sync, saved, credit, onChanged }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  const [asked, setAsked] = useState(false)   // this visit asked to destroy: show why it did not
-  const info = phaseInfo(machine.phase)
+  const [asking, setAsking] = useState('')   // the open question: 'stop' or 'destroy'
+  const info = phaseInfo(machine.phase, machine.used)
   const since = machine.rented_at ? Date.now() / 1000 - machine.rented_at : null
-  const destroy = sync?.destroy
-  const destroying = ['saving', 'destroying'].includes(destroy?.state)
+  const report = sync?.report
+  const job = leaveJob(sync)
+  const leaving = isLeaving(job)
   const act = async (path, body = {}) => {
     setBusy(true)
     try { await postJson(`${BASE}/machine/${path}`, body); await onChanged() } catch (e) { toast.error(e.message) } finally {
-      setBusy(false); setConfirming(false)
+      setBusy(false); setAsking('')
     }
   }
-  const open = async (direct = false) => {
+  const open = async (where = {}) => {
     setBusy(true)
     try {
-      const { url } = await postJson(`${BASE}/machine/open`, { direct })
+      const { url } = await postJson(`${BASE}/machine/open`, where)
       window.open(url, '_blank', 'noopener,noreferrer')
     } catch (e) { toast.error(e.message) } finally { setBusy(false) }
   }
-  const running = ['starting', 'installing', 'ready'].includes(machine.phase)
+  const stop = (body) => act('stop', body)
+  const destroy = (body) => act('destroy', { confirm: true, ...body })
+  // Only a machine that runs LDS has work to interrupt: the others stop at once.
+  const working = machine.phase === 'ready' || (machine.phase === 'installing' && machine.used)
+  const known = Boolean(machine.id) && machine.phase !== 'unreachable'
+  const canStop = known && ['starting', 'installing', 'ready', 'waiting'].includes(machine.phase)
+  const canStart = machine.phase === 'stopped' || (machine.phase === 'failed' && machine.used)
   return <>
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
       <strong className="text-content">{info.title}{info.busy ? '…' : ''}</strong>
@@ -205,41 +211,29 @@ function Machine({ machine, sync, saved, onChanged }) {
         since ? `rented ${formatDuration(since)} ago` : ''].filter(Boolean).join(' · ')}</span>
     </div>
     <p className="text-content-muted">{info.text}{machine.message ? ` (${machine.message})` : ''}</p>
+    <RentalNotes machine={machine} credit={credit} />
+    <InstallTrouble machine={machine} report={report} busy={busy} onPortal={() => open({ portal: true })} />
     {machine.phase === 'ready' && <Preparation prepare={sync?.prepare} />}
     <div className="flex flex-wrap gap-2">
       {machine.phase === 'ready' && <button type="button" className={PRIMARY} onClick={() => open()} disabled={busy}>Open LDS Cloud</button>}
-      {machine.phase === 'ready' && <button type="button" className={BTN} onClick={() => open(true)} disabled={busy}>Direct address</button>}
-      {running && <button type="button" className={BTN} onClick={() => act('stop')} disabled={busy || destroying}>Stop</button>}
-      {machine.phase === 'stopped' && <button type="button" className={PRIMARY} onClick={() => act('start')} disabled={busy}>Start again</button>}
-      <button type="button" className={DANGER} onClick={() => setConfirming(true)} disabled={busy || destroying}>Destroy…</button>
+      {machine.phase === 'ready' && <button type="button" className={BTN} onClick={() => open({ direct: true })} disabled={busy}>Direct address</button>}
+      {canStop && <button type="button" className={BTN} onClick={() => (working ? setAsking('stop') : stop())}
+        disabled={busy || leaving}>{working ? 'Stop…' : 'Stop'}</button>}
+      {canStart && <button type="button" className={PRIMARY} onClick={() => act('start')} disabled={busy || leaving}>Start again</button>}
+      {known && <button type="button" className={DANGER} onClick={() => setAsking('destroy')} disabled={busy || leaving}>Destroy…</button>}
+      {!known && <VastLink path="/instances/" className={BTN}>Open the vast.ai console</VastLink>}
     </div>
     {machine.phase === 'ready' && <p className="text-xs text-content-muted">Open LDS Cloud uses the machine's secure link. For a file
       over 90 MB (a full backup, a dataset or plugin archive, a video), use Direct address: the first time, your browser warns
       about the machine's own certificate (Advanced, then Continue). Both links sign you in; do not share them.</p>}
-    {!destroy?.state && <SavedWork sync={sync} saved={saved} />}
-    {confirming && !destroying && !(asked && destroy?.state === 'save_failed') && <div role="alertdialog" aria-label="Confirm the destruction"
-      className="space-y-2 rounded-lg border border-red-500/50 p-3">
-      <p>Destroy erases the machine and ends every charge. LDS first saves your work on this computer (settings without
-        API keys, datasets, training runs and LDS-trained LoRAs) and puts it back on your next machine.</p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={DANGER} onClick={() => { setAsked(true); act('destroy', { confirm: true }) }}
-          disabled={busy}>Save and destroy</button>
-        <button type="button" className={BTN} onClick={() => setConfirming(false)} disabled={busy}>Cancel</button>
-      </div>
-    </div>}
-    {destroying && <p role="status" className="text-content-muted">{destroy.state === 'saving'
-      ? 'Saving your work to this computer… The machine is destroyed right after.' : 'Destroying the machine…'}</p>}
-    {asked && destroy?.state === 'save_failed' && <div role="alertdialog" aria-label="Your work was not saved"
-      className="space-y-2 rounded-lg border border-red-500/50 p-3">
-      <p className="text-amber-500">{destroy.message}</p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={BTN} onClick={() => act('destroy', { confirm: true })} disabled={busy}>Try again</button>
-        <button type="button" className={DANGER} onClick={() => act('destroy', { confirm: true, skip_save: true })}
-          disabled={busy}>Destroy without saving</button>
-        <button type="button" className={BTN} onClick={() => setAsked(false)} disabled={busy}>Keep the machine</button>
-      </div>
-    </div>}
-    {destroy?.state === 'failed' && <p role="alert" className="text-amber-500">{destroy.message}</p>}
+    {!job && <SavedWork sync={sync} saved={saved} />}
+    {asking === 'stop' && canStop && !leaving && <StopDialog machine={machine} report={report} busy={busy} onStop={stop}
+      onCancel={() => setAsking('')} />}
+    {asking === 'destroy' && known && !leaving && <DestroyDialog machine={machine} report={report} saved={saved} busy={busy}
+      onDestroy={destroy} onStart={() => act('start')} onCancel={() => setAsking('')} />}
+    {job && (leaving || !asking) && <LeaveProgress job={job} busy={busy} onKeep={() => act('keep')}
+      onRetry={() => (job.action === 'stop' ? stop({ save: true }) : destroy())}
+      onSkipSave={() => (job.action === 'stop' ? stop() : destroy({ skip_save: true }))} />}
   </>
 }
 
@@ -292,19 +286,21 @@ function CloudProfile({ profile, onChanged }) {
 
 export default function LdsCloudPage() {
   const [status, setStatus] = useState(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(null)   // {message}: a new object each time, so each failure plans the next try
   const [introSeen, setIntroSeen] = useState(() => remembered(STORE.intro))
   const [accountSeen, setAccountSeen] = useState(() => remembered(STORE.account))
   const timer = useRef(null)
   const load = useCallback(async () => {
-    try { setStatus(await apiFetch(`${BASE}/status`, { background: true })); setError('') } catch (e) { setError(e.message) }
+    try { setStatus(await apiFetch(`${BASE}/status`, { background: true })); setError(null) } catch (e) {
+      setError({ message: e.message })
+    }
   }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => {
-    if (!status?.machine) return undefined
-    timer.current = setTimeout(load, pollDelay(status.machine, status.sync))
+    if (!error && !status?.machine) return undefined
+    timer.current = setTimeout(load, error ? FAST_POLL_MS : pollDelay(status.machine, status.sync))
     return () => clearTimeout(timer.current)
-  }, [status, load])
+  }, [status, error, load])
   const step = currentStep({ introSeen, accountSeen, status })
   const connected = Boolean(status?.key && status?.account?.connected)
   const saved = (status?.profile?.items || []).find(item => item.kind === 'backup')
@@ -315,7 +311,7 @@ export default function LdsCloudPage() {
       <p className="mt-2 max-w-2xl text-sm text-content-muted">No NVIDIA GPU? Run the whole studio on a rented GPU and use it from
         your browser. LDS rents the machine, installs itself on it and opens it for you.</p>
     </header>
-    {error && <p role="alert" className="text-sm text-amber-500">{error}</p>}
+    {error && <p role="alert" className="text-sm text-amber-500">{error.message}</p>}
     {status?.machine?.phase === 'gone' && <p role="status" className="text-sm text-content-muted">
       {phaseInfo('gone').title}: {phaseInfo('gone').text}</p>}
     {!status?.machine && status?.previous?.patreon?.message && <p role="status" className="text-sm text-amber-500">
@@ -335,7 +331,11 @@ export default function LdsCloudPage() {
         <Offers status={status} onRented={load} />
       </Step>
       <Step number={5} title="Your machine" step={step} done={status.machine?.phase === 'ready'}>
-        {status.machine && <Machine machine={status.machine} sync={status.sync} saved={saved} onChanged={load} />}
+        {status.machine && status.problem && status.problem !== status.account?.reason && <p role="alert" className="text-amber-500">
+          {status.problem}</p>}
+        {status.machine && status.needs_key && <Connect status={status} onSaved={load} />}
+        {status.machine && <Machine machine={status.machine} sync={status.sync} saved={saved} credit={status.account?.credit}
+          onChanged={load} />}
       </Step>
       {(connected || status.profile?.items?.length > 0) && <CloudProfile profile={status.profile} onChanged={load} />}
     </>}

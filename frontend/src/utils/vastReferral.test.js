@@ -71,7 +71,7 @@ const CLOUD_PAGE = 'pages/LdsCloudPage.jsx'
 const MODULE_IMPORTERS = [DISCLOSURE, LINK, 'plugins/runtimeHost.jsx', 'plugins/guideContent.js',
   ...SIGNUP_SURFACES, '../../bundled/cloud_training/frontend/CloudRunsHub.jsx', CLOUD_PAGE].sort()
 const LINK_USERS = ['../../bundled/cloud_training/frontend/settings/CloudTrainingGroup.jsx',
-  '../../bundled/cloud_training/frontend/CloudRunsHub.jsx', CLOUD_PAGE].sort()
+  '../../bundled/cloud_training/frontend/CloudRunsHub.jsx', CLOUD_PAGE, 'components/ldsCloud/MachineNotes.jsx'].sort()
 
 test('vastUrl tags any console page with the id; no id → the plain page; the sign-up link is the root', () => {
   assert.equal(vastUrl('/', ''), VAST_CONSOLE_URL)

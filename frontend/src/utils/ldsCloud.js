@@ -8,6 +8,8 @@ export const SIGNUP_DISCLOSURE = false
 export const LOW_CREDIT = 2            // dollars: below this, renting would stop almost at once
 export const FAST_POLL_MS = 10_000     // while the machine starts and installs LDS
 export const SLOW_POLL_MS = 60_000
+export const STUCK_SECONDS = 25 * 60   // an installation takes about 5 minutes: past this, it needs the person
+const RENTAL_SOON = 48 * 3600          // seconds before the end of the rental that call for a warning
 
 // The walkthrough: 1 what you get, 2 your vast.ai account, 3 connect LDS, 4 choose a machine, 5 your machine.
 export function currentStep({ introSeen = false, accountSeen = false, status = null } = {}) {
@@ -24,12 +26,18 @@ export const PHASES = {
   installing: { title: 'Installing LDS', text: 'LDS is installing itself on the machine. About 5 minutes the first time.', busy: true },
   ready: { title: 'Ready', text: 'LDS is running on your rented GPU.', busy: false },
   stopping: { title: 'Stopping', text: 'vast.ai is stopping the machine.', busy: true },
-  stopped: { title: 'Stopped', text: 'The machine keeps your files and costs only its disk. Start it again when you need it.', busy: false },
+  stopped: { title: 'Stopped', text: 'The machine keeps your files and costs only its disk. Start it again when you need it: if its GPU was rented to someone else, it starts once that GPU is free.', busy: false },
+  waiting: { title: 'Waiting for its GPU', text: 'Someone else rents its GPU, or its host is offline. Your files are still on the machine, and it starts by itself once it can. Stop cancels the wait.', busy: false },
   failed: { title: 'The machine did not start', text: 'vast.ai could not start it. Destroy it, then rent another one.', busy: false },
-  gone: { title: 'The machine no longer exists', text: 'It was destroyed from the vast.ai console. Rent another one when you need it.', busy: false },
+  unreachable: { title: 'No news from the machine', text: 'LDS could not read its state from vast.ai. The rental goes on meanwhile, and stays billed.', busy: true },
+  gone: { title: 'The machine no longer exists', text: 'It was destroyed from the vast.ai console, or vast.ai removed it: the rental ended or the credit ran out. Rent another one when you need it.', busy: false },
 }
+// A machine that already ran LDS holds the person's work: nothing here sends them to Destroy.
+const FAILED_WITH_WORK = { ...PHASES.failed,
+  text: 'vast.ai reports an error. Your files are still on the machine: start it again in a few minutes, or look at it in the vast.ai console.' }
 
-export function phaseInfo(phase) {
+export function phaseInfo(phase, used = false) {
+  if (phase === 'failed' && used) return FAILED_WITH_WORK
   return PHASES[phase] || PHASES.starting
 }
 
@@ -51,12 +59,21 @@ export function formatDuration(seconds) {
   return rest ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`
 }
 
-// One line per offer: what it is, where, its disk, and what a first session costs.
+// The date the host set for the end of the rental. Past it the machine does not start again, and
+// vast.ai can delete it with its files. null when vast.ai gives none.
+export function rentalEnd(endsAt, now = Date.now() / 1000) {
+  if (typeof endsAt !== 'number' || !Number.isFinite(endsAt)) return null
+  return { date: new Date(endsAt * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
+    left: formatDuration(endsAt - now), soon: endsAt - now < RENTAL_SOON, over: endsAt <= now }
+}
+
+// One line per offer: what it is, where, its disk, what a first session costs, until when it is offered.
 export function offerLine(offer, hours = 2) {
   if (!offer) return ''
   const where = offer.where ? ` · ${offer.where}` : ''
   const disk = offer.disk_gb ? ` with a ${offer.disk_gb} GB disk` : ''
-  return `${offer.gpu}${where} · ${formatDollars(offer.per_hour)} per hour${disk} · about ${formatDollars(offer.estimate)} for ${hours} hours with the first downloads`
+  const end = rentalEnd(offer.ends_at)
+  return `${offer.gpu}${where} · ${formatDollars(offer.per_hour)} per hour${disk} · about ${formatDollars(offer.estimate)} for ${hours} hours with the first downloads${end ? ` · available until ${end.date}` : ''}`
 }
 
 // The most LDS rents the chosen machine for, when its price moved since the list (vast.PRICE_SLACK).
@@ -64,9 +81,21 @@ export function priceCap(perHour, slack = 0.05) {
   return Math.round(perHour * (1 + slack) * 1000) / 1000
 }
 
-// Fast while the machine starts, while LDS prepares it from the cloud profile, or saves it before Destroy.
+// Whether this Stop or Destroy is still under way.
+export function isLeaving(job) {
+  return ['saving', 'stopping', 'destroying'].includes(job?.state)
+}
+
+// The Stop or Destroy of this machine that is under way or did not end, with its name: LDS runs one at a time.
+export function leaveJob(sync) {
+  const jobs = ['destroy', 'stop'].filter(action => sync?.[action]?.state && sync[action].state !== 'done')
+  const action = jobs.find(name => isLeaving(sync[name])) || jobs[0]
+  return action ? { ...sync[action], action } : null
+}
+
+// Fast while the machine starts, while LDS prepares it from the cloud profile, or saves it before Stop or Destroy.
 export function pollDelay(machine, sync = null) {
-  if (sync?.prepare?.state === 'running' || ['saving', 'destroying'].includes(sync?.destroy?.state)) return FAST_POLL_MS
+  if (sync?.prepare?.state === 'running' || isLeaving(leaveJob(sync))) return FAST_POLL_MS
   return machine && phaseInfo(machine.phase).busy ? FAST_POLL_MS : SLOW_POLL_MS
 }
 
