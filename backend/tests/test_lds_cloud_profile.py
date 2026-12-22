@@ -955,6 +955,51 @@ def test_the_persons_next_choice_replaces_an_interrupted_one(client, rental, cho
     assert 'leaving' not in machine.load(worker.folder()) and worker.status('501')['destroy'] is None
 
 
+def test_the_computer_and_a_real_machine_agree_from_one_rental_to_the_next(app, client, rental, monkeypatch):
+    """Save and stop, then the restore on the next machine, with this LDS answering as the machine: a
+    fake one would hide a field that only one side renamed."""
+    from app.config import LOCAL_USER
+    from app.models import LoraTestImage
+    from app.services import face_dataset_service as svc
+    from test_full_backup import _dataset_with_image, _register_run, _studio_picture, _wipe
+
+    class Machine:
+        def get_json(self, path, timeout=None):
+            answer = client.get(path)
+            return answer.status_code, answer.get_json()
+
+        def post_json(self, path, body=None, timeout=None):
+            answer = client.post(path, json=body or {})
+            return answer.status_code, answer.get_json()
+
+        def download(self, path, dest, progress=None, timeout=None):
+            dest.write_bytes(client.get(path).data)
+            rental.did.append('saved')
+
+        def upload(self, path, field, file_path, progress=None, timeout=None):
+            with open(file_path, 'rb') as archive:
+                answer = client.post(path, data={field: (archive, 'backup.zip')})
+            return answer.status_code, answer.get_json()
+
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    rental.link = Machine()
+    with app.app_context():
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        _studio_picture(svc, alice.id, _register_run(LOCAL_USER, alice.id), 'test_1.png', rating=1)
+    worker.stop('k-secret', rental.record)
+    assert rental.did == ['saved', 'stopped'], worker.status('501')['stop']
+    kept = profile.load(worker.folder())['backup']
+    assert kept['studio'] is True and not (cfg.backups_dir() / kept['name']).exists()     # one copy: here
+
+    with app.app_context():
+        _wipe(svc, LOCAL_USER)
+    worker._restore(rental.link, kept, machine.load(worker.folder()))
+    with app.app_context():
+        assert [ds.name for ds in svc.list_datasets(LOCAL_USER)] == ['Alice']
+        picture = LoraTestImage.query.one()
+        assert (picture.filename, picture.rating, picture.status) == ('test_1.png', 1, 'done')
+
+
 # ── the rental, while vast.ai does not say how it is ────────────────────────
 
 @pytest.mark.parametrize('answer, needs_key', [
