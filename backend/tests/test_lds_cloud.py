@@ -649,7 +649,7 @@ def test_a_stop_shows_its_real_price_and_when_destroy_costs_less(fake, client):
     current['setup'] = {'studio_zimage_diffusion_model': {'bytes': 12309866400},
                         'studio_zimage_text_encoder': {'bytes': 8044982048}, 'studio_zimage_vae': {'bytes': 335304388}}
     profile.save(routes._data_dir(), current)
-    assert seen() == (2.0, 4)                                         # $0.27 to get them back, $0.083 per hour stopped
+    assert seen() == (2.0, 3)                                         # $0.24 to get them back, $0.083 per hour stopped
     current['setup']['aitoolkit_install'] = {'bytes': None}
     profile.save(routes._data_dir(), current)
     assert seen() == (2.0, 7)                                         # a training also downloads its base model again

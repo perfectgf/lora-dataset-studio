@@ -79,6 +79,13 @@ def saves():
                   key=lambda save: save.get('at') or 0, reverse=True)
 
 
+def latest(backup=None):
+    """The save the next machine starts from, or None: there is none yet, or the full backup an older
+    LDS made (``profile['backup']``) is more recent."""
+    save = next(iter(saves()), None)
+    return save if save and (save.get('at') or 0) >= ((backup or {}).get('at') or 0) else None
+
+
 def get(save_id):
     save = _read(_summary_path(save_id)) if _ID.fullmatch(str(save_id)) else None
     return save if isinstance(save, dict) else None
@@ -166,6 +173,7 @@ def add(listed, *, machine, label, state, previous, config):
     save = {'id': time.strftime('%Y%m%d-%H%M%S-', time.gmtime(now)) + secrets.token_hex(3), 'at': now,
             'machine': machine, 'label': label, 'state': state, 'previous': previous, 'config': config,
             'files': len(listed), 'bytes': sum(item['size'] for item in listed),
+            'first_bytes': sum(item['size'] for item in listed if workset.first(item['root'], item['path'], item['size'])),
             'contents': {**contents(object_path(base['sha256'])),
                          'LoRA': sum(1 for item in listed if item['root'] == 'loras'
                                      and item['path'].endswith('.safetensors'))}}

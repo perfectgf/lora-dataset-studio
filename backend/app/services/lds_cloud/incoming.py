@@ -243,7 +243,12 @@ def put(read):
             number = file.header.get('n')
             if type(number) is not int or not 0 <= number < len(files):
                 raise Refused('The computer sent a file that is not on its list.', 400)
-            why = _receive(number, files[number], file)
+            try:
+                why = _receive(number, files[number], file)
+            except OSError as exc:
+                log.warning('LDS Cloud: a file of the saved work could not be written: %s', exc.strerror)
+                raise Refused('This machine could not write your saved files'
+                              + (': its disk is full.' if exc.errno == 28 else '.'), 507) from None
             if why:
                 refused.append({'n': number, 'why': why})
             _heard = time.time()

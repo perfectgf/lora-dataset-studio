@@ -5,8 +5,9 @@ actions, plugins, and models added by a Civitai link, as their source, hash and 
 what is NEW since its previous reading of that machine: an item the person removed here does not
 come back unless it is installed again. A plugin uninstalled on the machine leaves the profile with
 its own Setup items, the model downloads it declares included.
-The person can also add a model by its Civitai link before renting. The latest full backup of the
-machine is saved beside it (``backups/``) and restored first on the next machine.
+The person can also add a model by its Civitai link before renting. The work saved from the last
+machine comes back first on the next one: a save of the vault (``vault``, given here as ``work``), or
+the full backup of a machine with an older LDS (``backups/``, ``backup``).
 """
 import json
 import math
@@ -24,8 +25,13 @@ PLAN_GB = 60                  # vast.PLAN_GB: a first session without a profile
 BASE_GB = 10                  # every machine before its profile: LDS, its packages, Ollama
 UNKNOWN_BYTES = 1 << 30       # a Setup action of unknown size counts 1 GB in the estimate
 DOWNLOAD_RATE = 60e6          # bytes/s a machine downloads (offers are filtered on 1.5 Gb/s)
+MACHINE_RATE = 1.5e9 / 8      # and all its downloads together, at least
 UPLOAD_RATE = 4e6             # bytes/s the backup goes up from this computer (a home connection)
 STEP_SECONDS = 45             # installing one item, beyond its download
+SETTINGS_SECONDS = 5
+RESTART_SECONDS = 40          # the one restart of LDS, on its plugins and the person's base
+# Measured on rented machines, where a Setup item is more than one download: AI Toolkit took 175 and 333 s.
+MEASURED = {'aitoolkit_install': {'bytes': 3 * 10 ** 9, 'seconds': 250}}
 READY_SECONDS = 300           # from the rental to LDS answering on the machine
 TRAINING_BASE_BYTES = 33e9    # AI Toolkit downloads its base model at the first training (Z-Image Turbo)
 DISK_MIN_GB, DISK_MAX_GB = 150, 400   # vast.DISK_GB, vast.MAX_DISK_GB
@@ -146,11 +152,24 @@ def _seconds(nbytes, rate):
     return STEP_SECONDS + (nbytes or 0) / rate
 
 
+_CONTENTS = ('dataset', 'training run', 'LoRA', 'image bank', 'video bank', 'video dataset')
+
+
+def _contents(work):
+    found = [(work.get('contents') or {}).get(noun) for noun in _CONTENTS]
+    named = [f'{number} {noun}' + ('' if number == 1 else 's') for noun, number in zip(_CONTENTS, found) if number]
+    return ', '.join(['Settings', *named, 'plugin data'])
+
+
 def items(profile):
     """The list "Your cloud profile" shows, in the order the next machine is prepared."""
     out = []
-    backup = profile.get('backup')
-    if backup:
+    backup, work = profile.get('backup'), profile.get('work')
+    if work:
+        out.append({'kind': 'backup', 'key': work['id'], 'label': 'Your saved work', 'detail': _contents(work),
+                    'at': work.get('at'), 'bytes': work.get('bytes'), 'machine': work.get('machine'), 'removable': False,
+                    'seconds': round(_seconds(work.get('first_bytes'), UPLOAD_RATE)), 'whole': True})
+    elif backup:
         studio = ', Test Studio pictures' if backup.get('studio') else ''   # not in an older machine's backup
         out.append({'kind': 'backup', 'key': backup.get('name'), 'label': 'Your saved work',
                     'detail': f'Settings, datasets, training runs, LDS-trained LoRAs{studio}', 'at': backup.get('at'),
@@ -159,9 +178,11 @@ def items(profile):
     for action, item in sorted(profile['setup'].items(), key=lambda kv: (bool((kv[1] or {}).get('plugin')), kv[0])):
         if (item or {}).get('plugin') and item['plugin'] not in profile['plugins']:
             continue            # its plugin is not in the profile: never installed (plan), so never counted
+        known = MEASURED.get(action) or {}
+        size = (item or {}).get('bytes') or known.get('bytes')
         out.append({'kind': 'setup', 'key': action, 'label': (item or {}).get('label') or '', 'action': action,
-                    'plugin': (item or {}).get('plugin'), 'bytes': (item or {}).get('bytes'),
-                    'seconds': round(_seconds((item or {}).get('bytes') or UNKNOWN_BYTES, DOWNLOAD_RATE)),
+                    'plugin': (item or {}).get('plugin'), 'bytes': size,
+                    'seconds': known.get('seconds') or round(_seconds(size or UNKNOWN_BYTES, DOWNLOAD_RATE)),
                     'removable': True})
     for pid, item in sorted(profile['plugins'].items()):
         out.append({'kind': 'plugins', 'key': pid, 'label': item.get('name') or pid, 'members': bool(item.get('members')),
@@ -181,10 +202,28 @@ def totals(profile):
     downloads = sum((item['bytes'] if item['bytes'] is not None else (UNKNOWN_BYTES if item['kind'] == 'setup' else 0))
                     for item in listed)
     installed = downloads + UNKNOWN_BYTES * sum(1 for item in listed if item['kind'] == 'plugins')
-    seconds = sum(item['seconds'] for item in listed)
-    return {'count': len(listed), 'bytes': downloads, 'seconds': seconds,
+    return {'count': len(listed), 'bytes': downloads, 'seconds': _together(profile) if listed else 0,
             'gigabytes': PLAN_GB if not listed else BASE_GB + math.ceil(downloads / 1e9),
             'disk_gb': min(DISK_MAX_GB, max(DISK_MIN_GB, math.ceil(installed / 1e9) + DISK_ROOM_GB))}
+
+
+_ITEM_KINDS = {'restore': 'backup', 'work': 'backup', 'plugin': 'plugins', 'model': 'models'}
+_OWN_SECONDS = {'settings': SETTINGS_SECONDS, 'apply': RESTART_SECONDS}
+
+
+def timed(profile, steps):
+    """The steps of ``plan`` with how long each one takes."""
+    seconds = {(item['kind'], item['key']): item['seconds'] for item in items(profile)}
+    return [{**step, 'seconds': _OWN_SECONDS.get(step['kind']) or seconds.get(
+        (_ITEM_KINDS.get(step['kind'], step['kind']), step['key']), STEP_SECONDS)} for step in steps]
+
+
+def _together(profile):
+    """How long the next machine takes to have it all: several steps run at the same time."""
+    from . import preparation
+    downloads = sum(item['bytes'] or 0 for item in items(profile) if item['kind'] != 'backup')
+    return max(round(downloads / MACHINE_RATE),
+               preparation.duration(preparation.arrange(timed(profile, plan(profile, True)[0]))))
 
 
 def destroy_pays_after(profile, machine):
@@ -205,16 +244,19 @@ def destroy_pays_after(profile, machine):
 def plan(profile, members_allowed):
     """(steps, notes) to prepare a new machine: the latest backup, the person's settings and API keys
     (lds_cloud.settings, after the backup so this computer's choices win, before any download that
-    needs a key), the Setup actions, the plugins (members plugins only when the machine's
-    membership allows them) and their restart, the plugins' own Setup actions, then the models.
-    Each step has a stable ``id`` for resuming."""
+    needs a key), the save of the vault that replaced that backup, the Setup actions, the plugins
+    (members plugins only when the machine's membership allows them) and the restart, the plugins'
+    own Setup actions, then the models. Each step has a stable ``id`` for resuming;
+    ``preparation.arrange`` says which ones run at the same time."""
     steps, notes = [], []
-    backup = profile.get('backup')
-    if backup and backup.get('name'):
+    backup, work = profile.get('backup'), profile.get('work')
+    if not work and backup and backup.get('name'):
         steps.append({'id': 'restore:' + backup['name'], 'kind': 'restore', 'key': backup['name'],
                       'label': 'Restoring your saved work'})
     steps.append({'id': 'settings', 'kind': 'settings', 'key': 'settings',
                   'label': 'Copying your settings and API keys'})
+    if work:
+        steps.append({'id': 'work:' + work['id'], 'kind': 'work', 'key': work['id'], 'label': 'Bringing your work back'})
     for action, item in sorted(profile['setup'].items()):
         if not (item or {}).get('plugin'):
             steps.append({'id': 'setup:' + action, 'kind': 'setup', 'key': action,
@@ -228,8 +270,9 @@ def plan(profile, members_allowed):
         installed.add(pid)
         steps.append({'id': 'plugin:' + pid, 'kind': 'plugin', 'key': pid,
                       'label': f'Installing the plugin {item.get("name") or pid}'})
-    if installed:
-        steps.append({'id': 'apply', 'kind': 'apply', 'key': 'apply', 'label': 'Restarting LDS with its plugins'})
+    if installed or work:
+        steps.append({'id': 'apply', 'kind': 'apply', 'key': 'apply',
+                      'label': 'Restarting LDS with ' + ('your work' if work else 'its plugins')})
     for action, item in sorted(profile['setup'].items()):
         if (item or {}).get('plugin') in installed:
             steps.append({'id': 'setup:' + action, 'kind': 'setup', 'key': action,

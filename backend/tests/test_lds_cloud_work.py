@@ -3,15 +3,22 @@
 Both sides are the real ones: this app answers as each machine, in that machine's own folder, behind the
 computer's channel."""
 import contextlib
+import contextvars
 import io
 import os
 import sqlite3
+import threading
 import time
 
 import pytest
 
+from app import capabilities
 from app import config as cfg
-from app.services.lds_cloud import channel, courier, frames, incoming, outgoing, vault, workset
+from app.services.lds_cloud import (channel, courier, frames, incoming, machine, outgoing, profile, vast, vault, worker,
+                                    workset)
+
+_on = contextvars.ContextVar('the machine this thread acts as', default=None)
+_turn = threading.RLock()                    # one machine-side request at a time: they share the app's caches
 
 BASE = """
 create table face_dataset (id integer primary key, name text);
@@ -40,17 +47,16 @@ class Machine:
 
     @contextlib.contextmanager
     def inside(self):
-        before = {name: os.environ.get(name) for name in ('LDS_DATA_DIR', 'LDS_CONFIG', 'LDS_CLOUD_MACHINE')}
-        os.environ.update(LDS_DATA_DIR=str(self.data), LDS_CONFIG=str(self.data / 'config.json'), LDS_CLOUD_MACHINE='1')
-        cfg._cache = None
-        incoming._forget()
-        try:
-            yield self
-        finally:
-            for name, value in before.items():
-                os.environ.pop(name, None) if value is None else os.environ.update({name: value})
+        with _turn:
+            token = _on.set(self)
             cfg._cache = None
             incoming._forget()
+            try:
+                yield self
+            finally:
+                _on.reset(token)
+                cfg._cache = None
+                incoming._forget()
 
     def install_toolkit(self):
         self.toolkit.mkdir(exist_ok=True)
@@ -110,8 +116,9 @@ def rentals(app, client, tmp_path, monkeypatch):
     # The restart a commit asks for: the gate opens again at once, and the test starts LDS itself.
     monkeypatch.setattr('app.services.updater.schedule_restart',
                         lambda **_: app.extensions['lds_plugin_restart_gate'].release())
-    monkeypatch.setenv('LDS_DATA_DIR', str(tmp_path / 'computer'))
-    monkeypatch.delenv('LDS_CLOUD_MACHINE', raising=False)
+    monkeypatch.setattr(cfg, '_data_dir', lambda: _on.get().data if _on.get() else tmp_path / 'computer')
+    monkeypatch.setattr(cfg, '_config_path', lambda: cfg._data_dir() / 'config.json')
+    monkeypatch.setattr(capabilities, 'cloud_machine', lambda: _on.get() is not None)
     monkeypatch.setattr(workset, 'HOME', tmp_path.as_posix())
     monkeypatch.setattr(outgoing, '_in_background', lambda run, *args: run(*args))
     monkeypatch.setattr(courier, 'PAUSE', 0)
@@ -129,9 +136,9 @@ def rentals(app, client, tmp_path, monkeypatch):
     incoming._forget()
 
 
-def _worked(rent):
+def _worked(rent, name='one'):
     """A machine someone worked on."""
-    machine = rent('one')
+    machine = rent(name)
     db = sqlite3.connect(machine.data / 'studio.db')
     db.execute('pragma journal_mode=wal')
     db.executescript(BASE)
@@ -360,3 +367,196 @@ def test_a_stream_that_is_cut_or_inflated_is_refused():
     with pytest.raises(frames.Cut, match='too large'):
         for file in frames.Stream(io.BytesIO(bomb).read):
             b''.join(file)
+
+
+# ── the whole way, as the computer does it by itself ────────────────────────
+
+class Studio(Machine):
+    """A rented machine whose Setup, plugin store and Patreon answer without installing anything."""
+
+    def __init__(self, client, folder):
+        super().__init__(client, folder)
+        self.boot, self.did, self.patreon, self.broken, self.breaks = 1, [], False, set(), True
+
+    def get_json(self, path, timeout=None):
+        if path == '/api/health':
+            return 200, {'ok': True, 'boot': f'boot-{self.boot}'}
+        if path == '/api/plugins/store/patreon':
+            return 200, {'status': 'ready', 'patreon': {'linked': self.patreon, 'status': 'active' if self.patreon else None}}
+        if path.startswith('/api/setup/install/'):
+            return 200, {'state': 'error', 'log': ['no room']} if path.split('/')[4] in self.broken else {'state': 'success'}
+        if path == '/api/setup/comfyui/restart':
+            return 200, {'pending': False, 'phase': 'idle'}
+        return super().get_json(path, timeout)
+
+    def post_json(self, path, body=None, timeout=None):
+        if path == '/api/plugins/store/plan':
+            return 200, {'plan_id': 'p', 'packages': [body]}
+        if path.startswith(('/api/plugins/', '/api/setup/')) or path.endswith('/comfyui-hold'):
+            if not path.endswith('hold'):
+                self.did.append(body['id'] if path.endswith('store/install') else path.rsplit('/', 1)[1])
+            self.boot += path == '/api/plugins/apply'
+            return 200, {'ok': True}
+        status, data = super().post_json(path, body, timeout)
+        if path.endswith('/work/commit') and data.get('state') == 'restarting':
+            self.did.append('commit')
+            self.boot += 1
+            self.restart()
+        return status, data
+
+
+@pytest.fixture
+def rented(rentals, client, tmp_path, monkeypatch):
+    """rent(name): the person rents that machine, and this computer reaches it from now on."""
+    state = {'link': None, 'at': 500}
+    monkeypatch.setattr(worker, 'POLL', 0)
+    monkeypatch.setattr(worker, 'SETUP_RETRY_AFTER', 0)
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: state['link'])
+    monkeypatch.setattr(vast, 'instance', lambda _key, number: {'id': number, 'label': 'ldscloud-' + number})
+    monkeypatch.setattr(worker, 'resolve_waiting', lambda link: 0)
+    monkeypatch.setattr(worker, 'resolve_gated', lambda link: 0)
+    monkeypatch.setenv('VAST_API_KEY', 'k')
+
+    def rent(name):
+        state['at'] += 1
+        for job in ('prepare', 'return', 'backup', 'stop', 'destroy', 'report'):
+            worker.reset(job)
+        machine.save(worker.folder(), {'id': str(state['at']), 'label': f'ldscloud-{state["at"]}', 'rented_at': 1,
+                                       'prepare': True, 'ready_at': 2})
+        state['link'] = Studio(client, tmp_path / name)
+        return state['link']
+    return rent
+
+
+def _record():
+    return machine.load(worker.folder())
+
+
+def _look():
+    """One look of the worker at the machine, and everything it starts then."""
+    worker._last.update({'machine': _record()['id'], 'prepare': 0, 'return': 0, 'capture': 0, 'backup': time.time()})
+    worker.tick()
+    end = time.time() + 20
+    while any(worker.busy(name) for name in ('prepare', 'return', 'backup')):
+        assert time.time() < end
+        time.sleep(0.01)
+
+
+def _sync(name):
+    return worker.status(_record()['id'])[name]
+
+
+def test_a_destroyed_machine_comes_back_whole_on_the_next_one(rented):
+    one = _worked(rented)
+    with one.inside():
+        cfg.save_config({'training': {'steps': 1234}})
+    p = profile._empty()
+    p['plugins'] = {'local.x': {'id': 'local.x', 'name': 'X'}}
+    p['setup'] = {'face_scoring': {'action': 'face_scoring'}}
+    profile.save(worker.folder(), p)
+    machine.note(worker.folder(), _record()['id'], prepared=True)
+    assert worker.save_backup(one, _record()) == 'saved' and worker.save_backup(one, _record()) == 'unchanged'
+    shown = profile.items({**profile.load(worker.folder()), 'work': vault.latest()})[0]
+    assert shown['detail'] == 'Settings, 1 dataset, 1 LoRA, plugin data' and shown['whole']
+
+    two = rented('two')
+    with pytest.raises(worker.BackupError, match='Wait'):            # never over the only good copy
+        worker.save_backup(two, _record())
+    _look()
+    # One restart, for the plugin and the person's base, then what needs it.
+    assert two.did == ['local.x', 'commit', 'face_scoring'] and _sync('prepare')['state'] == 'done'
+    assert _sync('prepare')['failed'] == [] and _record()['prepared'] and not _record()['apply_pending']
+    with two.inside():
+        assert cfg.get('training.steps') == 1234
+    _look()                                                           # the larger files follow
+    assert _record()['returning']['whole'] and (two.data / 'run_images/r.png').read_bytes() == b'run'
+    assert worker.save_backup(two, _record()) == 'saved'
+    assert _paths(vault.latest()) == WORK and len(vault.saves()) == 2
+
+
+def test_work_that_could_not_come_back_is_kept_and_asked_for_again(rented, monkeypatch):
+    one = _worked(rented)
+    machine.note(worker.folder(), _record()['id'], prepared=True)
+    worker.save_backup(one, _record())
+    kept, two = vault.latest(), rented('two')
+    monkeypatch.setattr(incoming, 'ROOM', 10 ** 18)                   # the disk of this machine is too small
+    _look()
+    failed = _sync('prepare')['failed']
+    assert [item['kind'] for item in failed] == ['work'] and 'larger disk' in failed[0]['message']
+    assert _record()['prepared'] and two.boot == 1                    # everything else is there, nothing to restart for
+    with pytest.raises(worker.BackupError, match='not on this machine.*larger disk'):
+        worker.save_backup(two, _record())
+    assert vault.latest() == kept
+    monkeypatch.setattr(incoming, 'ROOM', 0)
+    worker.retry(_record())
+    _look()
+    assert _sync('prepare')['failed'] == [] and _record()['returning']['placed'] and two.did == ['commit']
+    assert (two.data / 'datasets/1/a.png').exists()
+
+
+def test_a_preparation_that_was_cut_goes_on_with_the_same_work(rented, monkeypatch):
+    one = _worked(rented)
+    machine.note(worker.folder(), _record()['id'], prepared=True)
+    worker.save_backup(one, _record())
+    two = rented('two')
+    commit = courier.Return.commit
+
+    def lost(self, link):
+        raise channel.ChannelError('LDS was closed here')
+    monkeypatch.setattr(courier.Return, 'commit', lost)
+    _look()
+    assert _sync('prepare')['state'] == 'paused' and not _record().get('prepared')
+    monkeypatch.setattr(courier.Return, 'commit', commit)
+    sent = len(two.sent)
+    _look()
+    assert _sync('prepare')['state'] == 'done' and two.did == ['commit'] and _record()['returning']['placed']
+    assert len(two.sent) == sent + 1                                  # only its list: the files were there
+
+
+def test_an_older_full_backup_goes_once_two_saves_replaced_it(rented):
+    one = _worked(rented)
+    backups = worker.folder() / profile.BACKUPS
+    backups.mkdir(parents=True)
+    for at, name in enumerate(('lds-full-backup-1.zip', 'lds-full-backup-2.zip')):
+        (backups / name).write_bytes(b'zip')
+        os.utime(backups / name, (at + 1, at + 1))
+    p = profile._empty()
+    p['backup'] = {'name': 'lds-full-backup-2.zip', 'at': 2, 'machine': _record()['id']}
+    profile.save(worker.folder(), p)
+    machine.note(worker.folder(), _record()['id'], prepared=True)
+    worker.save_backup(one, _record())
+    assert len(list(backups.iterdir())) == 2
+    one.write('lds-data/datasets/1/b.png', b'more')
+    worker.save_backup(one, _record())
+    assert not list(backups.iterdir()) and profile.load(worker.folder())['backup'] is None
+
+
+def test_the_members_plugins_come_back_once_patreon_is_linked(rented):
+    p = profile._empty()
+    p['plugins'] = {'patreon.x': {'id': 'patreon.x', 'name': 'X', 'members': True}}
+    profile.save(worker.folder(), p)
+    one = rented('one')
+    with contextlib.closing(sqlite3.connect(one.data / 'studio.db')) as db:
+        db.executescript(BASE)
+    _look()
+    assert one.did == [] and _record()['members_waiting'] and 'Link Patreon' in _sync('prepare')['notes'][0]
+    _look()
+    assert one.did == []
+    one.patreon = True
+    _look()                                                           # seen at this look, installed at the next one
+    _look()
+    assert one.did == ['patreon.x', 'apply'] and not _record()['members_waiting'] and _record()['prepared']
+
+
+def test_a_setup_item_that_failed_twice_can_be_asked_for_again(rented):
+    p = profile._empty()
+    p['setup'] = {'face_scoring': {'action': 'face_scoring'}}
+    profile.save(worker.folder(), p)
+    one = rented('one')
+    one.broken = {'face_scoring'}
+    _look()
+    assert one.did == ['face_scoring'] * 2 and _sync('prepare')['failed'][0]['message'] == 'no room'
+    one.broken = set()
+    worker.retry(_record())
+    _look()
+    assert one.did == ['face_scoring'] * 3 and _sync('prepare')['failed'] == [] and _record()['prepared']

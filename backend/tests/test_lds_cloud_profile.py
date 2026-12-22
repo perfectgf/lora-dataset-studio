@@ -481,9 +481,10 @@ def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monke
     order = [c[1] if c[0] != 'POST' or c[1] != '/api/plugins/store/plan' else 'plan:' + c[2]['id']
              for c in fake.calls if c[0] in ('POST', 'UPLOAD')
              and c[1] not in ('/api/plugins/store/install', '/api/cloud-machine/comfyui-hold')]
-    assert order == ['/api/backup/full/restore', '/api/cloud-machine/settings', '/api/setup/install/face_scoring',
-                     'plan:local.video', '/api/plugins/apply', '/api/setup/install/video_model',
-                     '/api/cloud-machine/models']
+    assert order[:4] == ['/api/backup/full/restore', '/api/cloud-machine/settings', 'plan:local.video',
+                         '/api/plugins/apply']
+    assert sorted(order[4:]) == ['/api/cloud-machine/models', '/api/setup/install/face_scoring',
+                                 '/api/setup/install/video_model']                        # all at the same time
     assert ('POST', '/api/cloud-machine/models', {'link': 'https://civitai.com/api/download/models/11',
                                                   'expect': {'sha256': SHA}}) in fake.calls
     state = worker.status('501')['prepare']
@@ -510,8 +511,9 @@ def test_the_preparation_restarts_comfyui_at_the_plugins_restart_and_at_its_end_
         elif call[0] == 'POST' and call[1] in ('/api/setup/install/face_scoring', '/api/plugins/apply',
                                                 '/api/setup/install/video_model'):
             seen.append(call[1])
-    assert seen == ['hold', '/api/setup/install/face_scoring', 'release', 'wait for the restart', 'hold',
-                    '/api/plugins/apply', '/api/setup/install/video_model', 'release']
+    assert seen[:5] == ['hold', 'release', 'wait for the restart', 'hold', '/api/plugins/apply']
+    assert sorted(seen[5:7]) == ['/api/setup/install/face_scoring', '/api/setup/install/video_model']
+    assert seen[7:] == ['release']
 
 
 def test_the_computer_holds_the_machine_comfyui_restarts(client, monkeypatch):
@@ -560,7 +562,36 @@ def test_unfinished_setup_and_plugins_resume_after_a_disconnect(computer, monkey
     assert 'setup:face_scoring' in record['prepared_steps']
     posted = [call[1] for call in fake.calls if call[0] == 'POST']
     assert posted.count('/api/plugins/store/install') == posted.count('/api/plugins/apply') == 1
-    assert posted.count('/api/setup/install/face_scoring') == 2
+    assert posted.count('/api/setup/install/face_scoring') == 1         # it waits for the restart
+
+
+def test_a_setup_item_that_failed_is_tried_again_after_a_disconnect(computer, monkeypatch):
+    p = profile._empty()
+    profile.merge(p, 'a', snapshot(setup=[('face_scoring', None, None)], models_=[('civitai:11:22', 100)]))
+    profile.save(worker.folder(), p)
+    fake, failed = FakeMachine(), threading.Event()
+    monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: fake)
+    post = fake.post_json
+
+    def interrupt(path, *args, **kwargs):
+        response = post(path, *args, **kwargs)
+        if path == '/api/setup/install/face_scoring':
+            failed.set()
+            return 500, {'error': 'not ready'}
+        if path == '/api/cloud-machine/models':
+            assert failed.wait(5)
+            raise worker.channel.ChannelError('lost the connection')
+        return response
+
+    monkeypatch.setattr(fake, 'post_json', interrupt)
+    worker.prepare('k', computer)
+    paused = machine.load(worker.folder())
+    assert not paused.get('prepared') and paused['prepared_steps'] == ['settings']
+    assert worker.status('501')['prepare']['state'] == 'paused'
+    monkeypatch.setattr(fake, 'post_json', post)
+    worker.prepare('k', paused)
+    record = machine.load(worker.folder())
+    assert record['prepared'] and record['failed_steps'] == [] and len(record['prepared_steps']) == 3
 
 
 def test_the_resolver_refuses_a_changed_profile_file_before_requesting_a_download(computer, monkeypatch):
@@ -987,10 +1018,10 @@ def test_the_computer_and_a_real_machine_agree_from_one_rental_to_the_next(app, 
     from app.services import face_dataset_service as svc
     from test_full_backup import _dataset_with_image, _register_run, _studio_picture, _wipe
 
-    class Machine:
+    class Machine:                              # one that still speaks in full backups only
         def get_json(self, path, timeout=None):
             answer = client.get(path)
-            return answer.status_code, answer.get_json()
+            return answer.status_code, {name: value for name, value in answer.get_json().items() if name != 'work'}
 
         def post_json(self, path, body=None, timeout=None):
             answer = client.post(path, json=body or {})
@@ -1095,7 +1126,7 @@ def test_the_machine_says_what_it_is_doing_and_what_its_backup_leaves_out(app, c
         assert answer['ok'] is True and answer['fingerprint']
         return worker._machine_report(answer['machine'])
 
-    assert says() == {'known': True, 'running': [], 'not_saved': [], 'problems': []}
+    assert says() == {'known': True, 'whole': False, 'running': [], 'not_saved': [], 'problems': []}
     with app.app_context():
         db.session.add(ImageBank(name='Holidays', source_path='/workspace/holidays'))
         db.session.commit()

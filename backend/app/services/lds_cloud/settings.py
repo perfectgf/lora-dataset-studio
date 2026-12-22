@@ -65,9 +65,13 @@ def saved_config():
     return value if isinstance(value, dict) else {}
 
 
-def from_this_computer():
-    """What this computer sends to a machine it rented."""
-    return portable(saved_config(), {name: cfg.secret(name) for name in COPIED_SECRETS})
+def from_this_computer(kept=None):
+    """What this computer sends to a machine it rented. ``kept``: the settings saved with the work of the
+    last one, for what the person never chose on this computer."""
+    payload = portable(saved_config(), {name: cfg.secret(name) for name in COPIED_SECRETS})
+    for section, node in portable(kept, {})['config'].items():
+        payload['config'][section] = {**node, **payload['config'].get(section, {})}
+    return payload
 
 
 def summary(payload):

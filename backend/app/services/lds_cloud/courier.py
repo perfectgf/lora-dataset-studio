@@ -222,7 +222,10 @@ class Return:
         self.id, self.progress = summary['id'], progress
         # The base first: incoming expects it there. Then the small files the person needs to work,
         # and the others in the order that serves them best.
-        listed = sorted(vault.files(self.id), key=lambda item: (
+        files = vault.files(self.id)
+        if len(files) != summary.get('files'):
+            raise Failed('Your saved work can no longer be read on this computer.')
+        listed = sorted(files, key=lambda item: (
             (item['root'], item['path']) != ('data', workset.BASE),
             not workset.first(item['root'], item['path'], item['size']),
             _ORDER.get(item['root'], 3), item['size'] > workset.FIRST_FILE, item['path']))
@@ -252,6 +255,9 @@ class Return:
                          separators=(',', ':')).encode('ascii')
         blocks = (raw[at:at + frames.BLOCK] for at in range(0, len(raw), frames.BLOCK))
         status, data = link.send(API + 'begin', [*frames.pack({'z': True}, blocks, dict), frames.END])
+        if status == 404:
+            raise Failed('The LDS on this machine is older and cannot take your saved work. Update it there '
+                         '(Settings → Updates), then try again.')
         if status != 200 or not isinstance(data, dict) or not data.get('ok'):
             raise Failed(_said(data, 'The machine did not accept your saved work.'))
         self._heard(data.get('work'))

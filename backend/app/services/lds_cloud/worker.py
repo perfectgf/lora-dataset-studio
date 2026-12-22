@@ -4,10 +4,12 @@ A background thread of the local LDS. Every few seconds it collects the Civitai 
 the machine and answers each one with Civitai's description of the file and a temporary download
 link, both read here with the Civitai key. Cloud settings copy keys separately. Every minute it
 merges what was installed on the machine into the cloud profile. Every half hour, when the work
-changed, it saves a full backup of the machine on this computer. Stop and Destroy save one first,
-and finish at the next start when LDS closes meanwhile.
-Once per new machine, after Ready, it prepares the machine from the profile (``profile.plan``)
-and shows its progress on the LDS Cloud page.
+changed, it saves everything the person made there on this computer (``courier``, or a full backup
+when the machine runs an older LDS). Stop and Destroy save first, and finish at the next start when
+LDS closes meanwhile.
+Once per new machine, after Ready, it prepares the machine from the profile (``profile.plan``,
+several steps at once: ``preparation``) and shows its progress on the LDS Cloud page. The larger part
+of the saved work goes on coming back while the person already works.
 """
 import logging
 import os
@@ -18,7 +20,7 @@ import urllib.parse
 
 from ... import config as cfg
 from .. import civitai_link, hf_link
-from . import channel, machine, profile, settings, vast
+from . import channel, courier, machine, preparation, profile, settings, vast, vault
 
 log = logging.getLogger(__name__)
 
@@ -39,18 +41,22 @@ LEAVING = ('stop', 'destroy')       # never both at once
 RESUME_WITHIN = 24 * 3600           # an interrupted Stop or Destroy older than this is asked again
 RESUME_UNSAVED_WITHIN = 10 * 60     # and sooner when it erases the machine without saving it
 RESUME_PATIENCE = 10 * 60           # after LDS opens, a machine that does not answer yet is not a failed save
+WAIT = 'Wait for your previous work to be restored before saving this machine.'
+RETURN_FAILED = ('Your saved work is not on this machine, so LDS does not replace it with what is there: {} '
+                 'Try again on the LDS Cloud page. Save any new work manually from the machine before destroying '
+                 'it without saving.')
 RESTORE_PAUSED = ('LDS could not confirm a complete restore. Your previous backup is protected. '
                   'Save any new work manually from the machine before destroying it without saving.')
 
 _RUN = secrets.token_hex(8)          # tells a Stop or Destroy of this run of LDS from one an earlier run left
 _opened = time.time()
 _state_lock = threading.Lock()
-_state = {'prepare': None, 'backup': None, 'stop': None, 'destroy': None, 'report': None}
+_state = {'prepare': None, 'return': None, 'backup': None, 'stop': None, 'destroy': None, 'report': None}
 _cache_lock = threading.Lock()
 _cache = {'machine': None, 'link': None, 'until': 0.0}
 _backup_lock = threading.Lock()
 _running = set()
-_last = {'machine': None, 'capture': 0.0, 'backup': 0.0, 'prepare': 0.0, 'hold': 0.0}
+_last = {'machine': None, 'capture': 0.0, 'backup': 0.0, 'prepare': 0.0, 'return': 0.0, 'hold': 0.0}
 _wake = threading.Event()
 _thread = None
 
@@ -61,6 +67,10 @@ class StepError(Exception):
 
 class BackupError(Exception):
     """A message for the person: the work could not be saved here."""
+
+
+class Halt(Exception):
+    """The preparation stops before its next step. The page says why."""
 
 
 def folder():
@@ -83,7 +93,7 @@ def status(machine_id=None):
     it last said of itself, last backup."""
     with _state_lock:
         out = {name: dict(value) if value else None for name, value in _state.items()}
-    for name in ('prepare', 'stop', 'destroy', 'report'):
+    for name in ('prepare', 'return', 'stop', 'destroy', 'report'):
         if out[name] and out[name].get('machine') != machine_id:
             out[name] = None
     return out
@@ -209,7 +219,7 @@ def tick():
         return IDLE
     now = time.time()
     if _last['machine'] != record['id']:       # a new machine: read it now, first backup in half an hour
-        _last.update(machine=record['id'], capture=0.0, backup=now, prepare=0.0)
+        _last.update({'machine': record['id'], 'capture': 0.0, 'backup': now, 'prepare': 0.0, 'return': 0.0})
     leaving = any(busy(name) for name in LEAVING)
     try:
         link = connect(key, record)
@@ -227,11 +237,17 @@ def tick():
         return IDLE
     if record.get('restore_failed'):
         _set('prepare', machine=record['id'], state='paused', message=RESTORE_PAUSED)
-    elif record.get('prepare') and not record.get('prepared'):
-        if now - _last['prepare'] >= PREPARE_RETRY and not leaving:
-            _last['prepare'] = now
-            spawn('prepare', prepare, key, record)
-    elif now - _last['backup'] >= BACKUP_EVERY and not leaving:
+        return TICK
+    if leaving:
+        return TICK
+    preparing, back = record.get('prepare') and not record.get('prepared'), record.get('returning') or {}
+    if preparing and now - _last['prepare'] >= PREPARE_RETRY:
+        _last['prepare'] = now
+        spawn('prepare', prepare, key, record)
+    if back.get('placed') and not back.get('whole') and now - _last['return'] >= PREPARE_RETRY:
+        _last['return'] = now
+        spawn('return', bring_rest, key, record)
+    if (not preparing or back.get('placed')) and now - _last['backup'] >= BACKUP_EVERY:
         _last['backup'] = now
         spawn('backup', periodic_backup, key, record)
     return TICK
@@ -328,12 +344,16 @@ def resolve_gated(link):
 
 # ── the profile: what the machine has ───────────────────────────────────────
 
-def _machine_report(says):
+def _machine_report(says, work=None):
     """What the machine says of itself (lds_cloud.work on it), as short lines for the page. An older
-    machine says nothing: ``known`` is then False, and its backup carries no Test Studio picture."""
-    known = isinstance(says, dict)
+    machine says nothing: ``known`` is then False, and its backup carries no Test Studio picture.
+    ``whole``: it can hand over everything the person made (``outgoing``), and not_saved is then what
+    even that leaves out."""
+    known, whole = isinstance(says, dict), isinstance(work, dict) and work.get('version') == 1
     lines = {name: says.get(name) if known else None for name in ('running', 'not_saved', 'problems')}
-    return {'known': known,
+    if whole:
+        lines['not_saved'] = work.get('not_saved')
+    return {'known': known, 'whole': whole,
             **{name: [' '.join(line.split())[:160] for line in value if isinstance(line, str)][:10]
                if isinstance(value, list) else [] for name, value in lines.items()}}
 
@@ -344,12 +364,22 @@ def capture(link, record):
     status_code, data = link.get_json('/api/cloud-machine/profile')
     if status_code != 200 or not isinstance(data, dict) or not data.get('ok'):
         return None
-    _set('report', machine=record['id'], **_machine_report(data.get('machine')))
+    _set('report', machine=record['id'], **_machine_report(data.get('machine'), data.get('work')))
     with profile.lock():
         current = profile.load(folder())
         if profile.merge(current, record.get('label') or record['id'], data.get('profile')):
             profile.save(folder(), current)
+    _members_back(link, record)
     return data.get('fingerprint')
+
+
+def _members_back(link, record):
+    """Patreon was linked on the machine after its preparation: the members plugins that waited for it are
+    installed, as soon as nothing runs there, since they need a restart of LDS."""
+    if (record.get('members_waiting') and record.get('prepared')
+            and not (status(record['id'])['report'] or {}).get('running') and _members_allowed(link)):
+        machine.note(folder(), record['id'], prepared=False, members_waiting=False)
+        _last['prepare'] = 0.0
 
 
 def refresh(key, record):
@@ -406,12 +436,13 @@ def _prune(directory, keep):
 
 
 def save_backup(link, record):
-    """Save a full backup of the machine on this computer, unless nothing changed since the last
-    one. Returns 'saved' or 'unchanged'; raises BackupError with a message for the person."""
+    """Save the machine's work on this computer, unless nothing changed since the last time.
+    Returns 'saved' or 'unchanged'; raises BackupError with a message for the person."""
     with _backup_lock:          # one at a time: Destroy waits for a periodic one
+        from .. import full_backup
         try:
             return _save_backup(link, record)
-        except (StepError, channel.ChannelError, BackupError) as exc:
+        except (StepError, channel.ChannelError, BackupError, courier.Failed, full_backup.DiskSpaceError) as exc:
             message = str(exc) or 'The machine stopped answering during the backup.'
             _set('backup', state='failed', message=message)
             raise BackupError(message) from None
@@ -444,6 +475,55 @@ def _left_out(result):
     return f'The machine could not back up the dataset "{skipped[0]["name"]}"{others}: {reason}.'
 
 
+def _refuse_to_replace(active, last):
+    """A machine that has not got the previous work back never replaces the copy kept here."""
+    back = active.get('returning') or {}
+    if active.get('restore_failed') or active.get('restoring'):
+        raise BackupError(RESTORE_PAUSED)
+    if back.get('id') and not back.get('placed'):
+        raise BackupError(RETURN_FAILED.format(back['error']) if back.get('error') else WAIT)
+    if back.get('id') or not active.get('prepare') or active.get('prepared'):
+        return
+    steps, save = active.get('prepared_steps') or [], None if back else vault.latest(last)
+    if (save and save.get('machine') != active['id']
+            or last and last.get('machine') != active['id'] and 'restore:' + str(last.get('name')) not in steps):
+        raise BackupError(WAIT)
+
+
+def _save_work(link, record, active, last):
+    """Everything the person made on the machine, file by file, into the vault of this computer."""
+    back, started = active.get('returning') or {}, None
+    if last and (last.get('machine') == active['id']
+                 or 'restore:' + str(last.get('name')) in (active.get('prepared_steps') or [])):
+        started = vault.ZIP + str(last.get('name'))      # an older LDS saved this work until now
+    elif back.get('placed'):
+        started = back['id']
+    saved = courier.save(link, machine=record['id'], label=record['label'], started_from=started,
+                         progress=lambda done, total: _set('backup', state='running', message='', done=done, total=total),
+                         reconnect=lambda: connect(_vast_key(), record, force=True))
+    if saved is None:
+        _set('backup', state='done', message='')
+        return 'unchanged'
+    _forget_backups(vault.prune({back['id']} if back.get('id') and not back.get('whole') else ()))
+    _set('backup', state='done', at=saved['at'], message='')
+    return 'saved'
+
+
+def _forget_backups(names):
+    """Remove the full backups that two saves replaced, and the older ones kept beside them."""
+    paths = {path: path.stat().st_mtime for path in (folder() / profile.BACKUPS).glob('lds-full-backup-*.zip')}
+    replaced = [at for path, at in paths.items() if path.name in names]
+    for path, at in paths.items():
+        if replaced and at <= max(replaced):
+            path.unlink(missing_ok=True)
+    if names:
+        with profile.lock():
+            current = profile.load(folder())
+            if current['backup'] and current['backup'].get('name') in names:
+                current['backup'] = None
+                profile.save(folder(), current)
+
+
 def _save_backup(link, record):
     # Destroy can be requested while a new machine is still preparing. Even a perfectly
     # valid export of that machine could replace the only complete copy of the old one.
@@ -452,12 +532,10 @@ def _save_backup(link, record):
         raise BackupError('The machine changed before its backup could start.')
     with profile.lock():
         last = profile.load(folder()).get('backup')
-    if active.get('restore_failed') or active.get('restoring'):
-        raise BackupError(RESTORE_PAUSED)
-    if (last and last.get('machine') != active['id'] and active.get('prepare')
-            and not active.get('prepared') and 'restore:' + str(last.get('name')) not in active.get('prepared_steps', [])):
-        raise BackupError('Wait for your previous work to be restored before saving this machine.')
+    _refuse_to_replace(active, last)
     fingerprint = capture(link, record)
+    if (status(record['id'])['report'] or {}).get('whole'):
+        return _save_work(link, record, active, last)
     directory = folder() / profile.BACKUPS
     # A copy made before this computer asked for the Test Studio pictures is not the machine's work.
     whole = (last or {}).get('studio') or not (status(record['id'])['report'] or {}).get('known')
@@ -482,6 +560,8 @@ def _save_backup(link, record):
     name, size = str(result.get('name') or ''), result.get('size_bytes')
     if not name.startswith('lds-full-backup-') or not name.endswith('.zip') or os.path.basename(name) != name:
         raise BackupError('The machine did not name its backup.')
+    from .. import full_backup
+    full_backup.ensure_free_space([(directory, size if type(size) is int else 0)], "save your machine's work here")
     directory.mkdir(parents=True, exist_ok=True)
     part = directory / (name + '.part')
     try:
@@ -762,10 +842,19 @@ def _plugin(link, plugin_id, record):
         raise StepError(_error(data, 'The store could not install this plugin.'))
 
 
-def _apply(link, record):
-    """Restart the machine's LDS with its new plugins and wait until it answers again. ComfyUI
-    restarts just before, once, for the node packs installed so far; the hold then goes on for
-    the plugins' own Setup items."""
+def _commit(link, back):
+    """Ask for the restart on the person's base. A request of someone else there can be on its way."""
+    for _attempt in range(5):
+        if back.commit(link) != 'busy':
+            return
+        time.sleep(POLL)
+    raise StepError('Something is still running on the machine.')
+
+
+def _apply(link, record, back=None):
+    """Restart the machine's LDS with its new plugins, on the person's own base when its files came
+    back (``back``), and wait until it answers again. ComfyUI restarts just before, once, for the
+    node packs installed so far; the hold then goes on for the plugins' own Setup items."""
     status_code, health = link.get_json('/api/health')
     boot = (health or {}).get('boot') if isinstance(health, dict) else None
     if status_code != 200 or not boot:
@@ -777,9 +866,12 @@ def _apply(link, record):
     _hold_comfyui(link, force=True)
     if not machine.note(folder(), record['id'], apply_boot=boot):
         raise channel.ChannelError('The rental changed during restart.')
-    status_code, data = link.post_json('/api/plugins/apply', {})
-    if status_code != 200:
-        raise StepError(_error(data, 'LDS on the machine could not restart with its plugins.'))
+    if back is not None:
+        _commit(link, back)
+    else:
+        status_code, data = link.post_json('/api/plugins/apply', {})
+        if status_code != 200:
+            raise StepError(_error(data, 'LDS on the machine could not restart with its plugins.'))
     deadline = time.time() + RESTART_TIMEOUT
     while time.time() < deadline:
         time.sleep(POLL)
@@ -822,10 +914,10 @@ def _model(link, item):
     raise StepError('The download did not finish in time. It goes on in Test Studio.')
 
 
-def _settings(link):
+def _settings(link, kept=None):
     """This computer's settings and API keys to the machine (lds_cloud.settings). The keys travel in
     the body of one POST through the portal, never in a URL; the status keeps names and counts."""
-    payload = settings.from_this_computer()
+    payload = settings.from_this_computer(kept)
     status_code, data = link.post_json('/api/cloud-machine/settings', payload)
     if status_code != 200 or not (data or {}).get('ok'):
         raise StepError(_error(data, 'The machine did not take your settings.'))
@@ -838,7 +930,7 @@ def run_step(link, step, current, record):
     if kind == 'restore':
         _restore(link, current.get('backup') or {}, record)
     elif kind == 'settings':
-        _settings(link)
+        _settings(link, (current.get('work') or {}).get('config'))
     elif kind == 'setup':
         _setup(link, step['key'])
     elif kind == 'plugin':
@@ -850,87 +942,229 @@ def run_step(link, step, current, record):
         _model(link, current['models'].get(step['key']) or {})
 
 
+def _starting_work(record, current):
+    """The save this machine starts from, or None. Chosen once: its own saves come after."""
+    back = record.get('returning')
+    if back is None:
+        save = vault.latest(current.get('backup'))
+        fresh = not record.get('prepared_steps') and not record.get('restoring')
+        back = {'id': save['id']} if save and save.get('machine') != record['id'] and fresh else {'id': None}
+        if not machine.note(folder(), record['id'], returning=back):
+            raise channel.ChannelError('The rental changed.')
+        record['returning'] = back
+    if not back.get('id') or back.get('error'):
+        return None
+    return vault.get(back['id']) or {'id': back['id'], 'missing': True}
+
+
+class _Preparation:
+    """One pass over the steps a new machine still needs."""
+
+    def __init__(self, key, record, link):
+        self.key, self.record = key, record
+        with profile.lock():
+            current = profile.load(folder())
+        allowed = _members_allowed(link)
+        current['work'] = _starting_work(record, current)
+        if (current['backup'] or {}).get('machine') == record['id']:
+            current['backup'] = None                          # what it saved itself is already on it
+        steps, self.notes = profile.plan(current, allowed)
+        self.waiting = not allowed and any(item.get('members') for item in current['plugins'].values())
+        self.done = set(record.get('prepared_steps') or [])
+        if record.get('apply_pending') or any(step['kind'] in ('plugin', 'work') and step['id'] not in self.done
+                                              for step in steps):
+            self.done.discard('apply')
+            if not any(step['kind'] == 'apply' for step in steps):
+                steps.insert(0, {'id': 'apply', 'kind': 'apply', 'key': 'apply', 'label': 'Restarting LDS with its plugins'})
+        self.current, self.steps = current, preparation.arrange(profile.timed(current, steps))
+        self.failed, self.again, self.active = list(record.get('failed_steps') or []), [], {}
+        self.back, self.sending = None, None                  # the saved work on its way, and its pace
+        self.lock = threading.Lock()
+
+    # what the page shows
+
+    def _count(self):
+        return sum(1 for step in self.steps if step['id'] in self.done)
+
+    def show(self, step, **more):
+        with self.lock:
+            self.active[step['id']] = {'label': step['label'], 'kind': step['kind'], 'key': step['key'], **more}
+            _set('prepare', active=list(self.active.values()))
+
+    def over(self, step, problem=None, **fields):
+        """A step ended, for good: it never runs again on this machine unless the person asks."""
+        with self.lock:
+            self.active.pop(step['id'], None)
+            if problem:
+                self.failed.append({name: step[name] for name in ('id', 'label', 'kind', 'key')} | {'message': problem})
+            self.done.add(step['id'])
+            machine.note(folder(), self.record['id'], prepared_steps=sorted(self.done), failed_steps=self.failed, **fields)
+            _set('prepare', active=list(self.active.values()), failed=list(self.failed), done=self._count())
+
+    # one step
+
+    def run(self, step, retry=False):
+        link = connect(self.key, self.record)
+        if link is None:
+            raise channel.ChannelError('The machine is no longer available.')
+        self.show(step)
+        _hold_comfyui(link)
+        fields = {'restore': {'restoring': None, 'restore_submitted': False},
+                  'apply': {'apply_pending': False, 'apply_boot': None}}.get(step['kind'], {})
+        try:
+            if step['kind'] == 'work':
+                self._send_first(link, step)
+            elif step['kind'] == 'apply':
+                self._restart(link, step)
+            else:
+                run_step(link, step, self.current, self.record)
+        except (StepError, courier.Failed) as exc:
+            if step['kind'] == 'restore':
+                machine.note(folder(), self.record['id'], restore_failed=True)
+                self.failed.append({**{name: step[name] for name in ('id', 'label', 'kind', 'key')}, 'message': str(exc)})
+                raise Halt(RESTORE_PAUSED) from None
+            if step['kind'] == 'apply':
+                raise Halt(str(exc) + ' LDS will retry.') from None
+            if step['kind'] == 'setup' and not retry:   # e.g. the caption model while the machine's Ollama starts
+                with self.lock:
+                    self.active.pop(step['id'], None)
+                    self.again.append(step)             # no checkpoint before the retry, even if the connection drops
+                    _set('prepare', active=list(self.active.values()))
+                return
+            if step['kind'] == 'work':
+                fields = self._not_back(str(exc))
+            self.over(step, str(exc), **fields)
+        else:
+            self.over(step, **fields)
+
+    # the saved work: its first part, then the restart on it
+
+    def _not_back(self, why):
+        self.back, self.record['returning'] = None, {'id': self.record['returning']['id'], 'error': why}
+        return {'returning': self.record['returning']}
+
+    def _send_first(self, link, step):
+        save, began = self.current['work'], {}
+        if save.get('missing'):
+            raise StepError('It can no longer be read on this computer.')
+
+        def progress(done, total):
+            now = time.time()
+            began.setdefault('at', now)
+            began.setdefault('done', done)
+            sent, spent = done - began['done'], now - began['at']
+            self.sending = (total - done) * spent / sent if sent > 0 and spent >= 5 else None
+            self.show(step, done=done, total=total)
+        back = courier.Return(save, progress)
+        back.begin(link)
+        back.send_first(link, lambda: connect(self.key, self.record, force=True))
+        self.back = back
+
+    def left(self):
+        """The seconds before the restart, as far as the pace of the upload tells."""
+        return self.sending or 0
+
+    def _restart(self, link, step):
+        wanted = (self.record.get('returning') or {})
+        if wanted.get('id') and not wanted.get('error') and not wanted.get('placed') and self.back is None:
+            self._send_first(link, step)              # sent before LDS was closed here: nearly nothing is left
+        back = self.back if self.back is not None and self.back.state != 'placed' else None
+        if back is not None or self.record.get('apply_pending'):
+            try:
+                _apply(link, self.record, back)
+            except courier.Failed as exc:             # refused before the restart: the plugins still need theirs
+                self._lost(str(exc))
+                if self.record.get('apply_pending'):
+                    _apply(link, self.record)
+        if self.back is not None:
+            try:
+                self.back.placed(link)
+            except courier.Failed as exc:
+                self._lost(str(exc))
+            else:
+                self.record['returning'] = {'id': wanted['id'], 'placed': True}
+                machine.note(folder(), self.record['id'], returning=self.record['returning'])
+                _last.update({'backup': time.time(), 'return': 0.0})
+                wake()
+
+    def _lost(self, why):
+        work = next(step for step in self.steps if step['kind'] == 'work')
+        self.over(work, why, **self._not_back(why))
+
+    def go(self, link):
+        lost = (channel.ChannelError, vast.VastError, Halt)
+        todo = [step for step in self.steps if step['id'] not in self.done]
+        _set('prepare', machine=self.record['id'], state='running', total=len(self.steps), done=self._count(), active=[],
+             notes=self.notes, failed=list(self.failed), message='')
+        if todo:
+            _hold_comfyui(link, force=True)
+        preparation.Runner(self.steps, self.done, self.run, lost=lost, left=self.left).go()
+        if self.again:                               # one more try, once everything else is in place
+            time.sleep(SETUP_RETRY_AFTER)
+            again = [{**step, 'after': set(), 'early': None} for step in self.again]
+            preparation.Runner(again, (), lambda step: self.run(step, retry=True), lost=lost).go()
+        if todo:
+            try:
+                _release_comfyui(connect(self.key, self.record) or link)   # once, for the node packs held meanwhile
+            except channel.ChannelError:
+                log.info('LDS Cloud: the machine missed the end of its preparation; its hold lapses by itself')
+        machine.note(folder(), self.record['id'], prepared=True, members_waiting=self.waiting)
+        _set('prepare', state='done', active=[], message='')
+
+
 def prepare(key, record):
-    """Put the profile back on a new machine, resuming after the steps already done."""
+    """Put the profile back on a new machine, several steps at once, resuming after those already done."""
     if record.get('restore_failed'):
         _set('prepare', machine=record['id'], state='paused', message=RESTORE_PAUSED)
         return
-    link = connect(key, record, force=True)
+    link, work = connect(key, record, force=True), None
     if link is None:
         return
-    with profile.lock():
-        current = profile.load(folder())
-    steps, notes = profile.plan(current, _members_allowed(link))
-    done = set(record.get('prepared_steps') or [])
-    if record.get('apply_pending'):
-        done.discard('apply')
-        if not any(step['kind'] == 'apply' for step in steps):
-            steps.insert(0, {'id': 'apply', 'kind': 'apply', 'key': 'apply', 'label': 'Restarting LDS with its plugins'})
-    todo = [step for step in steps if step['id'] not in done]
-    failed = []
-    _set('prepare', machine=record['id'], state='running', total=len(steps), current='', notes=notes,
-         failed=[], progress=None, message='', done=sum(1 for step in steps if step['id'] in done))
-    again = []
     try:
-        if todo:
-            _hold_comfyui(link, force=True)
-        for step in steps:
-            if step['id'] in done:
-                continue
-            _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
-            _hold_comfyui(link)
-            try:
-                if step['kind'] == 'settings':  # the previous restore may have taken hours
-                    link = connect(key, record, force=True)
-                    if link is None:
-                        raise channel.ChannelError('The machine is no longer available.')
-                run_step(link, step, current, record)
-            except StepError as exc:
-                if step['kind'] == 'restore':
-                    machine.note(folder(), record['id'], restore_failed=True)
-                    _set('prepare', state='paused', current='', progress=None, message=RESTORE_PAUSED,
-                         failed=[{**step, 'message': str(exc)}])
-                    _release_comfyui(link)
-                    return
-                if step['kind'] == 'setup':     # e.g. the caption model while the machine's Ollama starts
-                    again.append(step)
-                    continue  # no checkpoint before the retry, even if the connection drops
-                elif step['kind'] == 'apply':
-                    _set('prepare', state='paused', current='', progress=None, message=str(exc) + ' LDS will retry.')
-                    _release_comfyui(link)
-                    return
-                else:
-                    failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
-                    _set('prepare', failed=list(failed))
-            done.add(step['id'])
-            extra = {'restoring': None, 'restore_submitted': False} if step['kind'] == 'restore' else {}
-            if step['kind'] == 'apply':
-                extra = {'apply_pending': False, 'apply_boot': None}
-            machine.note(folder(), record['id'], prepared_steps=sorted(done), **extra)
-            _set('prepare', done=sum(1 for item in steps if item['id'] in done))
-        if again:
-            time.sleep(SETUP_RETRY_AFTER)
-        for step in again:                      # one more try, once everything else is in place
-            _set('prepare', current=step['label'], step=step['kind'], key=step['key'])
-            _hold_comfyui(link)
-            try:
-                run_step(link, step, current, record)
-            except StepError as exc:
-                failed.append({'label': step['label'], 'kind': step['kind'], 'key': step['key'], 'message': str(exc)})
-                _set('prepare', failed=list(failed))
-            done.add(step['id'])
-            machine.note(folder(), record['id'], prepared_steps=sorted(done))
-            _set('prepare', done=sum(1 for item in steps if item['id'] in done))
+        work = _Preparation(key, record, link)
+        work.go(link)
+    except Halt as exc:
+        _set('prepare', state='paused', active=[], message=str(exc), failed=list(work.failed))
+        _release_comfyui(link)
     except (channel.ChannelError, vast.VastError):
         _forget_link()
-        _set('prepare', state='paused', current='', progress=None,
+        _set('prepare', machine=record['id'], state='paused', active=[],
              message='The machine stopped answering. LDS goes on when it answers again.')
-        return
-    if todo:
-        try:
-            _release_comfyui(link)              # ComfyUI restarts once for the node packs held meanwhile
-        except channel.ChannelError:
-            log.info('LDS Cloud: the machine missed the end of its preparation; its hold lapses by itself')
-    machine.note(folder(), record['id'], prepared=True)
-    _last['backup'] = time.time()
-    _set('prepare', state='done', current='', step=None, key=None, progress=None, message='')
+
+
+def retry(record):
+    """The person asks for what failed during the preparation once more."""
+    failed = {item.get('id') for item in record.get('failed_steps') or []}
+    fields = {'prepared': False, 'failed_steps': [],
+              'prepared_steps': [step for step in record.get('prepared_steps') or [] if step not in failed]}
+    if (record.get('returning') or {}).get('error'):
+        fields['returning'] = {'id': record['returning']['id']}
+    machine.note(folder(), record['id'], **fields)
+    _last['prepare'] = 0.0
+    wake()
+
+
+def bring_rest(key, record):
+    """The larger files of the saved work go back to the machine while the person already works there."""
+    save_id = record['returning']['id']
+
+    def show(done, total):
+        _set('return', done=done, total=total)
+    try:
+        link, save = connect(key, record, force=True), vault.get(save_id)
+        if link is None:
+            return
+        _set('return', machine=record['id'], state='running', message='')
+        if save is None:
+            raise courier.Failed('Your saved work can no longer be read on this computer.')
+        back = courier.Return(save, show)
+        back.begin(link)
+        back.send_rest(link, lambda: connect(key, record, force=True))
+        machine.note(folder(), record['id'], returning={'id': save_id, 'placed': True, 'whole': True, 'lost': len(back.lost)})
+        _set('return', state='done', lost=len(back.lost))
+    except courier.Failed as exc:
+        _set('return', machine=record['id'], state='failed', message=str(exc))
+    except (channel.ChannelError, vast.VastError):
+        _forget_link()
+        _set('return', machine=record['id'], state='paused',
+             message='The machine stopped answering. LDS goes on when it answers again.')
