@@ -74,14 +74,17 @@ def status():
     key = _key()
 
     def run():
-        problem = ''
+        problem, other_key = '', False
         try:
             view = machine.view(key, _data_dir()) if key else machine.last_known(_data_dir())
         except vast.VastError as exc:
             # The rental goes on while vast.ai refuses the key or does not answer: the page keeps
             # showing it, with what is saved here and the field to paste a new key.
             view, problem = machine.last_known(_data_dir()), str(exc)
-        return jsonify({'ok': True, 'key': bool(key), 'account': vast.account(key) if key else None,
+            other_key = isinstance(exc, machine.OtherKey)
+        account = vast.account(key) if key else None
+        return jsonify({'ok': True, 'key': bool(key), 'account': account,
+                        'needs_key': not key or other_key or bool(account.get('refused')),
                         'machine': view, 'problem': problem,
                         'previous': None if view else machine.previous(_data_dir()),
                         'profile': _profile_view(), 'sync': worker.status((view or {}).get('id'))})

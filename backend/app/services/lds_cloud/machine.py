@@ -35,12 +35,16 @@ def remember_current_key(data_dir, key):
             save(data_dir, record)
 
 
+class OtherKey(vast.VastError):
+    """The key changed and its account does not show the rental: only the first one can help."""
+
+
 def _check_account(key, record):
     # A new key may see an empty account while the old one is still billed.
     # A positive match by ID and label in view() allows a rotated key instead.
     if record.get('key_tag') and record['key_tag'] != _key_tag(key, record['label']):
-        raise vast.VastError('The key changed and the rental cannot be verified. Connect the original '
-                             'vast.ai account and refresh LDS Cloud.', 409)
+        raise OtherKey('The key changed and the rental cannot be verified. Connect the original '
+                       'vast.ai account and refresh LDS Cloud.', 409)
 
 
 def load(data_dir):
@@ -96,6 +100,8 @@ def previous(data_dir):
 
 START_GRACE = 600     # seconds a machine may stay exited while vast.ai starts it, before "failed"
 GPU_WAIT = 60         # a machine that already ran and is still off after this long waits for its GPU
+_watching_since = time.time()
+_heard = {}           # {machine id: when its LDS last answered}, for this run of LDS
 _ERROR_WORDS = ('error', 'fail', 'unable', 'cannot')
 _OFF = ('exited', 'stopped', 'offline', 'unknown')
 
@@ -126,6 +132,11 @@ def phase(inst, answers, since=None, now=None, used=False):
     return 'starting'
 
 
+def heard(machine_id):
+    """The machine's LDS just answered: the page tells a restart from an installation that is stuck."""
+    _heard[machine_id] = time.time()
+
+
 def _details(record, inst=None):
     """The rental as the page shows it, from vast.ai's answer or, without one, from the record."""
     inst = inst or {}
@@ -135,8 +146,8 @@ def _details(record, inst=None):
             'per_hour': round(float(hourly), 3) if isinstance(hourly, (int, float)) else record.get('per_hour'),
             'where': inst.get('geolocation') or record.get('where') or '',
             'rented_at': record.get('rented_at'),
-            'started_at': max(record.get('rented_at') or 0, record.get('started_at') or 0) or None,
-            'used': bool(record.get('ready_at')),
+            'started_at': max(record.get('rented_at') or 0, record.get('started_at') or 0) or None,   # last Start
+            'used': bool(record.get('ready_at') or record.get('prepared')),
             # The host sets this date. Past it the machine does not start again and vast.ai can delete it.
             'ends_at': float(ends) if isinstance(ends, (int, float)) and ends > 0 else None}
 
@@ -169,12 +180,17 @@ def view(key, data_dir, *, probe=True):
             if pem and pem != record.get('pem'):
                 record['pem'] = pem
                 save(data_dir, record)
-        if answers and not record.get('ready_at'):
-            record['ready_at'] = time.time()
-            save(data_dir, record)
+        if answers:
+            heard(record['id'])
+            if not record.get('ready_at'):
+                record['ready_at'] = time.time()
+                save(data_dir, record)
         details = _details(record, inst)
         current = phase(inst, answers, since=details['started_at'], used=details['used'])
-        return {**details, 'phase': current,
+        silent = details['started_at'] or 0
+        if details['used']:               # it answered before: count from the last time, not from Start
+            silent = max(silent, _heard.get(record['id'], _watching_since))
+        return {**details, 'phase': current, 'silent_since': silent or None,
                 'ready_after': (round(record['ready_at'] - record['rented_at'])
                                 if record.get('ready_at') and record.get('rented_at') else None),
                 'message': str(inst.get('status_msg') or '')[:160] if current in ('starting', 'failed') else ''}

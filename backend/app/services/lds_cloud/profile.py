@@ -153,7 +153,7 @@ def items(profile):
         out.append({'kind': 'backup', 'key': backup.get('name'), 'label': 'Your saved work',
                     'detail': f'Settings, datasets, training runs, LDS-trained LoRAs{studio}', 'at': backup.get('at'),
                     'bytes': backup.get('bytes'), 'seconds': round(_seconds(backup.get('bytes'), UPLOAD_RATE)),
-                    'removable': False})
+                    'machine': backup.get('machine'), 'removable': False})
     for action, item in sorted(profile['setup'].items(), key=lambda kv: (bool((kv[1] or {}).get('plugin')), kv[0])):
         if (item or {}).get('plugin') and item['plugin'] not in profile['plugins']:
             continue            # its plugin is not in the profile: never installed (plan), so never counted

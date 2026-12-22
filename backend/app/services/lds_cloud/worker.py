@@ -174,6 +174,7 @@ def connect(key, record, force=False):
             machine.note(folder(), record['id'], **first)
             record.update(first)
         if answers:
+            machine.heard(record['id'])
             link = channel.Machine(inst, pem)
     with _cache_lock:
         old = _cache['link']
