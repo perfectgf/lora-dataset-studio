@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-22-lds-cloud-stop-destroy', date: '2026-12-22',
+    title: 'LDS Cloud keeps more of your work when you stop or destroy a machine',
+    blurb: 'LDS Cloud now also saves your Test Studio pictures, your large datasets and the last save of a training you never imported, and puts them back on your next machine. Stop can save your work first. Destroy says what is running and names the image banks and videos it erases without saving. If you close LDS meanwhile, it finishes the next time it runs. The page also shows your vast.ai credit, the end of the rental, and a machine that waits for its GPU.',
+    to: '/lds-cloud',
+  },
+  {
     id: '2026-12-19-similar-dataset-images', date: '2026-12-19',
     title: 'Review similar images before training',
     blurb: 'In Dataset → Images, choose Find similar images to compare kept and undecided shots side by side. Reject a repeat without deleting the file or starting a training run.',

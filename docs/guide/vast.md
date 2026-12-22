@@ -23,8 +23,8 @@ Open LDS on your computer, any computer that runs it, with or without a GPU (see
 1. **What you get**: the studio on an RTX 4090 or 5090, what it costs and where your work lives.
 2. **Your vast.ai account**: **Create my vast.ai account** opens [vast.ai](https://cloud.vast.ai/?ref_id=683073). Add credit there, at least $5 by card or crypto, from [Billing](https://cloud.vast.ai/billing/?ref_id=683073).
 3. **Connect LDS to your account**: open [Keys](https://cloud.vast.ai/manage-keys/?ref_id=683073) in the console, create a key and paste it into the page. LDS keeps it on your computer as `VAST_API_KEY`, the key [Cloud training](../../bundled/cloud_training/) also uses: if it is already set, LDS is already connected.
-4. **Choose your machine**: **Find machines** lists the three best offers of the moment: an RTX 4090 or 5090 with 24 GB of GPU memory, reliability of 99.5 % or more and a download speed of 1500 Mbps or more. Each shows its price per hour with its disk, and an estimate for two hours with the first downloads. The disk is 150 GB, or what your cloud profile installs plus 50 GB, up to 400 GB. **Rent this machine**, then **Rent now** confirms the price; if it moved since the list, LDS rents up to 5 % above it and asks you again beyond that.
-5. **Your machine**: the page follows it while it starts and LDS installs itself on it, about five minutes the first time, then offers **Open LDS Cloud**, **Stop**, **Start again** and **Destroy…**.
+4. **Choose your machine**: **Find machines** lists the three best offers of the moment: an RTX 4090 or 5090 with 24 GB of GPU memory, reliability of 99.5 % or more and a download speed of 1500 Mbps or more. Each shows its price per hour with its disk, an estimate for two hours with the first downloads, and the date until which its host offers it. The disk is 150 GB, or what your cloud profile installs plus 50 GB, up to 400 GB. **Rent this machine**, then **Rent now** confirms the price; if it moved since the list, LDS rents up to 5 % above it and asks you again beyond that.
+5. **Your machine**: the page follows it while it starts and LDS installs itself on it, about five minutes the first time, then offers **Open LDS Cloud**, **Stop…**, **Start again** and **Destroy…**. If the machine is still not ready after 25 minutes, the page says so and opens the machine's portal, whose logs show where the installation stopped.
 
 In the machine's LDS, open **Setup** and install what you need. Each feature downloads its models the first time.
 
@@ -39,7 +39,7 @@ In the machine's LDS, open **Setup** and install what you need. Each feature dow
 | **Stopped** | Only the disk: about $1 a day for 150 GB at $0.20 per GB per month, more for a larger disk |
 | **Destroyed** | Nothing more |
 
-Below $2 of credit, the page warns you to add some before renting.
+The page shows the credit you have left and how long it lasts at the machine's price, and warns you below $2. LDS never stops a machine by itself to spare your credit. At zero, vast.ai stops the machine, then destroys it with its files unless a card is saved in your account.
 
 ## Open the machine
 
@@ -50,13 +50,19 @@ Below $2 of credit, the page warns you to add some before renting.
 | | Keeps | Pays |
 |---|---|---|
 | **Stop** | Everything on the machine: datasets, LoRAs, models, settings | Only the disk, about $1 a day |
-| **Destroy** | Nothing: the disk is erased | Nothing more |
+| **Destroy** | Nothing on the machine: the disk is erased | Nothing more |
 
-Both are on the LDS Cloud page, and **Destroy** asks you to confirm. **Start again** restarts a stopped machine. If someone else rented its GPU in the meantime, it starts once that GPU is free, so do not leave the only copy of your work on a stopped machine for long.
+Both are on the LDS Cloud page, and both say what is running on the machine, since they interrupt it. **Stop…** offers **Save and stop**, which saves your work on your computer first, or **Stop now**. **Destroy…** saves it first, and names the image banks and videos it erases without saving them. If you close LDS while it saves, it finishes the next time it runs, and the machine stays billed until then. If the machine is working by that time, or more than a day has passed, LDS asks you again instead.
+
+**Start again** restarts a stopped machine. If someone else rented its GPU in the meantime, the page shows **Waiting for its GPU**: your files are still on the machine, and it starts once that GPU is free. That can take long, so do not leave the only copy of your work on a stopped machine.
+
+Every rental has an end date, set by its host. The page shows it, with a warning during the last 48 hours. Past that date the machine does not start again, and [vast.ai](https://cloud.vast.ai/?ref_id=683073) can delete it with its files 48 hours later.
 
 ## Your work and your cloud profile
 
-While the machine runs, LDS on your computer saves the machine's work there (settings without API keys, datasets, training runs and LDS-trained LoRAs) every half hour when something changed, and once more when you choose **Destroy…**. If the machine does not answer, LDS says so and offers **Destroy without saving**. API keys are never in that backup: LDS copies them from your computer instead (below).
+While the machine runs, LDS on your computer saves the machine's work there every half hour when something changed, and once more when you choose **Save and stop** or **Destroy…**: settings without API keys, datasets, training runs, LoRAs trained by LDS, and Test Studio pictures with their notes and presets. The last save of a training is included even if you never imported it into ComfyUI. If the machine does not answer, LDS says so and offers to go on without saving. API keys are never in that backup: LDS copies them from your computer instead (below).
+
+**Not saved:** image banks, videos (video banks, video datasets and test clips), the other saves of a training that you did not import, models you copied to the machine yourself, and what plugins keep in their own folders. Download what you want to keep before you destroy the machine.
 
 LDS also records what you install on the machine: Setup models, plugins, and the models added from a Civitai link in Test Studio, as their link, hash and size. **Your cloud profile**, on the LDS Cloud page, lists them with their size and the time they take to put back; remove one, or add a model from its Civitai link before renting. The estimate on each offer counts these downloads. Once the next machine is ready, LDS prepares it by itself, in this order: your saved work, your settings and API keys, the Setup models, the plugins, the models. Members plugins come back once Patreon is linked on the machine.
 
@@ -75,7 +81,7 @@ Anyone who controls the machine, its host included, can read the keys copied the
 
 ## Limits
 
-- Your work lives on the rented machine. LDS saves it on your computer every half hour and before **Destroy**, only while LDS runs there; do not count on a stopped machine as storage.
+- Your work lives on the rented machine. LDS saves most of it on your computer every half hour, before **Destroy** and with **Save and stop**, only while LDS runs there; do not count on a stopped machine as storage.
 - One machine per installation: destroy it before renting another.
 - One studio per machine: do not start a second one on the same disk.
 - Offers change quickly: a machine can be taken, or change price, between the list and **Rent now**. LDS finds the same machine again, rents it up to 5 % above the price you saw, and otherwise asks you to choose again.

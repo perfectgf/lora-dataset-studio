@@ -244,15 +244,19 @@ one at a time:
    price; if it moved since the list, LDS rents up to 5 % above it and asks you
    again beyond that.
 5. **Your machine**: the page follows it while it starts and installs LDS, about
-   five minutes the first time, then offers **Open LDS Cloud**, **Stop**,
-   **Start again** and **Destroy…**.
+   five minutes the first time, then offers **Open LDS Cloud**, **Stop…**,
+   **Start again** and **Destroy…**. If it takes more than 25 minutes, the page
+   says so and opens the machine's portal, whose logs show what went wrong.
 
 **Cost and billing.** vast.ai bills your own account from prepaid credit, from
 $5 by card or crypto; LDS never handles a payment. A machine costs about $0.45
 to $0.55 per hour while it runs, plus the data its first session downloads.
 **Stop** keeps everything on the machine and costs only its disk, about $1 a
-day. **Destroy** erases the machine and ends every charge. Below $2 of credit,
-the page warns you to add some before renting.
+day. **Destroy** erases the machine and ends every charge. The page shows the
+credit you have left and warns you below $2: at zero, vast.ai stops the machine,
+then destroys it with its files unless a card is saved in your account. It also
+shows the end of the rental, set by the host: past that date the machine does
+not start again, and vast.ai can delete it.
 
 **Open the machine.** **Open LDS Cloud** opens the machine's LDS in a new tab,
 already signed in, through the secure link the machine publishes: no
@@ -270,9 +274,12 @@ download is.
 
 **Your work and your cloud profile.** Your work lives on the machine, and LDS
 on this computer saves it here: settings without API keys, datasets, training
-runs and LDS-trained LoRAs, every half hour when something changed. **Destroy…**
-saves it once more before erasing the machine; if the machine does not answer,
-LDS says so and offers **Destroy without saving**. LDS also records what you
+runs, LoRAs trained by LDS and Test Studio pictures, every half hour when
+something changed. **Destroy…** saves it once more before erasing the machine,
+and **Stop…** can do the same; if the machine does not answer, LDS says so and
+offers to go on without saving. Image banks, videos, the other saves of a
+training that you did not import, and plugin files are not saved: download them
+before you destroy the machine. LDS also records what you
 install on the machine: Setup models, plugins, and the models you add from a
 Civitai link. **Your cloud profile**, on the LDS Cloud page, lists all of it with
 its size and the time it takes to put back: remove what you no longer want, or
@@ -281,7 +288,8 @@ downloads. Once your next machine is ready, LDS prepares it by itself and shows
 its progress on the page: your saved work first, then the Setup models, the
 plugins and the models. Members plugins come back once Patreon is linked on the
 machine; the page names the ones waiting. A stopped machine is not storage: if
-someone rents its GPU meanwhile, it starts again only once that GPU is free.
+someone rents its GPU meanwhile, the page shows **Waiting for its GPU** and it
+starts again only once that GPU is free.
 
 **Add a model on the machine.** In the machine's Test Studio, **Add a model**
 takes the Civitai link of a LoRA or a checkpoint: a model page, with or without
