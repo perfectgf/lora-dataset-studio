@@ -56,7 +56,7 @@ def portable(config, secrets):
     return {'config': out, 'secrets': keys}
 
 
-def _saved_config():
+def saved_config():
     """config.json as the person saved it: their choices, not this version's defaults."""
     try:
         value = json.loads(cfg._config_path().read_text(encoding='utf-8'))
@@ -67,7 +67,7 @@ def _saved_config():
 
 def from_this_computer():
     """What this computer sends to a machine it rented."""
-    return portable(_saved_config(), {name: cfg.secret(name) for name in COPIED_SECRETS})
+    return portable(saved_config(), {name: cfg.secret(name) for name in COPIED_SECRETS})
 
 
 def summary(payload):

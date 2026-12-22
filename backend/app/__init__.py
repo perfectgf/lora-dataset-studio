@@ -716,6 +716,11 @@ def create_app(config_object=None):
     app.request_class = ArchiveAwareRequest
     data_dir = Path(os.environ.get('LDS_DATA_DIR', str(cfg.REPO_ROOT / 'data')))
     data_dir.mkdir(parents=True, exist_ok=True)
+    from . import capabilities
+    if capabilities.cloud_machine():
+        # A machine LDS Cloud rented: the work saved from the previous one goes in before any base opens.
+        from .services.lds_cloud import incoming
+        incoming.put_in_place()
     app.config.update(
         SECRET_KEY=cfg.secret_key(),
         # The resolved data folder, for anything that reasons about the folder
@@ -979,4 +984,6 @@ def _start_workers(app):
     else:
         # On a machine LDS Cloud rented: a ComfyUI restart asked before LDS restarted is still due.
         from .services import comfyui_restart
+        from .services.lds_cloud import incoming
         comfyui_restart.resume()
+        incoming.confirm()                 # LDS runs with the work that put_in_place brought back

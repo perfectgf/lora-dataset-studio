@@ -91,6 +91,8 @@ def record_setup(action):
         data = _load()
         data['setup'][str(action)] = {'at': time.time(), 'plugin': plugin, 'label': label, 'bytes': size}
         _save(data)
+    from . import incoming
+    incoming.settle()                    # training saves wait for AI Toolkit to be installed
 
 
 def record_model(entry):

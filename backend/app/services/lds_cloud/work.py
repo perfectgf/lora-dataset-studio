@@ -53,6 +53,13 @@ def not_saved():
     return [_count(number, noun) for number, noun in counts if number]
 
 
+def left_out():
+    """What even a computer that saves every file (lds_cloud.outgoing) cannot save from here."""
+    from . import workset
+    banks = workset.bank_folders()[1]
+    return [f'the files of {_count(banks, "bank")} outside {workset.HOME}'] if banks else []
+
+
 def install_problems():
     """The steps of the installation that failed at this machine's last start."""
     try:

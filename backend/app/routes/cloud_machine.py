@@ -11,15 +11,21 @@ backup archives it has saved (``/backup/forget``). While it prepares this machin
 profile, it holds ComfyUI's automatic restarts (``/comfyui-hold``), and it first brings the person's settings and API keys (``/settings``, lds_cloud.settings: never the
 vast.ai key, never a path or an address of the computer). Every POST passes the app's CSRF guard,
 the computer's included.
+
+``/work`` carries everything the person made here, file by file: to the computer before Stop or
+Destroy and every half hour (lds_cloud.outgoing), and back onto the next machine
+(lds_cloud.incoming). A computer with an older LDS goes on with the full backup's own routes.
 """
+import io
+import json
 import os
 
-from flask import Blueprint, abort, current_app, jsonify, request
+from flask import Blueprint, Response, abort, current_app, jsonify, request
 
 from .. import capabilities
 from ..services import civitai_link, comfyui_restart, hf_link
 from ..services import full_backup as fb
-from ..services.lds_cloud import hf, journal, models, settings, work
+from ..services.lds_cloud import frames, hf, incoming, journal, models, outgoing, settings, work
 
 bp = Blueprint('cloud_machine', __name__, url_prefix='/api/cloud-machine')
 
@@ -33,8 +39,10 @@ def _only_on_a_rented_machine():
 def _answer(fn):
     try:
         response = jsonify({'ok': True, **fn()})
-    except (civitai_link.LinkError, hf_link.HfError) as exc:
-        return jsonify({'ok': False, 'error': str(exc)}), exc.status
+    except (civitai_link.LinkError, hf_link.HfError, outgoing.Refused, incoming.Refused) as exc:
+        return jsonify({'ok': False, 'error': str(exc), 'code': getattr(exc, 'code', None)}), exc.status
+    except frames.Cut as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
     response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -105,7 +113,113 @@ def hf_resolve():
 def profile():
     registry = current_app.extensions.get('lds_plugins')
     return _answer(lambda: {'profile': journal.snapshot(registry), 'fingerprint': journal.backup_fingerprint(),
-                            'machine': work.report()})
+                            'machine': work.report(), 'work': {'version': outgoing.VERSION, 'not_saved': work.left_out()}})
+
+
+# ── the person's work, to the computer and back ─────────────────────────────
+
+@bp.before_app_request
+def _work_on_its_way():
+    """While the saved work is on its way back here, the base it replaces takes no change."""
+    if (request.method in ('GET', 'HEAD', 'OPTIONS') or not capabilities.cloud_machine()
+            or request.path.startswith(('/api/cloud-machine/', '/api/setup/', '/api/plugins/'))):
+        return None
+    message = incoming.returning()
+    return (jsonify({'ok': False, 'error': message, 'code': 'work_returning'}), 503) if message else None
+
+
+def _numbers(*names):
+    try:
+        return [max(0, int(request.args.get(name) or 0)) for name in names]
+    except ValueError:
+        abort(400)
+
+
+@bp.post('/work/start')
+def start_work():
+    app = current_app._get_current_object()
+    return _answer(lambda: outgoing.start(app, _body().get('known')))
+
+
+@bp.get('/work/status')
+def work_status():
+    return _answer(lambda: outgoing.status(request.args.get('id')))
+
+
+@bp.get('/work/listing')
+def work_listing():
+    return _answer(lambda: {'work': outgoing.listing(request.args.get('id'))})
+
+
+@bp.post('/work/want')
+def want_work():
+    return _answer(lambda: outgoing.want(_body().get('id'), _body().get('files')))
+
+
+@bp.get('/work/stream')
+def stream_work():
+    try:
+        body = outgoing.stream(request.args.get('id'), *_numbers('at', 'offset'))
+    except outgoing.Refused as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), exc.status
+    return Response(body, mimetype='application/octet-stream', headers={'Cache-Control': 'no-store'})
+
+
+@bp.post('/work/finish')
+def finish_work():
+    return _answer(lambda: outgoing.finish(_body().get('id')) or {})
+
+
+@bp.get('/work/return')
+def returning_work():
+    return _answer(lambda: {'work': incoming.report()})
+
+
+def _sent():
+    """The body of a request that carries files, already read by the app's own guards (64 MB at most)."""
+    return io.BytesIO(request.get_data()).read
+
+
+@bp.post('/work/begin')
+def begin_work():
+    """The list of the files that come back, packed like them: it can be long."""
+    def run():
+        for file in frames.Stream(_sent()):
+            return {'work': incoming.begin(json.loads(b''.join(file)))}
+        raise frames.Cut('The list is empty.')
+    return _answer(run)
+
+
+@bp.post('/work/put')
+def put_work():
+    return _answer(lambda: incoming.put(_sent()))
+
+
+@bp.post('/work/commit')
+def commit_work():
+    """The first part is here: restart LDS, which then opens the person's own base."""
+    from ..plugins import restart
+    from ..services import updater
+    lost = _body().get('lost') or ()
+    try:
+        if incoming.commit(lost) == 'placed':
+            return jsonify({'ok': True, 'state': 'placed'})
+        gate = restart.freeze_when_idle('putting your saved work back')
+    except incoming.Refused as exc:
+        return jsonify({'ok': False, 'error': str(exc), 'code': exc.code}), exc.status
+    except restart.RestartBlocked as exc:
+        return jsonify({'ok': False, 'error': str(exc), 'code': 'busy'}), 409
+    try:
+        updater.schedule_restart(block_during_update=True)
+    except updater.UpdateInProgressError:
+        gate.release()
+        return jsonify({'ok': False, 'error': 'LDS is updating itself on the machine.', 'code': 'busy'}), 409
+    except Exception:
+        gate.release()
+        raise
+    response = jsonify({'ok': True, 'state': 'restarting'})
+    response.call_on_close(gate.finished.wait)     # the thread that holds the locks lives until the exit
+    return response
 
 
 @bp.post('/comfyui-hold')

@@ -24,7 +24,9 @@ _RESTARTING = 'LDS is restarting. Wait for it to reconnect before making changes
 _ACTIVE_QUEUE = ('pending', 'processing', 'sent_to_comfy', 'cancel_requested', 'stalled')
 # Routes that freeze the gate themselves. Counting them as writers would make
 # their own request look like the work they wait for.
-_SELF_GATED = ('/api/plugins/apply', '/api/update/patreon/apply')
+_SELF_GATED = ('/api/plugins/apply', '/api/update/patreon/apply', '/api/cloud-machine/work/commit')
+# A restart may cut these short: the computer that sends the files goes on where they stopped.
+_RESUMED = ('/api/cloud-machine/work/put',)
 
 
 class RestartBlocked(RuntimeError):
@@ -76,7 +78,7 @@ def install_gate(app):
     def plugin_restart_admission():
         if request.method in ('GET', 'HEAD', 'OPTIONS'):
             return None
-        if request.method == 'POST' and request.path.rstrip('/') in _SELF_GATED:
+        if request.method == 'POST' and request.path.rstrip('/') in _SELF_GATED + _RESUMED:
             return None
         with gate.lock:
             if gate.frozen:

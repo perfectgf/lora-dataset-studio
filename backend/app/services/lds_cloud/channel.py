@@ -6,11 +6,13 @@ the machine's CSRF guard as a browser does: one GET of ``/api/csrf-token`` gives
 cookie and the token sent back in ``X-CSRFToken``. Large files stream: a backup downloads to a
 file here and uploads from one, never whole in memory.
 """
+import contextlib
 import http.client
 import json
 import os
 import secrets
 import ssl
+import threading
 import urllib.parse
 
 from . import vast
@@ -40,6 +42,7 @@ class Machine:
         self.timeout = timeout
         self.cookies = {}
         self.csrf = None
+        self._csrf_lock = threading.Lock()          # the preparation runs several steps at once
 
     def _path(self, path):
         joiner = '&' if '?' in path else '?'
@@ -48,7 +51,7 @@ class Machine:
     def _headers(self, extra=None):
         headers = {'Authorization': 'Bearer ' + str(self.token), 'Accept': 'application/json'}
         if self.cookies:
-            headers['Cookie'] = '; '.join(f'{name}={value}' for name, value in self.cookies.items())
+            headers['Cookie'] = '; '.join(f'{name}={value}' for name, value in list(self.cookies.items()))
         headers.update(extra or {})
         return headers
 
@@ -85,13 +88,14 @@ class Machine:
         return status, _json(raw)
 
     def _csrf_token(self):
-        if self.csrf is None:
-            status, data = self.get_json('/api/csrf-token')
-            token = data.get('csrf_token') if isinstance(data, dict) else None
-            if status != 200 or not token:
-                raise ChannelError('The machine did not give a CSRF token.')
-            self.csrf = token
-        return self.csrf
+        with self._csrf_lock:
+            if self.csrf is None:
+                status, data = self.get_json('/api/csrf-token')
+                token = data.get('csrf_token') if isinstance(data, dict) else None
+                if status != 200 or not token:
+                    raise ChannelError('The machine did not give a CSRF token.')
+                self.csrf = token
+            return self.csrf
 
     def _post(self, path, body, content_type, timeout=None, length=None):
         for attempt in (1, 2):
@@ -110,17 +114,32 @@ class Machine:
         return self._post(path, json.dumps({} if body is None else body).encode('utf-8'), 'application/json',
                           timeout=timeout)
 
-    def download(self, path, dest, progress=None, timeout=120):
-        """Stream a file to ``dest``. Returns its size; raises ChannelError on any failure."""
+    @contextlib.contextmanager
+    def reading(self, path, timeout=120):
+        """The answer to a GET as (a ``read(size)`` function, its announced size or 0). Only what the
+        network does becomes a ChannelError: this computer's full disk stays an OSError."""
         conn, response = self._open('GET', path, timeout=timeout)
+
+        def read(size):
+            try:
+                return response.read(size)
+            except (OSError, http.client.HTTPException) as exc:
+                raise ChannelError('The download from the machine was interrupted.') from exc
         try:
             if response.status != 200:
                 raise ChannelError(f'The machine refused the download (HTTP {response.status}).')
-            total = int(response.getheader('Content-Length') or 0)
+            yield read, int(response.getheader('Content-Length') or 0)
+        finally:
+            conn.close()
+
+    def download(self, path, dest, progress=None, timeout=120):
+        """Stream a file to ``dest``. Returns its size; raises ChannelError when the machine or the
+        network fails, OSError when this computer cannot write it."""
+        with self.reading(path, timeout=timeout) as (read, total):
             done = 0
             with open(dest, 'wb') as out:
                 while True:
-                    chunk = response.read(CHUNK)
+                    chunk = read(CHUNK)
                     if not chunk:
                         break
                     out.write(chunk)
@@ -130,10 +149,18 @@ class Machine:
             if total and done != total:
                 raise ChannelError('The download from the machine stopped before the end.')
             return done
-        except (OSError, http.client.HTTPException) as exc:
-            raise ChannelError('The download from the machine was interrupted.') from exc
-        finally:
-            conn.close()
+
+    def send(self, path, parts, progress=None, timeout=300):
+        """POST ``parts`` (a list of bytes) as one body. ``progress(sent)`` counts its bytes."""
+        def body():
+            sent = 0
+            for part in parts:
+                for start in range(0, len(part), CHUNK):
+                    yield part[start:start + CHUNK]
+                    sent += len(part[start:start + CHUNK])
+                    if progress:
+                        progress(sent)
+        return self._post(path, body, 'application/octet-stream', timeout=timeout, length=sum(map(len, parts)))
 
     def upload(self, path, field, file_path, progress=None, timeout=300):
         """POST one file as multipart/form-data, streamed from disk. Returns (status, json)."""
