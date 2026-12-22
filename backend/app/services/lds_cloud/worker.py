@@ -407,7 +407,8 @@ def capture(link, record):
     status_code, data = link.get_json('/api/cloud-machine/profile')
     if status_code != 200 or not isinstance(data, dict) or not data.get('ok'):
         return None
-    _set('report', machine=record['id'], **_machine_report(data.get('machine'), data.get('work')))
+    _set('report', machine=record['id'], aside=bool((record.get('returning') or {}).get('error')),
+         **_machine_report(data.get('machine'), data.get('work')))
     with profile.lock():
         current = profile.load(folder())
         if profile.merge(current, record.get('label') or record['id'], data.get('profile')):
@@ -519,12 +520,12 @@ def _left_out(result):
 
 
 def _refuse_to_replace(active, last):
-    """A machine that has not got the previous work back never replaces the copy kept here."""
+    """A machine that has not got the previous work back yet never replaces the copy kept here."""
     back = active.get('returning') or {}
     if active.get('restore_failed') or active.get('restoring'):
         raise BackupError(RESTORE_PAUSED)
-    if back.get('id') and not back.get('placed'):
-        raise BackupError(RETURN_FAILED.format(back['error']) if back.get('error') else WAIT)
+    if back.get('id') and not back.get('placed') and not back.get('error'):
+        raise BackupError(WAIT)
     if back.get('id') or not active.get('prepare') or active.get('prepared'):
         return
     steps, save = active.get('prepared_steps') or [], None if back else vault.latest(last)
@@ -534,14 +535,15 @@ def _refuse_to_replace(active, last):
 
 
 def _save_work(link, record, active, last):
-    """Everything the person made on the machine, file by file, into the vault of this computer."""
+    """Everything the person made on the machine, file by file, into the vault of this computer: beside
+    their earlier work when that one could not come back there."""
     back, started = active.get('returning') or {}, None
     if last and (last.get('machine') == active['id']
                  or 'restore:' + str(last.get('name')) in (active.get('prepared_steps') or [])):
         started = vault.ZIP + str(last.get('name'))      # an older LDS saved this work until now
     elif back.get('placed'):
         started = back['id']
-    saved = courier.save(link, machine=record['id'], label=record['label'], started_from=started,
+    saved = courier.save(link, machine=record['id'], label=record['label'], started_from=started, aside=bool(back.get('error')),
                          progress=lambda done, total: _set('backup', state='running', message='', done=done, total=total),
                          reconnect=lambda: connect(_vast_key(), record, force=True))
     if saved is None:
@@ -579,6 +581,8 @@ def _save_backup(link, record):
     fingerprint = capture(link, record)
     if (status(record['id'])['report'] or {}).get('whole'):
         return _save_work(link, record, active, last)
+    if (active.get('returning') or {}).get('error'):           # a full backup would replace the one kept here
+        raise BackupError(RETURN_FAILED.format(active['returning']['error']))
     directory = folder() / profile.BACKUPS
     # A copy made before this computer asked for the Test Studio pictures is not the machine's work.
     whole = (last or {}).get('studio') or not (status(record['id'])['report'] or {}).get('known')

@@ -146,6 +146,8 @@ class Machine:
                     done += len(chunk)
                     if progress:
                         progress(done, total)
+                out.flush()
+                os.fsync(out.fileno())            # Destroy can erase the only other copy right after
             if total and done != total:
                 raise ChannelError('The download from the machine stopped before the end.')
             return done

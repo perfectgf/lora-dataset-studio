@@ -56,8 +56,8 @@ export function DestroyDialog({ machine, report, saved, busy, onDestroy, onStart
   return <div role="alertdialog" aria-label="Confirm the destruction" className={WARNING}>
     <p>Destroy erases the machine and ends every charge.{ready && <> LDS first saves your work on this computer ({report?.whole
       ? 'settings without API keys, datasets, image banks, videos, training runs with their saves, LoRAs, pictures and plugin data'
-      : 'settings without API keys, datasets, training runs, LoRAs trained by LDS and Test Studio pictures'}) and puts it back on
-      your next machine.</>}</p>
+      : 'settings without API keys, datasets, training runs, LoRAs trained by LDS and Test Studio pictures'}) {report?.aside
+      ? 'beside your earlier work, which your next machine starts from.' : 'and puts it back on your next machine.'}</>}</p>
     {ready && <><InProgress report={report} action="Destroy" /><NotSaved report={report} /></>}
     {!ready && !machine.used && <p>LDS was never ready on it, so there is nothing to save.</p>}
     {!ready && machine.used && <p className="text-amber-500">LDS is not answering on the machine, so its work cannot be saved

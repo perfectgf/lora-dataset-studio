@@ -8,6 +8,7 @@ Both take up where they were cut, and neither keeps a file it could not check.
 import hashlib
 import json
 import logging
+import os
 import time
 import urllib.parse
 
@@ -146,6 +147,8 @@ class _Fetch:
                 if self.grew > GREW_MAX:
                     raise Failed('The machine sent more than it announced.')
             self.progress(min(self.done, self.total), self.total)
+        self.out.flush()
+        os.fsync(self.out.fileno())       # Destroy can erase the only other copy right after
         self.out.close()
         outcome = file.trailer
         if outcome.get('unreadable'):
@@ -162,10 +165,12 @@ class _Fetch:
         self.at, self.held, self.digest, self.out = self.at + 1, 0, hashlib.sha256(), None
 
 
-def save(link, *, machine, label, started_from, progress, reconnect):
+def save(link, *, machine, label, started_from, progress, reconnect, aside=False):
     """Save the machine's work here. ``started_from``: what this computer put on it, a save's id or
-    ``zip:<name>``. Returns the summary of the save, or None when nothing changed since the last one."""
-    mine = next((item for item in vault.saves() if item.get('machine') == machine and item.get('label') == label), None)
+    ``zip:<name>``. ``aside``: the work saved here could not reach it, so its own is kept beside.
+    Returns the summary of the save, or None when nothing changed since the last one."""
+    mine = next((item for item in vault.saves() if item.get('machine') == machine and item.get('label') == label
+                 and bool(item.get('aside')) == aside), None)
     known = mine['state'] if mine and vault.whole(mine) else None
     save_id = _prepared(link, known)
     if save_id is None:
@@ -203,7 +208,7 @@ def save(link, *, machine, label, started_from, progress, reconnect):
             for number, item in enumerate(files) if number not in fetch.gone]
     try:
         summary = vault.add(kept, machine=machine, label=label, state=listing.get('state'), previous=previous,
-                            config=listing.get('config') if isinstance(listing.get('config'), dict) else {})
+                            config=listing.get('config') if isinstance(listing.get('config'), dict) else {}, aside=aside)
     except (ValueError, StopIteration):
         raise Failed('The machine sent an unreadable base. Try again.') from None
     try:
@@ -276,6 +281,8 @@ class Return:
             item, offset = self.files[number], self.parts.get(number, 0)
             try:
                 with open(vault.object_path(item['sha256']), 'rb') as source:
+                    if os.fstat(source.fileno()).st_size != item['size']:
+                        raise OSError('cut short')
                     source.seek(offset)
                     blocks = []
                     while carried < BATCH:

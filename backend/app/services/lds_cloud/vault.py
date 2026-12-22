@@ -7,6 +7,8 @@ exists, and one more save of a large work costs only what changed since.
 Each save continues another one (``previous``): the last of the same machine, or the one that machine
 started from, which can be a full backup made by an older LDS (``zip:<name>``). The two last saves of
 such a line stay. A line that nothing continues is never removed: it is the only copy of that work.
+A machine this work could not reach makes a line of its own (``aside``), and the next machine still
+starts from the earlier one.
 """
 import json
 import os
@@ -77,13 +79,17 @@ def _read(path):
 
 # ── reading ─────────────────────────────────────────────────────────────────
 
+def _ids():
+    names = [entry.name[:-5] for entry in os.scandir(home() / 'saves') if entry.name.endswith('.json')]
+    return [name for name in names if _ID.fullmatch(name)]
+
+
 def saves():
     """The summaries, the latest first."""
     try:
-        names = [entry.name[:-5] for entry in os.scandir(home() / 'saves') if entry.name.endswith('.json')]
+        found = [_read(_summary_path(name)) for name in _ids()]
     except OSError:
         return []
-    found = [_read(_summary_path(name)) for name in names if _ID.fullmatch(name)]
     return sorted((save for save in found if isinstance(save, dict) and _ID.fullmatch(str(save.get('id')))),
                   key=lambda save: save.get('at') or 0, reverse=True)
 
@@ -91,7 +97,7 @@ def saves():
 def latest(backup=None):
     """The save the next machine starts from, or None: there is none yet, or the full backup an older
     LDS made (``profile['backup']``) is more recent."""
-    save = next(iter(saves()), None)
+    save = min(saves(), key=lambda item: bool(item.get('aside')), default=None)
     return save if save and (save.get('at') or 0) >= ((backup or {}).get('at') or 0) else None
 
 
@@ -147,6 +153,15 @@ def keep(path, sha256):
     os.chmod(dest, 0o444)            # the person can open the saved files, never change them by mistake
 
 
+def protect(save_id):
+    """Read-only again: Windows removes a link to a saved file only once that file can be changed."""
+    for item in files(save_id):
+        try:
+            os.chmod(object_path(item['sha256']), 0o444)
+        except OSError:
+            continue
+
+
 def _unlink(path):
     try:
         os.chmod(path, 0o666)        # Windows does not remove a read-only file
@@ -192,17 +207,20 @@ def contents(base):
                 for table, noun in _COUNTED if table in tables}
 
 
-def add(listed, *, machine, label, state, previous, config):
-    """Write a save whose files are all in the vault. Returns its summary."""
+def add(listed, *, machine, label, state, previous, config, aside=False):
+    """Write a save whose files are all in the vault. Returns its summary, or None for an ``aside`` that
+    holds nothing the person made."""
     base = next(item for item in listed if (item['root'], item['path']) == ('data', workset.BASE))
+    held = {**contents(object_path(base['sha256'])),
+            'LoRA': sum(1 for item in listed if item['root'] == 'loras' and item['path'].endswith('.safetensors'))}
+    if aside and not any(held.values()):
+        return None
     now = time.time()
     save = {'id': time.strftime('%Y%m%d-%H%M%S-', time.gmtime(now)) + secrets.token_hex(3), 'at': now,
             'machine': machine, 'label': label, 'state': state, 'previous': previous, 'config': config,
             'files': len(listed), 'bytes': sum(item['size'] for item in listed),
             'first_bytes': sum(item['size'] for item in listed if workset.first(item['root'], item['path'], item['size'])),
-            'contents': {**contents(object_path(base['sha256'])),
-                         'LoRA': sum(1 for item in listed if item['root'] == 'loras'
-                                     and item['path'].endswith('.safetensors'))}}
+            'contents': held, 'aside': aside}
     _write(_files_path(save['id']), listed)
     _write(_summary_path(save['id']), save)
     return save
@@ -233,14 +251,16 @@ def prune(keep_ids=()):
 
 
 def sweep():
-    """Remove the files that no save lists. Nothing goes while a list cannot be read."""
-    used = set()
-    for save in saves():
+    """Remove the files that no save lists. Nothing goes while a save or its list cannot be read."""
+    used, readable = set(), saves()
+    for save in readable:
         listed = files(save['id'])
         if len(listed) != save.get('files'):
             return
         used.update(item['sha256'] for item in listed)
     try:
+        if len(_ids()) != len(readable):
+            return
         folders = [entry.path for entry in os.scandir(home() / 'objects') if entry.is_dir()]
     except OSError:
         return

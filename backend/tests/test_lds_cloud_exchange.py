@@ -111,7 +111,8 @@ def test_a_dataset_comes_back_with_its_training_runs_loras_and_test_pictures(stu
     assert json.loads(back.best_settings)['krea']['lora_filename'] == lora
     assert len(os.listdir(svc._dataset_dir(back.id))) == 3
     assert cfg.get('training.steps') == 1234 and not list((worker.folder() / exchange.WORKING).iterdir())
-    assert vault.whole(save)
+    assert vault.whole(save)                                    # and what is saved stays read-only
+    assert not any(os.access(vault.object_path(item['sha256']), os.W_OK) for item in vault.files(save['id']))
 
 
 def test_a_dataset_of_a_replaced_or_damaged_save_is_refused_with_the_reason(studio, tmp_path):
@@ -155,9 +156,12 @@ def test_the_saved_files_open_in_folders_a_person_can_read(studio, tmp_path, mon
     first = _saved(tmp_path)
     listed = vault.files(first['id'])
     listed.append({**listed[0], 'root': 'folder:/workspace/my bank', 'path': 'a: b?.png'})       # Linux allows that
+    deep = '/'.join(['a folder with a long name'] * 9)                                             # and more than 260 characters
+    listed.append({**listed[0], 'root': 'folder:/workspace/my bank', 'path': f'{deep}/c.png'})
     vault._write(vault._files_path(first['id']), listed)
     exchange.open_files(first['id'])
     found = {path.relative_to(shown[0]).as_posix() for path in shown[0].rglob('*') if path.is_file()}
+    assert os.path.isfile(exchange._long(shown[0] / f'Folders/workspace/my bank/{deep}/c.png'))
     assert {'Datasets/Alice/local_dsimport_aaaaaaaa.png', 'Datasets/_CON/local_dsimport_cccccccc.png', 'LDS data/studio.db',
             'LoRAs/krea/lora_alice_000001000_rl1.safetensors', 'Training saves/job/lora_x/lora_x_000000500.safetensors',
             'Folders/workspace/my bank/a_ b_.png'} <= found

@@ -58,6 +58,16 @@ test('a machine that hands over everything loses only what it names', () => {
     /erased with the machine: 1 model merged there/)
 })
 
+test('a machine the earlier work could not reach is saved beside it, and the page says which one comes back', () => {
+  const machine = { id: '1', phase: 'ready', used: true }, whole = { ...QUIET, whole: true }
+  assert.match(render(DestroyDialog, { machine, report: whole }), /puts it back on your next machine/)
+  const html = render(DestroyDialog, { machine, report: { ...whole, aside: true } })
+  assert.match(html, /beside your earlier work, which your next machine starts from/)
+  assert.doesNotMatch(html, /puts it back/)
+  const failed = [{ id: 'work:1', kind: 'work', key: '1', label: 'Bringing your work back', message: 'The disk is too small.' }]
+  assert.match(render(Preparation, { prepare: { state: 'done', total: 2, failed } }), /Your earlier work stays saved on this computer/)
+})
+
 test('the preparation shows what runs, when to open LDS there, and offers what failed again', () => {
   const active = [{ kind: 'work', key: 'a', label: 'Bringing your work back', done: 1, total: 2 },
     { kind: 'setup', key: 'masks', label: 'Installing masks' }]

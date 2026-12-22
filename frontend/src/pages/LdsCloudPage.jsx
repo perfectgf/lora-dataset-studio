@@ -170,6 +170,8 @@ export function Preparation({ prepare, back, busy, onRetry }) {
     {failed.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-content-muted">
       {failed.map(item => <li key={`${item.kind}:${item.key}`}>{stepLine(item, installActionLabel)}: {item.message}</li>)}
     </ul>}
+    {failed.some(item => item.kind === 'work') && <p className="text-content-muted">Your earlier work stays saved on this computer.
+      LDS saves what you make on this machine beside it, and lists both below.</p>}
     {failed.length > 0 && prepare.state === 'done' && <button type="button" className={BTN} onClick={onRetry} disabled={busy}>
       Try again</button>}
   </div>
@@ -182,9 +184,10 @@ function SavedWork({ sync, saved }) {
     return <p role="status" className="text-xs text-content-muted">Saving your work to this computer{percent(backup.done, backup.total)}…</p>
   }
   if (backup?.state === 'failed') return <p role="alert" className="text-xs text-amber-500">{backup.message}</p>
-  if (!saved?.at) return null
+  const at = Math.max(saved?.at || 0, backup?.at || 0)       // beside the earlier work, it is not the one `saved` shows
+  if (!at) return null
   return <p className="text-xs text-content-muted">Your work was saved on this computer
-    {` ${formatDuration(Date.now() / 1000 - saved.at)} ago`}. LDS saves it again every half hour and before Destroy.</p>
+    {` ${formatDuration(Date.now() / 1000 - at)} ago`}. LDS saves it again every half hour and before Destroy.</p>
 }
 
 function Machine({ machine, sync, saved, credit, onChanged }) {

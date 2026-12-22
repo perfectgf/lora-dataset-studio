@@ -8,6 +8,7 @@ ComfyUI or downloaded.
 A dataset comes back as a backup does. Another LDS, in its own process, opens a copy of the machine's
 base beside its files and writes a full backup of that dataset (``extract``), which this one restores.
 """
+import contextlib
 import json
 import logging
 import os
@@ -387,6 +388,9 @@ def bring(save_id, dataset_id):
         worker._set('bring', state='failed', message='LDS could not add this dataset. Check the free space on this computer.')
     finally:
         _remove(folder)
+        if not save_id.startswith(vault.ZIP):
+            with contextlib.suppress(ValueError):         # not a save: refused above
+                vault.protect(save_id)
 
 
 def _name(dataset_id):
@@ -447,10 +451,15 @@ def _local(path):
     return Path(*(_plain(part) for part in path.split('/')))
 
 
+def _long(path):
+    """Windows stops at 260 characters, except for a path in this form."""
+    return '\\\\?\\' + os.path.abspath(path) if os.name == 'nt' else str(path)
+
+
 def _link(item, dest):
     """Show a saved file under a name, without a second copy of it. Read-only: it is the saved one."""
-    source = vault.object_path(item['sha256'])
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    source, dest = vault.object_path(item['sha256']), _long(dest)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
     try:
         os.link(source, dest)
     except FileExistsError:                    # two names of the machine that Windows cannot tell apart
@@ -469,6 +478,7 @@ def _link(item, dest):
 
 def _remove(folder):
     """Remove links to saved files: Windows wants them writable first, and the saved file itself stays."""
+    folder = _long(folder)
     for path, _dirs, names in os.walk(folder):
         for name in names:
             try:

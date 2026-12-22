@@ -300,13 +300,14 @@ def test_an_lds_that_does_not_start_takes_its_own_base_back(rentals):
     assert (two.data / 'datasets/1/a.png').exists()
 
 
-def test_a_file_damaged_on_this_computer_is_left_out_not_put_back(rentals):
+@pytest.mark.parametrize('content', [b'damaged', b'cut'])
+def test_a_file_damaged_on_this_computer_is_left_out_not_put_back(rentals, content):
     rent, save = rentals
     kept, two = save(_worked(rent)), rent('two')
     picture = next(item for item in vault.files(kept['id']) if item['path'].endswith('a.png'))
     path = vault.object_path(picture['sha256'])
     os.chmod(path, 0o666)
-    path.write_bytes(b'damaged')
+    path.write_bytes(content)
     back = _send_back(two, kept)
     assert len(back.lost) == 1 and not (two.data / 'datasets/1/a.png').exists()
 
@@ -351,6 +352,13 @@ def test_the_two_last_saves_of_a_line_stay_and_another_line_is_never_removed(ren
     assert all(vault.whole(item) for item in vault.saves())
     kept = {item['sha256'] for item in vault.saves() for item in vault.files(item['id'])}
     assert {path.name for path in (vault.home() / 'objects').glob('*/*')} == kept
+    # A save that cannot be read for a moment (an antivirus holds it) loses none of its files.
+    summary = vault._summary_path(alone['id'])
+    content = summary.read_bytes()
+    summary.write_bytes(b'')
+    vault.prune()
+    summary.write_bytes(content)
+    assert vault.whole(alone)
 
 
 @pytest.mark.parametrize('root, path', [
@@ -532,24 +540,35 @@ def test_a_destroyed_machine_comes_back_whole_on_the_next_one(rented):
     assert _paths(vault.latest()) == WORK and len(vault.saves()) == 2
 
 
-def test_work_that_could_not_come_back_is_kept_and_asked_for_again(rented, monkeypatch):
+def test_work_that_could_not_come_back_is_kept_beside_what_is_made_there_then_asked_for_again(rented, monkeypatch):
     one = _worked(rented)
     machine.note(worker.folder(), _record()['id'], prepared=True)
     worker.save_backup(one, _record())
     kept, two = vault.latest(), rented('two')
+    with contextlib.closing(sqlite3.connect(two.data / 'studio.db')) as db:
+        db.executescript(BASE + 'delete from face_dataset;')
     monkeypatch.setattr(incoming, 'ROOM', 10 ** 18)                   # the disk of this machine is too small
     _look()
     failed = _sync('prepare')['failed']
     assert [item['kind'] for item in failed] == ['work'] and 'larger disk' in failed[0]['message']
     assert _record()['prepared'] and two.boot == 1                    # everything else is there, nothing to restart for
-    with pytest.raises(worker.BackupError, match='not on this machine.*larger disk'):
-        worker.save_backup(two, _record())
-    assert vault.latest() == kept
+    # What is made there is saved all the same, never in the place of the earlier work.
+    assert worker.save_backup(two, _record()) == 'unchanged' and vault.saves() == [kept]      # nothing yet
+    with contextlib.closing(sqlite3.connect(two.data / 'studio.db')) as db, db:
+        db.execute("insert into face_dataset values (1, 'Bob')")
+    assert worker.save_backup(two, _record()) == 'saved' and worker.save_backup(two, _record()) == 'unchanged'
+    assert _sync('report')['aside'] and len(vault.saves()) == 2 and vault.latest() == kept
+    with monkeypatch.context() as older:                              # an older LDS there makes one full backup, which replaces
+        older.setattr(worker, 'capture', lambda link, record: worker._set('report', machine=record['id'], whole=False))
+        with pytest.raises(worker.BackupError, match='not on this machine.*larger disk'):
+            worker.save_backup(two, _record())
     monkeypatch.setattr(incoming, 'ROOM', 0)
     worker.retry(_record())
     _look()
     assert _sync('prepare')['failed'] == [] and _record()['returning']['placed'] and two.did == ['commit']
     assert (two.data / 'datasets/1/a.png').exists()
+    assert worker.save_backup(two, _record()) == 'saved' and not _sync('report')['aside']
+    assert vault.latest()['previous'] == kept['id'] and len(vault.saves()) == 3
 
 
 def test_a_preparation_that_was_cut_goes_on_with_the_same_work(rented, monkeypatch):
