@@ -701,7 +701,7 @@ def test_destroy_saves_the_work_here_first(client, monkeypatch):
     assert saved['name'] == 'lds-full-backup-20261212-130000.zip' and saved['fingerprint'] == 'fp-1'
     assert (worker.folder() / profile.BACKUPS / saved['name']).read_bytes() == fake.backup_zip
     assert fake.forgotten == [saved['name']]
-    assert ('POST', '/api/backup/full/start', {'include_loras': True}) in fake.calls
+    assert ('POST', '/api/backup/full/start', {'include_loras': True, 'include_studio': True}) in fake.calls
     unlink = fake.calls.index(('POST', '/api/plugins/store/patreon/unlink', {}))
     assert unlink < fake.calls.index(('DESTROY', '501'))                  # Patreon is unlinked first
     previous = machine.previous(routes._data_dir())

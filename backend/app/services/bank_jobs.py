@@ -530,6 +530,12 @@ def running(bank_id) -> bool:
     return bool(snap and not snap['finished'])
 
 
+def any_running() -> bool:
+    """Whether a job runs on any bank, of images or of videos."""
+    with _lock:
+        return any(not job.get('finished') for job in _jobs.values())
+
+
 def reset():
     """Test helper: forget every job."""
     with _lock:

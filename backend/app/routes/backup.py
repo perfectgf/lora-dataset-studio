@@ -82,10 +82,11 @@ def full_start():
     except fb.DiskSpaceError as exc:
         return jsonify({'ok': False, 'error': str(exc)}), 409
     body = request.get_json(silent=True) or {}
-    include_loras = bool(body.get('include_loras'))
     try:
+        # include_studio comes from the computer that rented this machine (LDS Cloud).
         fb.start_backup(current_app._get_current_object(), LOCAL_USER,
-                        include_loras=include_loras)
+                        include_loras=bool(body.get('include_loras')),
+                        include_studio=bool(body.get('include_studio')))
     except fb.AlreadyRunning as exc:
         return jsonify({'ok': False, 'error': str(exc)}), 409
     return jsonify({'ok': True, 'running': True})

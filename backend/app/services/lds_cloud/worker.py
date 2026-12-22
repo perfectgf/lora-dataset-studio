@@ -37,7 +37,7 @@ RESTORE_PAUSED = ('LDS could not confirm a complete restore. Your previous backu
                   'Save any new work manually from the machine before destroying it without saving.')
 
 _state_lock = threading.Lock()
-_state = {'prepare': None, 'backup': None, 'destroy': None}
+_state = {'prepare': None, 'backup': None, 'destroy': None, 'report': None}
 _cache_lock = threading.Lock()
 _cache = {'machine': None, 'link': None, 'until': 0.0}
 _backup_lock = threading.Lock()
@@ -71,10 +71,11 @@ def _civitai_key():
 # ── what the page reads ─────────────────────────────────────────────────────
 
 def status(machine_id=None):
-    """The sync's view for the LDS Cloud page: preparation and Destroy of this machine, last backup."""
+    """The sync's view for the LDS Cloud page: preparation and Destroy of this machine, what it
+    last said of itself, last backup."""
     with _state_lock:
         out = {name: dict(value) if value else None for name, value in _state.items()}
-    for name in ('prepare', 'destroy'):
+    for name in ('prepare', 'destroy', 'report'):
         if out[name] and out[name].get('machine') != machine_id:
             out[name] = None
     return out
@@ -296,11 +297,23 @@ def resolve_gated(link):
 
 # ── the profile: what the machine has ───────────────────────────────────────
 
+def _machine_report(says):
+    """What the machine says of itself (lds_cloud.work on it), as short lines for the page. An older
+    machine says nothing: ``known`` is then False, and its backup carries no Test Studio picture."""
+    known = isinstance(says, dict)
+    lines = {name: says.get(name) if known else None for name in ('running', 'not_saved', 'problems')}
+    return {'known': known,
+            **{name: [' '.join(line.split())[:160] for line in value if isinstance(line, str)][:10]
+               if isinstance(value, list) else [] for name, value in lines.items()}}
+
+
 def capture(link, record):
-    """Merge what was installed on the machine into the profile. Returns its backup fingerprint."""
+    """Merge what was installed on the machine into the profile, and keep what it says of itself
+    for the page. Returns its backup fingerprint."""
     status_code, data = link.get_json('/api/cloud-machine/profile')
     if status_code != 200 or not isinstance(data, dict) or not data.get('ok'):
         return None
+    _set('report', machine=record['id'], **_machine_report(data.get('machine')))
     with profile.lock():
         current = profile.load(folder())
         if profile.merge(current, record.get('label') or record['id'], data.get('profile')):
@@ -404,12 +417,14 @@ def _save_backup(link, record):
         raise BackupError('Wait for your previous work to be restored before saving this machine.')
     fingerprint = capture(link, record)
     directory = folder() / profile.BACKUPS
+    # A copy made before this computer asked for the Test Studio pictures is not the machine's work.
+    whole = (last or {}).get('studio') or not (status(record['id'])['report'] or {}).get('known')
     if (fingerprint and last and last.get('machine') == record['id'] and last.get('fingerprint') == fingerprint
-            and _checked_backup(directory / str(last.get('name')), last.get('bytes'))):
+            and whole and _checked_backup(directory / str(last.get('name')), last.get('bytes'))):
         return 'unchanged'
     _set('backup', state='running', message='', done=0, total=0)
     for _attempt in range(2):
-        status_code, data = link.post_json('/api/backup/full/start', {'include_loras': True})
+        status_code, data = link.post_json('/api/backup/full/start', {'include_loras': True, 'include_studio': True})
         if status_code == 409 and 'already running' in str((data or {}).get('error') or ''):
             _wait(link, '/api/backup/full/status', 'its backup')     # one the person started there
             continue
@@ -438,7 +453,8 @@ def _save_backup(link, record):
     with profile.lock():
         current = profile.load(folder())
         current['backup'] = {'name': name, 'bytes': os.path.getsize(directory / name), 'at': time.time(),
-                             'fingerprint': fingerprint, 'machine': record['id'], 'label': record.get('label')}
+                             'fingerprint': fingerprint, 'machine': record['id'], 'label': record.get('label'),
+                             'studio': result.get('studio_included') is True}
         profile.save(folder(), current)
     _prune(directory, name)
     try:                    # the machine's disk keeps none of the archives saved here
@@ -548,7 +564,7 @@ def _restore(link, backup, record):
         machine.note(folder(), record['id'], restore_submitted=True)
     result = _wait(link, '/api/backup/full/restore/status', 'restoring your work')
     if (not isinstance(result, dict) or result.get('ok') is not True or result.get('config_restored') is not True
-            or result.get('skipped') != []
+            or result.get('skipped') != [] or result.get('studio_skipped')
             or any(type(result.get(key)) is not int for key in ('restored', 'datasets_total', 'runs_restored', 'loras_restored'))
             or result['restored'] != result['datasets_total']
             or not _checked_backup(path, backup['bytes'], {'datasets_total': result['restored'],

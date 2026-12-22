@@ -9,6 +9,8 @@ The master archive is a plain ZIP:
     datasets/<id>-<slug>.zip    # one per-dataset backup, the face_dataset_service
                                 #   ``lds-dataset-backup`` format, STORED (already
                                 #   compressed — never re-deflated)
+    studio/<id>.zip             # a rented machine only: the dataset's Test Studio
+    presets.json                #   pictures, and the saved presets (studio_backup)
 
 WHY IT IS SAFE ON SECRETS
 -------------------------
@@ -48,7 +50,7 @@ from typing import Callable, Optional
 from .. import config as cfg
 from ..extensions import db
 from . import face_dataset_service as svc
-from . import run_snapshot
+from . import run_snapshot, studio_backup
 
 logger = logging.getLogger(__name__)
 
@@ -58,20 +60,28 @@ FULL_BACKUP_FORMAT = 'lds-full-backup'
 # OPTIONAL loras/ tree (the heavy trained .safetensors, only when the user opts
 # in). A v1 archive restores unchanged: no runs -> the pre-v2 behaviour.
 FULL_BACKUP_VERSION = 2
+# An archive that carries Test Studio pictures or presets says 3: an app that would
+# not restore them refuses it instead of losing them without a word. The others stay
+# v2, which every app reads.
+STUDIO_BACKUP_VERSION = 3
 
 _MANIFEST_NAME = 'manifest.json'
 _CONFIG_NAME = 'config.json'
 _RUNS_NAME = 'runs.json'
+_PRESETS_NAME = 'presets.json'
 _DATASETS_PREFIX = 'datasets/'
 _LORAS_PREFIX = 'loras/'
+_STUDIO_PREFIX = 'studio/'
 
-# Fields of a TrainingRunRecord carried across machines. `cloud_run_id` is
+# Fields of a TrainingRunRecord carried across machines. `id` and `parent_record_id`
+# are the source machine's: the restore maps them (see _restore_runs). `cloud_run_id` is
 # deliberately NOT carried: it points at a CloudTrainingRun row that does not
 # exist on the destination, and re-using the number would risk cross-linking a
 # future cloud run on the new machine. Restore nulls it (the run still shows as a
 # ☁ cloud launch via `source`, with its settings snapshot intact).
-_RUN_FIELDS = ('dataset_id', 'family', 'source', 'base_model', 'variant',
+_RUN_FIELDS = ('id', 'dataset_id', 'family', 'source', 'base_model', 'variant',
                'masked', 'steps', 'fingerprint', 'manifest', 'settings', 'version',
+               'parent_record_id', 'resumed_from', 'lineage_origin', 'note',
                # The full launch freeze. Only its id-free half is REPLAYED on
                # restore (run_snapshot.portable): a restore allocates fresh image
                # ids, so carrying captions keyed by the source machine's ids would
@@ -124,6 +134,7 @@ _MASTER_DATASET_ENTRY_RE = re.compile(
     r'^datasets/[0-9]+-[A-Za-z0-9._-]+\.zip$')
 _MASTER_LORA_ENTRY_RE = re.compile(
     r'^loras/[0-9]+/[A-Za-z0-9][A-Za-z0-9._-]*/[\w.\- ]+\.safetensors$')
+_MASTER_STUDIO_ENTRY_RE = re.compile(r'^studio/[0-9]+\.zip$')
 
 
 class AlreadyRunning(Exception):
@@ -283,12 +294,13 @@ def _datasets_root_after(incoming_config) -> str:
 
 def check_restore_disk_space(entry_infos: dict, datasets_root: str) -> None:
     """Refuse a restore whose datasets the receiving drives cannot hold, before
-    anything is written. Reads only the central directory: each dataset unpacks
-    under ``datasets_root`` after being copied alone into the backups folder (the
-    archive itself is already on disk). Bundled LoRAs are checked one by one
-    against their real folder as they are placed (see _restore_loras)."""
+    anything is written. Reads only the central directory: each dataset, then each
+    package of Test Studio pictures, unpacks under ``datasets_root`` after being
+    copied alone into the backups folder (the archive itself is already on disk).
+    Bundled LoRAs are checked one by one against their real folder as they are
+    placed (see _restore_loras)."""
     datasets = [info.file_size for name, info in entry_infos.items()
-                if _MASTER_DATASET_ENTRY_RE.fullmatch(name)]
+                if _MASTER_DATASET_ENTRY_RE.fullmatch(name) or _MASTER_STUDIO_ENTRY_RE.fullmatch(name)]
     ensure_free_space([(cfg.backups_dir(), max(datasets, default=0)),
                        (datasets_root, sum(datasets))], 'restore this backup')
 
@@ -334,11 +346,12 @@ def _master_entry_limit(name: str) -> Optional[int]:
     """
     if name == _MANIFEST_NAME:
         return _MAX_MASTER_MANIFEST_BYTES
-    if name == _CONFIG_NAME:
+    if name in (_CONFIG_NAME, _PRESETS_NAME):
         return _MAX_MASTER_CONFIG_BYTES
     if name == _RUNS_NAME:
         return _MAX_MASTER_RUNS_BYTES
-    if _MASTER_DATASET_ENTRY_RE.fullmatch(name) or _MASTER_LORA_ENTRY_RE.fullmatch(name):
+    if any(allowed.fullmatch(name) for allowed in (
+            _MASTER_DATASET_ENTRY_RE, _MASTER_LORA_ENTRY_RE, _MASTER_STUDIO_ENTRY_RE)):
         return _NO_FIXED_LIMIT
     return None
 
@@ -517,15 +530,57 @@ def _add_dataset_loras(master, user_id, ds, families, seen, omissions) -> list:
     return added
 
 
+def _add_studio(master, dataset_id, omissions) -> list:
+    """Add a dataset's Test Studio pictures to the master as studio/<source_id>.zip.
+    Returns its manifest entry in a list, empty when there is nothing to save."""
+    tmp = None
+    try:
+        tmp = _new_temp()
+        pictures = studio_backup.write_package(dataset_id, tmp)
+        if pictures is None:
+            return []
+        entry = f'{_STUDIO_PREFIX}{dataset_id}.zip'
+        master.write(tmp, entry, compress_type=zipfile.ZIP_STORED)
+        return [{'source_id': dataset_id, 'entry': entry, 'pictures': pictures,
+                 'bytes': os.path.getsize(tmp)}]
+    except Exception:
+        logger.exception('full backup: Test Studio pictures of dataset #%s failed', dataset_id)
+        omissions.add('studio')
+        return []
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _add_presets(master, user_id, omissions) -> bool:
+    """Add the saved presets to the master as presets.json. False when there are none."""
+    try:
+        presets = studio_backup.dump_presets(user_id)
+        if not any(presets.values()):
+            return False
+        master.writestr(_PRESETS_NAME, json.dumps(presets, ensure_ascii=False, indent=1))
+        return True
+    except Exception:
+        logger.exception('full backup: collecting the presets failed')
+        omissions.add('presets')
+        return False
+
+
 def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
-                      check_disk: bool = True, include_loras: bool = False) -> dict:
+                      check_disk: bool = True, include_loras: bool = False,
+                      include_studio: bool = False) -> dict:
     """Write the master archive to ``out_path``. Best-effort per dataset: one that
     can't be read is skipped and reported, never aborting the run. Training
     provenance (runs) is ALWAYS bundled — it is light and is what restores a
     dataset's "Trained" status. ``include_loras`` additionally bundles the heavy
-    deployed .safetensors (off by default). Returns a result dict {ok, name, path,
-    size_bytes, datasets_total, datasets_backed_up, skipped:[{id,name,reason}],
-    config_included, runs_total, loras_included, loras_total, loras_bytes}."""
+    deployed .safetensors (off by default), ``include_studio`` the Test Studio
+    pictures and the presets (asked for by the computer that rented this machine).
+    Returns a result dict {ok, name, path, size_bytes, datasets_total,
+    datasets_backed_up, skipped:[{id,name,reason}], config_included, runs_total,
+    loras_included, loras_total, loras_bytes, studio_included, studio_pictures}."""
     datasets = svc.list_datasets(user_id)
     total = len(datasets)
     if check_disk:
@@ -540,6 +595,7 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
 
     manifest_datasets = []
     manifest_loras = []
+    manifest_studio = []
     lora_entries_seen = set()
     skipped = []
     backed_up = 0
@@ -574,6 +630,8 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                         manifest_loras.extend(
                             _add_dataset_loras(master, user_id, ds, families,
                                                lora_entries_seen, omissions))
+                    if include_studio:
+                        manifest_studio.extend(_add_studio(master, ds.id, omissions))
                     backed_up += 1
                 except Exception as exc:
                     logger.exception('full backup: dataset #%s (%r) skipped',
@@ -597,9 +655,10 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                 runs = []
             master.writestr(_RUNS_NAME,
                             json.dumps(runs, ensure_ascii=False, indent=1))
+            presets = include_studio and _add_presets(master, user_id, omissions)
             manifest = {
                 'format': FULL_BACKUP_FORMAT,
-                'version': FULL_BACKUP_VERSION,
+                'version': STUDIO_BACKUP_VERSION if manifest_studio or presets else FULL_BACKUP_VERSION,
                 'app_version': _app_version(),
                 'created_at': int(time.time()),
                 'config_included': True,
@@ -610,6 +669,8 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                 'loras': manifest_loras,
                 'skipped': skipped,
             }
+            if include_studio:
+                manifest['studio'] = manifest_studio
             # Keep partial manual backups usable. Only the Cloud computer needs to
             # distinguish omitted data from a machine that has no trained models.
             if omissions:
@@ -643,6 +704,8 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
         'loras_included': bool(include_loras),
         'loras_total': len(manifest_loras),
         'loras_bytes': loras_bytes,
+        'studio_included': bool(include_studio),
+        'studio_pictures': sum(item['pictures'] for item in manifest_studio),
     }
 
 
@@ -743,8 +806,10 @@ def check_cloud_backup(path, result=None):
         budget = _MasterExtractionBudget(_MAX_MASTER_MANIFEST_BYTES)
         manifest = json.loads(_read_master_entry_bounded(
             archive, entries[_MANIFEST_NAME], maximum=_MAX_MASTER_MANIFEST_BYTES, budget=budget))
-        if (not isinstance(manifest, dict) or manifest.get('format') != FULL_BACKUP_FORMAT
-                or manifest.get('version') != FULL_BACKUP_VERSION or manifest.get('skipped') != []
+        studio = manifest.get('studio', []) if isinstance(manifest, dict) else None
+        if (not isinstance(studio, list) or manifest.get('format') != FULL_BACKUP_FORMAT
+                or manifest.get('version') not in (FULL_BACKUP_VERSION, STUDIO_BACKUP_VERSION)
+                or manifest.get('skipped') != []
                 or manifest.get('omitted') or not isinstance(manifest.get('loras'), list)
                 or any(manifest.get(k) is not True for k in ('config_included', 'runs_included', 'loras_included'))):
             raise ValueError('incomplete cloud backup')
@@ -753,7 +818,9 @@ def check_cloud_backup(path, result=None):
         if len(ids) != len(sources) or len(ids) > _MAX_DATASET_ENTRIES:
             raise ValueError('invalid cloud dataset count')
         expected = {_MANIFEST_NAME, _CONFIG_NAME, _RUNS_NAME}
-        for item in manifest['datasets'] + manifest['loras']:
+        if _PRESETS_NAME in entries:
+            expected.add(_PRESETS_NAME)
+        for item in manifest['datasets'] + manifest['loras'] + studio:
             name = item['entry']
             if (name in expected or name not in entries or entries[name].file_size != item['bytes']
                     or item['bytes'] <= 0 or item['source_id'] not in ids):
@@ -765,6 +832,9 @@ def check_cloud_backup(path, result=None):
         for item in manifest['loras']:
             if item['entry'] != f"loras/{item['source_id']}/{item['family']}/{item['name']}":
                 raise ValueError('invalid cloud LoRA entry')
+        for item in studio:
+            if item['entry'] != f"studio/{item['source_id']}.zip":
+                raise ValueError('invalid cloud Test Studio entry')
         if set(entries) != expected or entries[_CONFIG_NAME].file_size < 2 or entries[_RUNS_NAME].file_size < 2:
             raise ValueError('missing cloud backup metadata')
         if result is not None and (len(ids) != result['datasets_total'] or len(manifest['loras']) != result['loras_total']
@@ -782,9 +852,11 @@ def restore_full_backup(user_id, master_path, *,
     suffix. Training provenance (runs) is recreated against the new dataset ids so
     the library shows "Trained" again and the Runs hub keeps its history; the
     trained LoRA files ride along only if the backup carried them AND ComfyUI is
-    configured — a missing file is reported, never a lost "Trained" status.
+    configured — a missing file is reported, never a lost "Trained" status. The Test
+    Studio pictures and the presets of a rented machine's backup come back too.
     Returns {ok, datasets_total, restored, skipped, renamed, config_restored,
-    runs_restored, loras_restored, loras_skipped:[{name,reason}]}.
+    runs_restored, loras_restored, loras_skipped:[{name,reason}], studio_restored,
+    studio_skipped:[{name,reason}]}.
     """
     with zipfile.ZipFile(master_path) as z:
         # This must be the first archive operation: z.read() calls z.open() too,
@@ -807,7 +879,7 @@ def restore_full_backup(user_id, master_path, *,
         version = manifest.get('version')
         if isinstance(version, bool) or not isinstance(version, int) or version < 1:
             raise ValueError('invalid full-backup version')
-        if version > FULL_BACKUP_VERSION:
+        if version > STUDIO_BACKUP_VERSION:
             raise ValueError('backup made by a newer version of the app - update first')
 
         # Validate this manifest-owned map before config is touched.  Otherwise a
@@ -882,9 +954,11 @@ def restore_full_backup(user_id, master_path, *,
             if progress:
                 progress(i + 1, total, entry)
 
-        runs_restored = _restore_runs(z, entry_infos, id_map, budget)
+        runs_restored, run_ids = _restore_runs(z, entry_infos, id_map, budget)
         loras_restored, loras_skipped = _restore_loras(
             user_id, z, manifest, id_map, entry_infos, budget)
+        studio_restored, studio_skipped = _restore_studio(
+            user_id, z, id_map, run_ids, entry_infos, budget)
     # Same-machine safety net: the app already back-fills a v1 baseline when a
     # dataset is OPENED and on-disk training evidence (local checkpoints / deployed
     # LoRAs) exists but nothing is registered. Do it now, per restored dataset, so
@@ -892,9 +966,10 @@ def restore_full_backup(user_id, master_path, *,
     # No-op where a carried run already registered the dataset (that history wins).
     runs_resynced = _resync_training_state(user_id, id_map.values())
     logger.info('full backup restored: %d dataset(s), %d skipped, %d run(s) '
-                '(%d resynced), %d LoRA (%d skipped), config=%s', restored,
+                '(%d resynced), %d LoRA (%d skipped), %d Studio picture(s) '
+                '(%d skipped), config=%s', restored,
                 len(skipped), runs_restored, runs_resynced, loras_restored,
-                len(loras_skipped), config_restored)
+                len(loras_skipped), studio_restored, len(studio_skipped), config_restored)
     return {
         'ok': True,
         'datasets_total': total,
@@ -906,6 +981,8 @@ def restore_full_backup(user_id, master_path, *,
         'runs_resynced': runs_resynced,
         'loras_restored': loras_restored,
         'loras_skipped': loras_skipped,
+        'studio_restored': studio_restored,
+        'studio_skipped': studio_skipped,
     }
 
 
@@ -951,15 +1028,17 @@ def _resync_training_state(user_id, new_ids) -> int:
     return created
 
 
-def _restore_runs(z, entry_infos, id_map, budget) -> int:
+def _restore_runs(z, entry_infos, id_map, budget):
     """Recreate TrainingRunRecord rows for every restored dataset, remapped to the
-    new ids (new autoincrement rows — never a source id, so nothing collides with
-    the destination's own runs). cloud_run_id is dropped (see _RUN_FIELDS). The
-    LATEST record of each (dataset, family) is re-fingerprinted against the freshly
-    imported dataset so the Runs hub reads "no change since" rather than spurious
-    churn from the source's now-defunct image ids. Returns the count restored."""
+    new dataset ids. An install that has no run yet keeps the runs' own ids, because
+    the name of each imported LoRA carries its run's (``_rl12``); elsewhere they are
+    new autoincrement rows, so nothing collides with the destination's own runs.
+    cloud_run_id is dropped (see _RUN_FIELDS). The LATEST record of each (dataset,
+    family) is re-fingerprinted against the freshly imported dataset so the Runs hub
+    reads "no change since" rather than spurious churn from the source's now-defunct
+    image ids. Returns (the count restored, {source run id: restored run id})."""
     if _RUNS_NAME not in entry_infos or not id_map:
-        return 0
+        return 0, {}
     try:
         runs = json.loads(_read_master_entry_bounded(
             z, entry_infos[_RUNS_NAME], maximum=_MAX_MASTER_RUNS_BYTES,
@@ -967,17 +1046,20 @@ def _restore_runs(z, entry_infos, id_map, budget) -> int:
     except _MasterExtractionLimitError:
         raise
     except (ValueError, UnicodeError, KeyError):
-        return 0
+        return 0, {}
     if not isinstance(runs, list):
-        return 0
+        return 0, {}
     from datetime import datetime
     from ..models import TrainingRunRecord
     from . import checkpoint_registry as reg
-    created = 0
+    runs = [r for r in runs if isinstance(r, dict)]
+    source_ids = [r.get('id') for r in runs]   # absent from an older archive
+    keep_ids = (all(type(i) is int and i > 0 for i in source_ids)
+                and len(set(source_ids)) == len(source_ids)
+                and TrainingRunRecord.query.first() is None)
+    created = []                          # (archived run, its record)
     touched = {}                          # (new_ds_id, family) -> record with max version
     for r in runs:
-        if not isinstance(r, dict):
-            continue
         src_id = r.get('dataset_id')
         new_id = id_map.get(src_id)
         family = r.get('family')
@@ -994,6 +1076,7 @@ def _restore_runs(z, entry_infos, id_map, budget) -> int:
         if isinstance(version, bool) or not isinstance(version, int) or version < 1:
             version = 1
         rec = TrainingRunRecord(
+            id=r['id'] if keep_ids else None,
             dataset_id=new_id, family=str(family)[:16],
             source=str(r.get('source') or 'local')[:8], cloud_run_id=None,
             base_model=str(r.get('base_model') or '')[:255],
@@ -1004,14 +1087,23 @@ def _restore_runs(z, entry_infos, id_map, budget) -> int:
             manifest=(r.get('manifest') if isinstance(r.get('manifest'), str) else None),
             settings=(r.get('settings') if isinstance(r.get('settings'), str) else None),
             snapshot=run_snapshot.portable(r.get('snapshot')),
+            note=(r.get('note') if isinstance(r.get('note'), str) else None),
             version=version)
         if created_at is not None:
             rec.created_at = created_at
         db.session.add(rec)
-        created += 1
+        created.append((r, rec))
         key = (new_id, rec.family)
         if key not in touched or version >= touched[key].version:
             touched[key] = rec
+    db.session.flush()
+    run_ids = {r['id']: rec.id for r, rec in created if type(r.get('id')) is int}
+    for r, rec in created:                # which run continued which
+        parent = run_ids.get(r.get('parent_record_id'))
+        if parent is not None:
+            rec.parent_record_id = parent
+            rec.resumed_from = r.get('resumed_from') if type(r.get('resumed_from')) is int else None
+            rec.lineage_origin = str(r['lineage_origin'])[:16] if r.get('lineage_origin') else None
     db.session.commit()
     # Re-fingerprint the newest record of each restored (dataset, family) against
     # the imported dataset's CURRENT state — its image ids are freshly allocated,
@@ -1029,7 +1121,7 @@ def _restore_runs(z, entry_infos, id_map, budget) -> int:
             logger.exception('full restore: re-fingerprint of run (ds #%s, %s) failed',
                              new_id, family)
     db.session.commit()
-    return created
+    return len(created), run_ids
 
 
 def _restore_loras(user_id, z, manifest, id_map, entry_infos, budget):
@@ -1101,6 +1193,50 @@ def _restore_loras(user_id, z, manifest, id_map, entry_infos, budget):
                 os.remove(tmp)
             except OSError:
                 pass
+    return restored, skipped
+
+
+def _restore_studio(user_id, z, id_map, run_ids, entry_infos, budget):
+    """Put the Test Studio pictures back under each restored dataset, then the presets.
+    A package that fails is reported, never fatal. Returns (pictures restored,
+    skipped:[{name,reason}])."""
+    ids = {'datasets': id_map, 'runs': run_ids, 'pictures': {}}
+    restored = 0
+    skipped = []
+    for entry in sorted(name for name in entry_infos if _MASTER_STUDIO_ENTRY_RE.fullmatch(name)):
+        new_id = id_map.get(int(entry[len(_STUDIO_PREFIX):-len('.zip')]))
+        if new_id is None:
+            skipped.append({'name': entry, 'reason': 'its dataset was not restored'})
+            continue
+        tmp = None
+        try:
+            tmp = _new_temp()
+            with z.open(entry_infos[entry]) as src, open(tmp, 'wb') as dst:
+                _copy_master_entry_bounded(src, dst, entry=entry,
+                                           maximum=entry_infos[entry].file_size, budget=budget)
+            pictures = studio_backup.restore_package(tmp, new_id, run_ids)
+            ids['pictures'].update(pictures)
+            restored += len(pictures)
+        except _MasterExtractionLimitError:
+            raise
+        except Exception as exc:
+            logger.exception('full restore: entry %r skipped', entry)
+            skipped.append({'name': entry, 'reason': _friendly(exc)})
+        finally:
+            if tmp:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+    if _PRESETS_NAME in entry_infos:
+        try:
+            studio_backup.restore_presets(user_id, json.loads(_read_master_entry_bounded(
+                z, entry_infos[_PRESETS_NAME], maximum=_MAX_MASTER_CONFIG_BYTES, budget=budget)), ids)
+        except _MasterExtractionLimitError:
+            raise
+        except Exception as exc:
+            logger.exception('full restore: presets skipped')
+            skipped.append({'name': _PRESETS_NAME, 'reason': _friendly(exc)})
     return restored, skipped
 
 
@@ -1183,23 +1319,24 @@ def status(kind: str) -> dict:
         return copy.deepcopy(st)
 
 
-def start_backup(app, user_id, *, include_loras: bool = False) -> None:
+def start_backup(app, user_id, *, include_loras: bool = False,
+                 include_studio: bool = False) -> None:
     with _lock:
         st = _runs.get('backup')
         if st and st['state'] == 'running':
             raise AlreadyRunning('a backup is already running')
         _runs['backup'] = _new_state()
-    threading.Thread(target=_run_backup, args=(app, user_id, include_loras),
+    threading.Thread(target=_run_backup, args=(app, user_id, include_loras, include_studio),
                      daemon=True, name='full-backup').start()
 
 
-def _run_backup(app, user_id, include_loras: bool = False) -> None:
+def _run_backup(app, user_id, include_loras: bool = False, include_studio: bool = False) -> None:
     with app.app_context():
         try:
             name = f'lds-full-backup-{time.strftime("%Y%m%d-%H%M%S")}.zip'
             out = str(cfg.backups_dir() / name)
             result = build_full_backup(
-                user_id, out, include_loras=include_loras,
+                user_id, out, include_loras=include_loras, include_studio=include_studio,
                 progress=lambda d, t, c: _set_progress('backup', d, t, c))
             with _lock:
                 _runs['backup'].update(state='done', result=result,

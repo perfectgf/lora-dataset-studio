@@ -149,8 +149,9 @@ def items(profile):
     out = []
     backup = profile.get('backup')
     if backup:
+        studio = ', Test Studio pictures' if backup.get('studio') else ''   # not in an older machine's backup
         out.append({'kind': 'backup', 'key': backup.get('name'), 'label': 'Your saved work',
-                    'detail': 'Settings, datasets, training runs and LDS-trained LoRAs', 'at': backup.get('at'),
+                    'detail': f'Settings, datasets, training runs, LDS-trained LoRAs{studio}', 'at': backup.get('at'),
                     'bytes': backup.get('bytes'), 'seconds': round(_seconds(backup.get('bytes'), UPLOAD_RATE)),
                     'removable': False})
     for action, item in sorted(profile['setup'].items(), key=lambda kv: (bool((kv[1] or {}).get('plugin')), kv[0])):

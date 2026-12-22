@@ -329,6 +329,14 @@ def running(dataset_id, kinds):
         return any(e['kind'] in kinds for e in (bucket or {}).values())
 
 
+def live_kinds() -> set:
+    """The kinds of batch live on any Dataset."""
+    now = time.time()
+    with _lock:
+        return {entry['kind'] for dataset_id in list(_active)
+                for entry in (_purge_stale_locked(dataset_id, now) or {}).values()}
+
+
 def exclusive_kind(dataset_id):
     """Return the live exclusive activity kind, or ``None``.
 

@@ -5,10 +5,10 @@ Test Studio's "Add a model" queues Civitai links here (``/models``). The LDS on 
 computer, reaching this machine through the portal token and its pinned certificate, collects the
 waiting links (``/resolve-queue``), answers each one with the file's description and a temporary
 download link (``/resolve``), does the same for the gated Hugging Face files Setup or a training
-waits for (``/hf-queue``, ``/hf-resolve``), reads what was installed here for the cloud profile
-(``/profile``) and removes the backup archives it has saved (``/backup/forget``). While it prepares
-this machine from the cloud profile, it holds ComfyUI's automatic restarts (``/comfyui-hold``), and
-it first brings the person's settings and API keys (``/settings``, lds_cloud.settings: never the
+waits for (``/hf-queue``, ``/hf-resolve``), reads what was installed here for the cloud profile,
+with what this machine is doing and what its backup leaves out (``/profile``), and removes the
+backup archives it has saved (``/backup/forget``). While it prepares this machine from the cloud
+profile, it holds ComfyUI's automatic restarts (``/comfyui-hold``), and it first brings the person's settings and API keys (``/settings``, lds_cloud.settings: never the
 vast.ai key, never a path or an address of the computer). Every POST passes the app's CSRF guard,
 the computer's included.
 """
@@ -19,7 +19,7 @@ from flask import Blueprint, abort, current_app, jsonify, request
 from .. import capabilities
 from ..services import civitai_link, comfyui_restart, hf_link
 from ..services import full_backup as fb
-from ..services.lds_cloud import hf, journal, models, settings
+from ..services.lds_cloud import hf, journal, models, settings, work
 
 bp = Blueprint('cloud_machine', __name__, url_prefix='/api/cloud-machine')
 
@@ -104,7 +104,8 @@ def hf_resolve():
 @bp.get('/profile')
 def profile():
     registry = current_app.extensions.get('lds_plugins')
-    return _answer(lambda: {'profile': journal.snapshot(registry), 'fingerprint': journal.backup_fingerprint()})
+    return _answer(lambda: {'profile': journal.snapshot(registry), 'fingerprint': journal.backup_fingerprint(),
+                            'machine': work.report()})
 
 
 @bp.post('/comfyui-hold')
