@@ -13,7 +13,7 @@ from flask import Blueprint, jsonify, request
 
 from .. import config as cfg
 from ..services import civitai_link
-from ..services.lds_cloud import machine, profile, renting, vast, worker
+from ..services.lds_cloud import exchange, machine, profile, renting, vast, vault, worker
 
 bp = Blueprint('lds_cloud', __name__, url_prefix='/api/lds-cloud')
 
@@ -64,8 +64,10 @@ def save_key():
 
 
 def _profile():
+    """The cloud profile, with the saved work the next machine starts from."""
     with profile.lock():
-        return profile.load(_data_dir())
+        current = profile.load(_data_dir())
+    return {**current, 'work': vault.latest(current['backup'])}
 
 
 def _profile_view(current=None):
@@ -95,7 +97,8 @@ def status():
                         'needs_key': not key or other_key or bool(account.get('refused')),
                         'machine': view, 'problem': problem,
                         'previous': None if view else machine.previous(_data_dir()),
-                        'profile': _profile_view(current), 'sync': worker.status((view or {}).get('id'))})
+                        'profile': _profile_view(current), 'sync': worker.status((view or {}).get('id')),
+                        'waiting': exchange.waiting()})
     return _answer(run)
 
 
@@ -173,8 +176,8 @@ def rent():
         totals = _profile_view()['totals']
         _record, another = renting.rent(key, _data_dir(), chosen, others=data.get('next') is True and session is not None,
                                         gigabytes=totals['gigabytes'], disk_gb=totals['disk_gb'])
-        worker.reset('prepare')
-        worker.reset('destroy')
+        for name in ('prepare', 'return', 'destroy'):
+            worker.reset(name)
         worker.wake()
         return jsonify({'ok': True, 'another': another, 'machine': machine.view(key, _data_dir(), probe=False)})
     return _answer(run)
@@ -268,6 +271,15 @@ def destroy_machine():
         return _error('Confirm before destroying the machine: everything on it is erased.')
     save = data.get('skip_save') is not True
     return _leave('destroy', worker.destroy, save, saving=save, destroying=True)
+
+
+@bp.post('/machine/prepare')
+def prepare_again():
+    """Once more what the preparation of the machine could not install or bring back."""
+    def run():
+        worker.retry(machine.remembered(_data_dir()))
+        return jsonify({'ok': True})
+    return _answer(run)
 
 
 @bp.post('/machine/keep')

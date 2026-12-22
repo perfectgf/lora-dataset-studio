@@ -11,6 +11,7 @@ Once per new machine, after Ready, it prepares the machine from the profile (``p
 several steps at once: ``preparation``) and shows its progress on the LDS Cloud page. The larger part
 of the saved work goes on coming back while the person already works.
 """
+import contextlib
 import logging
 import os
 import secrets
@@ -29,6 +30,7 @@ IDLE = 20                 # no machine, or it does not answer yet
 INSTANCE_EVERY = 60       # vast.ai is asked about the machine at most once a minute
 CAPTURE_EVERY = 60
 BACKUP_EVERY = 30 * 60
+LOOK_AGAIN = 60           # the page asks for a save when the person opens the list of their saved work
 PREPARE_RETRY = 60        # after the machine stopped answering during its preparation
 SETUP_RETRY_AFTER = 60    # a Setup item that failed during the preparation is tried once more
 POLL = 3                  # while something runs on the machine
@@ -51,14 +53,16 @@ RESTORE_PAUSED = ('LDS could not confirm a complete restore. Your previous backu
 _RUN = secrets.token_hex(8)          # tells a Stop or Destroy of this run of LDS from one an earlier run left
 _opened = time.time()
 _state_lock = threading.Lock()
-_state = {'prepare': None, 'return': None, 'backup': None, 'stop': None, 'destroy': None, 'report': None}
+_state = {'prepare': None, 'return': None, 'backup': None, 'stop': None, 'destroy': None, 'report': None,
+          'datasets': None, 'bring': None}
 _cache_lock = threading.Lock()
 _cache = {'machine': None, 'link': None, 'until': 0.0}
 _backup_lock = threading.Lock()
 _running = set()
-_last = {'machine': None, 'capture': 0.0, 'backup': 0.0, 'prepare': 0.0, 'return': 0.0, 'hold': 0.0}
+_last = {'machine': None, 'capture': 0.0, 'backup': 0.0, 'prepare': 0.0, 'return': 0.0, 'hold': 0.0, 'datasets': 0.0}
 _wake = threading.Event()
 _thread = None
+_app = None
 
 
 class StepError(Exception):
@@ -93,9 +97,14 @@ def status(machine_id=None):
     it last said of itself, last backup."""
     with _state_lock:
         out = {name: dict(value) if value else None for name, value in _state.items()}
-    for name in ('prepare', 'return', 'stop', 'destroy', 'report'):
+    for name in ('prepare', 'return', 'stop', 'destroy', 'report', 'datasets'):
         if out[name] and out[name].get('machine') != machine_id:
             out[name] = None
+    record = machine.load(folder()) if out['prepare'] is None and machine_id else None
+    if record and record.get('id') == machine_id and record.get('prepared') and record.get('failed_steps'):
+        steps = len(record.get('prepared_steps') or [])          # prepared by an earlier run of LDS
+        out['prepare'] = {'machine': machine_id, 'state': 'done', 'total': steps, 'done': steps, 'active': [], 'notes': [],
+                          'failed': record['failed_steps'], 'message': ''}
     return out
 
 
@@ -131,7 +140,8 @@ def spawn(name, target, *args):
 
     def run():
         try:
-            target(*args)
+            with _app.app_context() if _app is not None else contextlib.nullcontext():
+                target(*args)
         except Exception:
             log.exception('LDS Cloud %s failed', name)
         finally:
@@ -149,9 +159,10 @@ def busy(name):
 # ── the loop ────────────────────────────────────────────────────────────────
 
 def start(app):
-    global _thread
+    global _thread, _app
     if _thread is not None and _thread.is_alive():
         return
+    _app = app
     _thread = threading.Thread(target=_loop, args=(app,), daemon=True, name='lds-cloud-sync')
     _thread.start()
 
@@ -160,7 +171,23 @@ def wake():
     _wake.set()
 
 
+def save_now():
+    """The person looks at what is saved here: save the machine's last work first, unless it was just done."""
+    if not busy('backup') and time.time() - ((status()['backup'] or {}).get('looked') or 0) > LOOK_AGAIN:
+        _set('backup', looked=time.time())
+        _last['backup'] = 0.0
+        wake()
+
+
+def send_now():
+    """The person chose datasets for the machine."""
+    _last['datasets'] = 0.0
+    wake()
+
+
 def _loop(app):
+    from . import exchange
+    exchange.clean()
     while True:
         try:
             with app.app_context():
@@ -208,6 +235,7 @@ def _forget_link():
 
 def tick():
     """One look at the machine. Returns the seconds until the next one."""
+    from . import exchange
     key, record = _vast_key(), machine.load(folder())
     if not key or record is None:
         return IDLE
@@ -219,7 +247,7 @@ def tick():
         return IDLE
     now = time.time()
     if _last['machine'] != record['id']:       # a new machine: read it now, first backup in half an hour
-        _last.update({'machine': record['id'], 'capture': 0.0, 'backup': now, 'prepare': 0.0, 'return': 0.0})
+        _last.update({'machine': record['id'], 'capture': 0.0, 'backup': now, 'prepare': 0.0, 'return': 0.0, 'datasets': 0.0})
     leaving = any(busy(name) for name in LEAVING)
     try:
         link = connect(key, record)
@@ -250,6 +278,9 @@ def tick():
     if (not preparing or back.get('placed')) and now - _last['backup'] >= BACKUP_EVERY:
         _last['backup'] = now
         spawn('backup', periodic_backup, key, record)
+    if now - _last['datasets'] >= PREPARE_RETRY and exchange.due(record):
+        _last['datasets'] = now
+        spawn('datasets', exchange.send_waiting, key, record)
     return TICK
 
 
@@ -1134,6 +1165,8 @@ def prepare(key, record):
 
 def retry(record):
     """The person asks for what failed during the preparation once more."""
+    if busy('prepare'):
+        return
     failed = {item.get('id') for item in record.get('failed_steps') or []}
     fields = {'prepared': False, 'failed_steps': [],
               'prepared_steps': [step for step in record.get('prepared_steps') or [] if step not in failed]}

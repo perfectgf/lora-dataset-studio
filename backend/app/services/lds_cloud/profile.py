@@ -12,6 +12,7 @@ the full backup of a machine with an older LDS (``backups/``, ``backup``).
 import json
 import math
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -148,6 +149,19 @@ def remove(profile, kind, key):
 
 # ── what the page shows, and what the next machine downloads ────────────────
 
+# What Setup calls the installations that have a card of their own there. The page has the names of the others.
+_CARDS = {'aitoolkit_install': 'AI Toolkit', 'ml_extras': 'Quality helpers', 'ollama_runtime': 'Ollama',
+          'bank_scoring': 'Bank scoring', 'bank_siglip2': 'SigLIP 2 semantic engine'}
+
+
+def _setup_name(action, item):
+    from ... import setup_installer
+    name = ((item or {}).get('label') or _CARDS.get(action)
+            or (setup_installer._BUNDLED_NODE_PACKS.get(action) or {}).get('pack')
+            or (setup_installer._MODEL_DOWNLOADS.get(action) or {}).get('label') or '')
+    return re.sub(r'^(.+?) (?=\1 )', '', name)         # "FLUX.1 FLUX.1 VAE"
+
+
 def _seconds(nbytes, rate):
     return STEP_SECONDS + (nbytes or 0) / rate
 
@@ -180,7 +194,7 @@ def items(profile):
             continue            # its plugin is not in the profile: never installed (plan), so never counted
         known = MEASURED.get(action) or {}
         size = (item or {}).get('bytes') or known.get('bytes')
-        out.append({'kind': 'setup', 'key': action, 'label': (item or {}).get('label') or '', 'action': action,
+        out.append({'kind': 'setup', 'key': action, 'label': _setup_name(action, item), 'action': action,
                     'plugin': (item or {}).get('plugin'), 'bytes': size,
                     'seconds': known.get('seconds') or round(_seconds(size or UNKNOWN_BYTES, DOWNLOAD_RATE)),
                     'removable': True})
@@ -260,7 +274,7 @@ def plan(profile, members_allowed):
     for action, item in sorted(profile['setup'].items()):
         if not (item or {}).get('plugin'):
             steps.append({'id': 'setup:' + action, 'kind': 'setup', 'key': action,
-                          'label': f'Installing {(item or {}).get("label") or action}'})
+                          'label': f'Installing {_setup_name(action, item) or action}'})
     skipped = []
     installed = set()
     for pid, item in sorted(profile['plugins'].items()):
@@ -276,7 +290,7 @@ def plan(profile, members_allowed):
     for action, item in sorted(profile['setup'].items()):
         if (item or {}).get('plugin') in installed:
             steps.append({'id': 'setup:' + action, 'kind': 'setup', 'key': action,
-                          'label': f'Installing {(item or {}).get("label") or action}'})
+                          'label': f'Installing {_setup_name(action, item) or action}'})
     for key, item in sorted(profile['models'].items()):
         steps.append({'id': 'model:' + key, 'kind': 'model', 'key': key,
                       'label': f'Downloading {item.get("name") or item.get("file") or key}'})

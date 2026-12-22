@@ -9,8 +9,8 @@ import threading
 from collections import Counter
 
 # Setup lines up what cannot be installed together (pip) by itself.
-LANES = {'work': 1, 'plugins': 1, 'setup': 3, 'models': 2, 'datasets': 1}
-_LANE = {'plugin': 'plugins', 'setup': 'setup', 'trainer': 'setup', 'model': 'models', 'dataset': 'datasets'}
+LANES = {'work': 1, 'plugins': 1, 'setup': 3, 'models': 2}
+_LANE = {'plugin': 'plugins', 'setup': 'setup', 'trainer': 'setup', 'model': 'models'}
 LOOK = 5                      # seconds between two looks at the time left before the restart
 
 

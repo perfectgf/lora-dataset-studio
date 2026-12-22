@@ -11,6 +11,8 @@ def register_blueprints(app, csrf):
     # Imported outright: a broken LDS Cloud fails the boot instead of losing its API.
     from .lds_cloud import bp as lds_cloud_bp
     app.register_blueprint(lds_cloud_bp)
+    from .lds_cloud_work import bp as lds_cloud_work_bp
+    app.register_blueprint(lds_cloud_work_bp)
     from .cloud_machine import bp as cloud_machine_bp
     app.register_blueprint(cloud_machine_bp)
     from ..plugins.routes import bp as plugins_bp

@@ -14,7 +14,9 @@ import re
 import secrets
 import shutil
 import sqlite3
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from ... import config as cfg
@@ -22,11 +24,18 @@ from . import workset
 
 KEEP = 2
 ZIP = 'zip:'
+READING = 600                 # seconds: a base made by someone else can ask for an endless answer
+_lock = threading.RLock()
 _ID = re.compile(r'\d{8}-\d{6}-[0-9a-f]{6}')
 _SHA = re.compile(r'[0-9a-f]{64}')
 # What the page says is in a save: (table, singular).
 _COUNTED = (('face_dataset', 'dataset'), ('training_run_record', 'training run'), ('image_bank', 'image bank'),
             ('video_bank', 'video bank'), ('video_dataset', 'video dataset'))
+
+
+def lock():
+    """Held while saved files are removed, or shown somewhere else."""
+    return _lock
 
 
 def home():
@@ -147,23 +156,40 @@ def _unlink(path):
     return True
 
 
-def contents(base):
-    """What a saved base holds, for the page: {'dataset': 12, ...}. Raises ValueError when it is damaged."""
+@contextmanager
+def _reading(base):
+    """A saved base, for plain reads: a rented machine wrote it."""
     try:
         db = sqlite3.connect(f'file:{Path(base).as_posix()}?mode=ro&immutable=1', uri=True)
         try:
             db.execute('pragma trusted_schema=off')
-            if db.execute('pragma quick_check').fetchone() != ('ok',):
-                raise ValueError('damaged')
-            tables = {name for name, in db.execute("select name from sqlite_master where type = 'table'")}
-            if 'face_dataset' not in tables:
-                raise ValueError('not the base of LDS')
-            return {noun: db.execute(f'select count(*) from {table}').fetchone()[0]
-                    for table, noun in _COUNTED if table in tables}
+            until = time.time() + READING
+            db.set_progress_handler(lambda: time.time() > until, 100_000)
+            yield db
         finally:
             db.close()
     except sqlite3.Error:
         raise ValueError('damaged') from None
+
+
+def opened(save_id):
+    """The base of a save. Raises ValueError when it cannot be read."""
+    base = next((item for item in files(save_id) if (item['root'], item['path']) == ('data', workset.BASE)), None)
+    if base is None:
+        raise ValueError('this save is gone')
+    return _reading(object_path(base['sha256']))
+
+
+def contents(base):
+    """What a saved base holds, for the page: {'dataset': 12, ...}. Raises ValueError when it is damaged."""
+    with _reading(base) as db:
+        if db.execute('pragma quick_check').fetchone() != ('ok',):
+            raise ValueError('damaged')
+        tables = {name for name, in db.execute("select name from sqlite_master where type = 'table'")}
+        if 'face_dataset' not in tables:
+            raise ValueError('not the base of LDS')
+        return {noun: db.execute(f'select count(*) from {table}').fetchone()[0]
+                for table, noun in _COUNTED if table in tables}
 
 
 def add(listed, *, machine, label, state, previous, config):
@@ -198,10 +224,11 @@ def prune(keep_ids=()):
         stay.update(line[:KEEP])
         old_zips.update(name[len(ZIP):] for name in line[KEEP:] if name.startswith(ZIP))
     old_zips -= {name[len(ZIP):] for name in stay if str(name).startswith(ZIP)}
-    for save_id in set(listed) - stay:
-        _summary_path(save_id).unlink(missing_ok=True)       # first: without it the save no longer exists
-        _files_path(save_id).unlink(missing_ok=True)
-    sweep()
+    with _lock:
+        for save_id in set(listed) - stay:
+            _summary_path(save_id).unlink(missing_ok=True)   # first: without it the save no longer exists
+            _files_path(save_id).unlink(missing_ok=True)
+        sweep()
     return old_zips
 
 
