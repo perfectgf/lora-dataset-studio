@@ -36,6 +36,7 @@ fail() { say "FAILED: $1"; FAILED="${FAILED}${FAILED:+,}$1"; }
 
 $SUDO mkdir -p /var/log/portal
 mkdir -p "$LDS_DATA"
+rm -f "$REPORT"    # the previous start's: LDS shows its failed steps
 
 # 1. OpenCV needs libGL: insightface pulls the non-headless opencv-python.
 if ! ldconfig -p 2>/dev/null | grep -q 'libGL.so.1'; then
@@ -50,9 +51,18 @@ T_APT=$(elapsed)
 
 # 2. The public LDS, as a Git checkout: "Update & restart" and the Patreon
 #    channel both move a Git installation forward by fast-forward.
+#    Cloned aside, then renamed: a machine stopped halfway starts over next time.
 if [ ! -d "$LDS_DIR/.git" ]; then
-  say "cloning $LDS_BRANCH"
-  git clone --quiet --branch "$LDS_BRANCH" --single-branch "$LDS_REPO" "$LDS_DIR" || fail clone
+  for try in 1 2 3 4 5; do
+    say "cloning $LDS_BRANCH, attempt $try"
+    rm -rf "$LDS_DIR.part"
+    if git clone --quiet --branch "$LDS_BRANCH" --single-branch "$LDS_REPO" "$LDS_DIR.part" \
+       && mv -T "$LDS_DIR.part" "$LDS_DIR"; then
+      break
+    fi
+    sleep $((try * 15))
+  done
+  [ -d "$LDS_DIR/.git" ] || fail clone
 fi
 T_CLONE=$(elapsed)
 

@@ -180,7 +180,9 @@ def open_machine():
     if not key:
         return _needs_key()
 
-    direct = (request.get_json(silent=True) or {}).get('direct') is True
+    data = request.get_json(silent=True) or {}
+    portal = data.get('portal') is True         # its logs say why LDS does not answer
+    direct = portal or data.get('direct') is True
 
     def run():
         # The portal's trusted tunnel (no certificate warning), read fresh at each Open since its
@@ -189,7 +191,7 @@ def open_machine():
         record = machine.remembered(_data_dir())
         inst = machine.ours(key, record)
         tunnel = None if direct or not inst else vast.lds_tunnel(inst, record.get('pem'))
-        url = vast.open_url(inst, tunnel) if inst else None
+        url = vast.open_url(inst, tunnel, 'portal' if portal else 'lds') if inst else None
         if not url:
             raise vast.VastError('The machine is not ready to open yet.', 409)
         response = jsonify({'ok': True, 'url': url, 'via': 'tunnel' if tunnel else 'direct'})

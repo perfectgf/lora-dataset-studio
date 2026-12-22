@@ -331,10 +331,11 @@ def published_port(inst, port):
     return (entries[0] or {}).get('HostPort') if entries else None
 
 
-def open_url(inst, tunnel=None):
-    """The machine's LDS, signed in by the portal's own token (what vast.ai's Open button does):
-    through ``tunnel`` (lds_tunnel) when there is one, else at the machine's own address."""
-    host, port, token = inst.get('public_ipaddr'), published_port(inst, PORTS['lds']), inst.get('jupyter_token')
+def open_url(inst, tunnel=None, service='lds'):
+    """The machine's LDS, or another service of PORTS, signed in by the portal's own token (what
+    vast.ai's Open button does): through ``tunnel`` (lds_tunnel) when there is one, else at the
+    machine's own address."""
+    host, port, token = inst.get('public_ipaddr'), published_port(inst, PORTS[service]), inst.get('jupyter_token')
     if not token:
         return None
     query = f'/?token={urllib.parse.quote(str(token), safe="")}'
