@@ -1017,6 +1017,10 @@ class _Preparation:
     def _count(self):
         return sum(1 for step in self.steps if step['id'] in self.done)
 
+    def _opens(self):
+        """Whether the person can work there: their base is in place, and the restart on it is over."""
+        return all(step['id'] in self.done for step in self.steps if step['kind'] in ('restore', 'settings', 'work', 'plugin', 'apply'))
+
     def show(self, step, **more):
         with self.lock:
             self.active[step['id']] = {'label': step['label'], 'kind': step['kind'], 'key': step['key'], **more}
@@ -1030,7 +1034,7 @@ class _Preparation:
                 self.failed.append({name: step[name] for name in ('id', 'label', 'kind', 'key')} | {'message': problem})
             self.done.add(step['id'])
             machine.note(folder(), self.record['id'], prepared_steps=sorted(self.done), failed_steps=self.failed, **fields)
-            _set('prepare', active=list(self.active.values()), failed=list(self.failed), done=self._count())
+            _set('prepare', active=list(self.active.values()), failed=list(self.failed), done=self._count(), opens=self._opens())
 
     # one step
 
@@ -1126,7 +1130,7 @@ class _Preparation:
         lost = (channel.ChannelError, vast.VastError, Halt)
         todo = [step for step in self.steps if step['id'] not in self.done]
         _set('prepare', machine=self.record['id'], state='running', total=len(self.steps), done=self._count(), active=[],
-             notes=self.notes, failed=list(self.failed), message='')
+             notes=self.notes, failed=list(self.failed), message='', opens=self._opens())
         if todo:
             _hold_comfyui(link, force=True)
         preparation.Runner(self.steps, self.done, self.run, lost=lost, left=self.left).go()

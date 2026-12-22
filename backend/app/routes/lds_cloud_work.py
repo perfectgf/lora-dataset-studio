@@ -4,7 +4,7 @@ gives back to this computer (services/lds_cloud/exchange).
 from flask import Blueprint, jsonify, request, send_file
 
 from ..services.full_backup import DiskSpaceError
-from ..services.lds_cloud import exchange, profile, worker
+from ..services.lds_cloud import exchange, machine, profile, worker
 
 bp = Blueprint('lds_cloud_work', __name__, url_prefix='/api/lds-cloud/work')
 
@@ -44,6 +44,14 @@ def work():
     with profile.lock():
         backup = profile.load(worker.folder()).get('backup')
     return jsonify({'ok': True, 'work': exchange.saved(backup, request.args.get('save'))})
+
+
+@bp.get('/progress')
+def progress():
+    """What moves right now, without a word to vast.ai: the page asks often while something does."""
+    record = machine.load(worker.folder()) or {}
+    sync = worker.status(record.get('id'))
+    return jsonify({'ok': True, 'waiting': exchange.waiting(), **{name: sync[name] for name in ('datasets', 'bring', 'backup')}})
 
 
 @bp.get('/datasets')
@@ -98,6 +106,5 @@ def download_lora():
 @bp.post('/open')
 def open_files():
     def run():
-        exchange.open_files(str(_body().get('save')))
-        return jsonify({'ok': True})
+        return jsonify({'ok': True, 'folder': exchange.open_files(str(_body().get('save')))})
     return _answer(run)

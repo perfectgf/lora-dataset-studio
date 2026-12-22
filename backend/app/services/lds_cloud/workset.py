@@ -176,20 +176,30 @@ def _not_data(path):
 
 
 def _downloaded_again():
-    """The LoRAs a new machine downloads by itself: Setup's, and the ones added by a Civitai link."""
+    """The models a new machine downloads by itself: Setup's, and the ones added by a Civitai link."""
     from ... import setup_installer
     from . import journal
     again, models = set(), cfg.comfyui_dir('models')
     registry = setup_installer._plugin_registry()
     for action in (*setup_installer._MODEL_DOWNLOADS, *(registry.model_downloads if registry else ())):
         try:
-            again.add(os.path.normpath(setup_installer._download_dest_path(action)))
+            spec, dest = setup_installer.model_download_spec(action), Path(setup_installer._download_dest_path(action))
         except Exception:                     # not set up on this machine: nothing to leave out
             continue
+        home = dest.parents[len(spec['dest']) - 1]
+        again.update(os.path.normpath(home.joinpath(*item['dest'])) for item in (spec, *(spec.get('companions') or ())))
     for item in journal.snapshot()['models']:
         if models and item.get('folder'):
             again.add(os.path.normpath(os.path.join(str(models), str(item['folder']))))
     return again
+
+
+def other_models():
+    """How many models ComfyUI has here that nothing downloads again: merged here, or added by hand. They are too
+    large to save; LoRAs are."""
+    models, again = cfg.comfyui_dir('models'), _downloaded_again()
+    return sum(1 for name in ('checkpoints', 'diffusion_models', 'unet') if models for path, real, _info in _walk(models / name)
+               if path.lower().endswith(('.safetensors', '.sft', '.gguf', '.ckpt')) and os.path.normpath(real) not in again)
 
 
 def files():

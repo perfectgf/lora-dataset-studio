@@ -13,6 +13,7 @@ import ConnectionBanner from './components/common/ConnectionBanner'
 import SetupHealthNotice from './components/setup/SetupHealthNotice'
 import SetupJourneyNotice from './components/setup/SetupJourneyNotice'
 import ComfyRecoveryBanner from './components/common/ComfyRecoveryBanner'
+import Arriving from './components/ldsCloud/Arriving'
 import GenerationQueueDock from './components/common/GenerationQueueDock'
 import DockerUpdateInstructions from './components/common/DockerUpdateInstructions'
 import PinokioUpdateInstructions from './components/common/PinokioUpdateInstructions'
@@ -683,6 +684,7 @@ function Shell() {
           outranked by a broken install. */}
       <SetupHealthNotice />
       <ComfyRecoveryBanner />
+      <Arriving />
       <UpdateBanner />
       <MembersUpdateBanner />
       <UsageStatisticsBanner />

@@ -1,10 +1,11 @@
 // ☁ LDS Cloud: from this LDS, a guided way to run the whole studio on a rented vast.ai GPU.
 // Five steps: what you get, your vast.ai account, connect LDS, choose a machine, your machine.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiFetch, postJson } from '../api/fetchClient'
 import { useToast } from '../components/common/Toast'
 import VastLink from '../components/common/VastLink'
 import VastReferralDisclosure from '../components/common/VastReferralDisclosure'
+import Exchange from '../components/ldsCloud/Exchange'
 import { DestroyDialog, LeaveProgress, StopDialog } from '../components/ldsCloud/LeaveMachine'
 import { InstallTrouble, RentalNotes } from '../components/ldsCloud/MachineNotes'
 import { BTN, DANGER, LINK, PRIMARY } from '../components/ldsCloud/styles'
@@ -12,8 +13,9 @@ import { INPUT_CLASS } from '../components/settings/primitives'
 import { installActionLabel } from '../hooks/useSetupSteps'
 import { VAST_REFERRAL_ID, vastSignupUrl } from '../utils/vastReferral'
 import {
-  BASE, FAST_POLL_MS, LOW_CREDIT, SIGNUP_DISCLOSURE, anotherMachineLine, currentStep, formatBytes, formatDollars, formatDuration, isLeaving,
-  leaveJob, machinePrice, offerLine, phaseInfo, pollDelay, prepareLine, priceCap, profileDetail, profileLabel,
+  BASE, FAST_POLL_MS, LOW_CREDIT, MOVING_POLL_MS, SIGNUP_DISCLOSURE, anotherMachineLine, currentStep, formatBytes, formatDollars,
+  formatDuration, isLeaving, isMoving, leaveJob, machinePrice, offerLine, percent, phaseInfo, pollDelay, prepareLine, priceCap, profileDetail,
+  profileLabel, returnLine, stepLine,
 } from '../utils/ldsCloud'
 
 const STORE = { intro: 'ldsCloud.introSeen', account: 'ldsCloud.accountSeen' }
@@ -46,7 +48,8 @@ function Intro({ onNext }) {
     <ul className="list-disc space-y-1.5 pl-5 text-content-muted">
       <li>The whole studio on an RTX 4090 or 5090: datasets, captions, test renders and LoRA training, in your browser.</li>
       <li>About $0.45 to $0.55 per hour while the machine runs, plus its first downloads. You pay vast.ai directly, from prepaid credit (from $5, by card or crypto).</li>
-      <li>Your work lives on the machine. LDS saves your datasets, training runs, LoRAs and Test Studio pictures on this computer, and puts them back on your next machine with your models and plugins. Image banks and videos are not saved: download them before you destroy the machine.</li>
+      <li>Your work lives on the machine. LDS saves all of it on this computer (datasets, image banks, videos, training runs, LoRAs, pictures) and puts it back on your next machine with your models and plugins.</li>
+      <li>You can send datasets of this computer to the machine, and add what you made there to this LDS.</li>
       <li><strong>Stop</strong> keeps everything on the machine and costs only its disk, often $1 to $2 a day. <strong>Destroy</strong> erases the machine and ends every charge.</li>
     </ul>
     <button type="button" className={PRIMARY} onClick={onNext}>Get started</button>
@@ -150,17 +153,25 @@ function Offers({ status, onRented }) {
   </>
 }
 
-// The machine's preparation from the cloud profile, after Ready: progress, then what did not come back.
-function Preparation({ prepare }) {
-  const line = prepareLine(prepare, installActionLabel)
-  if (!line && !prepare?.notes?.length) return null
-  return <div role="status" className="space-y-1 rounded-lg border border-border p-3">
-    {line && <p className="font-medium text-content">{line}</p>}
-    {(prepare.notes || []).map(note => <p key={note} className="text-amber-500">{note}</p>)}
-    {prepare.failed?.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-content-muted">
-      {prepare.failed.map(item => <li key={`${item.kind}:${item.key}`}>
-        {item.kind === 'setup' ? installActionLabel(item.key) : item.label}: {item.message}</li>)}
+// The machine's preparation from the cloud profile, after Ready: what runs now, then what did not come back.
+// Exported for tests/lds-cloud-machine-render.test.mjs.
+export function Preparation({ prepare, back, busy, onRetry }) {
+  const line = prepareLine(prepare), rest = returnLine(back), failed = prepare?.failed || []
+  if (!line && !rest && !prepare?.notes?.length) return null
+  return <div className="space-y-1 rounded-lg border border-border p-3">
+    {line && <p role="status" className="font-medium text-content">{line}</p>}
+    {prepare?.state === 'running' && prepare.active?.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-content-muted">
+      {prepare.active.map(step => <li key={`${step.kind}:${step.key}`}>{stepLine(step, installActionLabel)}</li>)}
     </ul>}
+    {prepare?.state === 'running' && prepare.opens === false && <p className="text-content-muted">Wait a moment before you open
+      it: LDS restarts there with your work and plugins. The rest is then installed while you work.</p>}
+    {rest && <p className="text-content-muted">{rest}</p>}
+    {(prepare?.notes || []).map(note => <p key={note} className="text-amber-500">{note}</p>)}
+    {failed.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-content-muted">
+      {failed.map(item => <li key={`${item.kind}:${item.key}`}>{stepLine(item, installActionLabel)}: {item.message}</li>)}
+    </ul>}
+    {failed.length > 0 && prepare.state === 'done' && <button type="button" className={BTN} onClick={onRetry} disabled={busy}>
+      Try again</button>}
   </div>
 }
 
@@ -168,8 +179,7 @@ function Preparation({ prepare }) {
 function SavedWork({ sync, saved }) {
   const backup = sync?.backup
   if (backup?.state === 'running') {
-    const pct = backup.total ? ` (${Math.floor((backup.done * 100) / backup.total)}%)` : ''
-    return <p role="status" className="text-xs text-content-muted">Saving your work to this computer{pct}…</p>
+    return <p role="status" className="text-xs text-content-muted">Saving your work to this computer{percent(backup.done, backup.total)}…</p>
   }
   if (backup?.state === 'failed') return <p role="alert" className="text-xs text-amber-500">{backup.message}</p>
   if (!saved?.at) return null
@@ -217,7 +227,7 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
     <p className="text-content-muted">{info.text}{machine.message ? ` (${machine.message})` : ''}</p>
     <RentalNotes machine={machine} credit={credit} />
     <InstallTrouble machine={machine} report={report} busy={busy} onPortal={() => open({ portal: true })} />
-    {machine.phase === 'ready' && <Preparation prepare={sync?.prepare} />}
+    {working && <Preparation prepare={sync?.prepare} back={sync?.return} busy={busy} onRetry={() => act('prepare')} />}
     <div className="flex flex-wrap gap-2">
       {machine.phase === 'ready' && <button type="button" className={PRIMARY} onClick={() => open()} disabled={busy}>Open LDS Cloud</button>}
       {machine.phase === 'ready' && <button type="button" className={BTN} onClick={() => open({ direct: true })} disabled={busy}>Direct address</button>}
@@ -290,17 +300,35 @@ function CloudProfile({ profile, onChanged }) {
 
 export default function LdsCloudPage() {
   const [status, setStatus] = useState(null)
+  const [progress, setProgress] = useState(null)   // what moves, read more often than the rest of the status
   const [error, setError] = useState(null)   // {message}: a new object each time, so each failure plans the next try
   const [introSeen, setIntroSeen] = useState(() => remembered(STORE.intro))
   const [accountSeen, setAccountSeen] = useState(() => remembered(STORE.account))
   const timer = useRef(null)
   const load = useCallback(async (fresh) => {
     const path = `${BASE}/status${fresh === true ? '?fresh=1' : ''}`
-    try { setStatus(await apiFetch(path, { background: true })); setError(null) } catch (e) {
+    try { setStatus(await apiFetch(path, { background: true })); setProgress(null); setError(null) } catch (e) {
       setError({ message: e.message })
     }
   }, [])
+  const look = useCallback(async () => {
+    try {
+      const { waiting, datasets, bring, backup } = await apiFetch(`${BASE}/work/progress`, { background: true })
+      setProgress({ waiting, datasets, bring, backup })
+    } catch { setProgress(last => ({ ...last })) }   // this LDS restarts: a new object plans the next look
+  }, [])
+  const onMove = useCallback(async () => { await look(); load() }, [look, load])
+  const sync = useMemo(() => ({ ...status?.sync, waiting: status?.waiting || [], ...progress }), [status, progress])
+  const moving = isMoving(sync, status?.machine)
+  const moved = useRef(false)
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (moved.current && !moving) load()           // it ended: the saved work and the profile changed
+    moved.current = moving
+    if (!moving) return undefined
+    const next = setTimeout(look, MOVING_POLL_MS)
+    return () => clearTimeout(next)
+  }, [moving, sync, look, load])
   useEffect(() => {
     if (!error && !status?.machine) return undefined
     timer.current = setTimeout(load, error ? FAST_POLL_MS : pollDelay(status.machine, status.sync))
@@ -339,10 +367,13 @@ export default function LdsCloudPage() {
         {status.machine && status.problem && status.problem !== status.account?.reason && <p role="alert" className="text-amber-500">
           {status.problem}</p>}
         {status.machine && status.needs_key && <Connect status={status} onSaved={load} />}
-        {status.machine && <Machine machine={status.machine} sync={status.sync} saved={saved} credit={status.account?.credit}
+        {status.machine && <Machine machine={status.machine} sync={sync} saved={saved} credit={status.account?.credit}
           onChanged={load} />}
       </Step>
-      {(connected || status.profile?.items?.length > 0) && <CloudProfile profile={status.profile} onChanged={load} />}
+      {(connected || status.profile?.items?.length > 0) && <>
+        <Exchange sync={sync} saved={saved} ready={status.machine?.phase === 'ready'} onMove={onMove} />
+        <CloudProfile profile={status.profile} onChanged={load} />
+      </>}
     </>}
   </div>
 }

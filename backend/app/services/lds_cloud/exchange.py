@@ -489,7 +489,11 @@ def open_files(save_id):
             for item in files:
                 _link(item, making / _readable(item, names))
         os.replace(making, folder)
-    _show(folder)
+    try:
+        _show(folder)
+    except OSError:                            # no file explorer here (Docker): the page gives the folder
+        pass
+    return str(folder)
 
 
 def _dataset_folders(save_id):

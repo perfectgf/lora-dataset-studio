@@ -9,6 +9,8 @@ import { render } from './support/mountJsx.mjs'
 
 const { StopDialog, DestroyDialog, LeaveProgress } = await import('../src/components/ldsCloud/LeaveMachine.jsx')
 const { InstallTrouble, RentalNotes } = await import('../src/components/ldsCloud/MachineNotes.jsx')
+const { Preparation } = await import('../src/pages/LdsCloudPage.jsx')
+const { ArrivingNotice } = await import('../src/components/ldsCloud/Arriving.jsx')
 
 const buttons = (html) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
 const now = () => Date.now() / 1000
@@ -45,6 +47,37 @@ test('Destroy names what the save leaves out', () => {
   assert.deepEqual(buttons(html), ['Save and destroy', 'Cancel'])
   assert.match(html, /erased with the machine: 1 image bank\./)
   assert.match(render(DestroyDialog, { machine, report: null }), /Image banks and videos are not saved/)
+})
+
+test('a machine that hands over everything loses only what it names', () => {
+  const machine = { id: '1', phase: 'ready', used: true }, whole = { ...QUIET, whole: true }
+  const html = render(DestroyDialog, { machine, report: whole })
+  assert.match(html, /image banks, videos/)
+  assert.doesNotMatch(html, /Not saved|Also erased/)
+  assert.match(render(DestroyDialog, { machine, report: { ...whole, not_saved: ['1 model merged there or added by hand'] } }),
+    /erased with the machine: 1 model merged there/)
+})
+
+test('the preparation shows what runs, when to open LDS there, and offers what failed again', () => {
+  const active = [{ kind: 'work', key: 'a', label: 'Bringing your work back', done: 1, total: 2 },
+    { kind: 'setup', key: 'masks', label: 'Installing masks' }]
+  const running = render(Preparation, { prepare: { state: 'running', done: 1, total: 6, active, opens: false } })
+  assert.match(running, /1 of 6 done.*Bringing your work back \(50%\).*Installing Person masks.*Wait a moment/)
+  const failed = [{ kind: 'setup', key: 'masks', label: 'Installing masks', message: 'No space left.' }]
+  const later = render(Preparation, { prepare: { state: 'running', done: 3, total: 6, active: [], opens: true, failed },
+    back: { state: 'running' } })
+  assert.match(later, /still coming back/)
+  assert.doesNotMatch(later, /Wait a moment/)
+  assert.deepEqual(buttons(later), [])
+  assert.deepEqual(buttons(render(Preparation, { prepare: { state: 'done', total: 6, failed } })), ['Try again'])
+  assert.equal(render(Preparation, { prepare: null, back: null }), '')
+})
+
+test('the machine itself says what is still on its way, and nothing once it is there', () => {
+  assert.match(render(ArrivingNotice, { state: 'coming', bytes: 0 }), /on its way.*Wait before you change anything/)
+  assert.match(render(ArrivingNotice, { state: 'placed', bytes: 1.2e9 }), /1\.2 GB of your saved files are still coming/)
+  assert.equal(render(ArrivingNotice, { state: 'placed', bytes: 0 }), '')
+  assert.equal(render(ArrivingNotice, { state: '', bytes: 0 }), '')
 })
 
 test('a stopped machine is offered a start before its work is destroyed, with the age of the last save', () => {

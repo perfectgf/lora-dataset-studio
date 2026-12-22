@@ -175,6 +175,12 @@ def returning_work():
     return _answer(lambda: {'work': incoming.report()})
 
 
+@bp.get('/work/arriving')
+def arriving_work():
+    """What the person who works on this machine is told about it."""
+    return _answer(incoming.arriving)
+
+
 def _sent():
     """The body of a request that carries files, already read by the app's own guards (64 MB at most)."""
     return io.BytesIO(request.get_data()).read

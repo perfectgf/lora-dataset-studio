@@ -56,8 +56,10 @@ def not_saved():
 def left_out():
     """What even a computer that saves every file (lds_cloud.outgoing) cannot save from here."""
     from . import workset
-    banks = workset.bank_folders()[1]
-    return [f'the files of {_count(banks, "bank")} outside {workset.HOME}'] if banks else []
+    banks, models = workset.bank_folders()[1], workset.other_models()
+    found = ((models, _count(models, 'model') + ' merged there or added by hand'),
+             (banks, f'the files of {_count(banks, "bank")} outside {workset.HOME}'))
+    return [phrase for number, phrase in found if number]
 
 
 def install_problems():

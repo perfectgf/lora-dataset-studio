@@ -354,6 +354,8 @@ class Return:
 
     def send_rest(self, link, reconnect):
         self._send(link, len(self.files), reconnect)
+        if self.lost:
+            self.commit(link)                     # the machine stops waiting for them
 
     def commit(self, link):
         """Ask the machine to restart on the person's base. Returns 'busy' while something runs there,

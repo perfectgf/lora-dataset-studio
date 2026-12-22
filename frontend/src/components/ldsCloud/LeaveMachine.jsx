@@ -14,7 +14,12 @@ function InProgress({ report, action }) {
   return <p className="text-amber-500">In progress on the machine: {report.running.join(', ')}. {action} interrupts it.</p>
 }
 
+// `whole`: that machine hands over everything the person made there. One with an earlier LDS does not.
 function NotSaved({ report }) {
+  if (report?.whole) {
+    return report.not_saved.length > 0 && <p className="text-amber-500">Not saved, and erased with the machine:{' '}
+      {report.not_saved.join(', ')}. Download what you want to keep first.</p>
+  }
   return <>
     {report?.known
       ? report.not_saved.length > 0 && <p className="text-amber-500">Not saved, and erased with the machine:{' '}
@@ -49,9 +54,10 @@ export function DestroyDialog({ machine, report, saved, busy, onDestroy, onStart
   const canStart = machine.used && ['stopped', 'failed'].includes(machine.phase)
   const lastSave = saved?.at && saved.machine === machine.id ? formatDuration(Date.now() / 1000 - saved.at) : ''
   return <div role="alertdialog" aria-label="Confirm the destruction" className={WARNING}>
-    <p>Destroy erases the machine and ends every charge.{ready && <> LDS first saves your work on this computer (settings
-      without API keys, datasets, training runs, LoRAs trained by LDS and Test Studio pictures) and puts it back on your
-      next machine.</>}</p>
+    <p>Destroy erases the machine and ends every charge.{ready && <> LDS first saves your work on this computer ({report?.whole
+      ? 'settings without API keys, datasets, image banks, videos, training runs with their saves, LoRAs, pictures and plugin data'
+      : 'settings without API keys, datasets, training runs, LoRAs trained by LDS and Test Studio pictures'}) and puts it back on
+      your next machine.</>}</p>
     {ready && <><InProgress report={report} action="Destroy" /><NotSaved report={report} /></>}
     {!ready && !machine.used && <p>LDS was never ready on it, so there is nothing to save.</p>}
     {!ready && machine.used && <p className="text-amber-500">LDS is not answering on the machine, so its work cannot be saved

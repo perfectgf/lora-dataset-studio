@@ -311,6 +311,30 @@ def test_a_file_damaged_on_this_computer_is_left_out_not_put_back(rentals):
     assert len(back.lost) == 1 and not (two.data / 'datasets/1/a.png').exists()
 
 
+def test_the_person_on_the_machine_is_told_what_is_still_on_its_way(rentals):
+    rent, save = rentals
+    one = _worked(rent)
+    one.write('ComfyUI/models/loras/broken.safetensors', b'unreadable')
+    kept, two = save(one), rent('two')
+
+    def told():
+        return two.get_json('/api/cloud-machine/work/arriving')[1]
+    assert (told()['state'], told()['bytes']) == ('', 0)
+    back = _send_back(two, kept, commit=False)
+    assert told()['state'] == 'coming'
+    assert back.commit(two) == 'restarting'
+    two.restart()
+    back.placed(two)
+    assert told()['state'] == 'placed' and told()['bytes'] > len(b'unreadable')
+    broken = vault.object_path(next(item['sha256'] for item in vault.files(kept['id']) if 'broken' in item['path']))
+    os.chmod(broken, 0o666)
+    broken.unlink()
+    with two.inside():
+        two.install_toolkit()
+    back.send_rest(two, lambda: two)
+    assert len(back.lost) == 1 and told()['bytes'] == 0          # nobody has that file any more: nothing waits for it
+
+
 def test_the_two_last_saves_of_a_line_stay_and_another_line_is_never_removed(rentals):
     rent, save = rentals
     one, made = _worked(rent), []
@@ -350,10 +374,14 @@ def test_the_folder_of_a_bank_is_saved_unless_a_program_lives_there(rentals, app
                              ('Saves', one.toolkit / 'output'), ('Gone', one.folder / 'nothing here')):
             db.session.add(ImageBank(user_id='local', name=name, source_path=str(folder)))
         db.session.commit()
+    # A model merged there is too large to save, and Destroy erases it: the person is told. Setup's own come back.
+    from app import setup_installer
+    one.write('ComfyUI/models/checkpoints/merged.safetensors')
+    one.write('ComfyUI/models/' + '/'.join(setup_installer._MODEL_DOWNLOADS['studio_zimage_diffusion_model']['dest']))
     kept = save(one)
     assert set(_paths(kept)) - set(WORK) == {f'folder:{pictures.as_posix()}/day 1/p.jpg'}
     assert one.get_json('/api/cloud-machine/profile')[1]['work']['not_saved'] == [
-        f'the files of 1 bank outside {workset.HOME}']
+        '1 model merged there or added by hand', f'the files of 1 bank outside {workset.HOME}']
 
 
 def test_a_stream_that_is_cut_or_inflated_is_refused():

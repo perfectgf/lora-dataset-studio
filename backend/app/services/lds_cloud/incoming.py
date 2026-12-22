@@ -292,14 +292,18 @@ def _tidy():
 
 def commit(lost=()):
     """The first part is complete, ``lost`` being the files the computer could not read any more:
-    the next start of LDS puts it in place."""
+    the next start of LDS puts it in place. Said again at the end, for the other files."""
     with _lock:
         state = _read()
+        lost = {n for n in lost if type(n) is int and n > 0} if isinstance(lost, (list, tuple)) else set()
+        if state.get('state') == 'placed':
+            for number in sorted(lost - _done()):
+                if number < len(_files()) and not _staged(number).is_file():
+                    _mark(number)             # nobody has it any more: nothing waits for it
         if state.get('state') in ('ready', 'placed'):
             return state['state']
         if state.get('state') != 'receiving':
             raise Refused('This machine does not expect any file.')
-        lost = {n for n in lost if type(n) is int and n > 0} if isinstance(lost, (list, tuple)) else set()
         if any(n not in lost and not _staged(n).is_file() for n in range(state['first'])):
             raise Refused('Some of your work has not arrived yet.')
         if _in_use():                     # the computer was silent, and the person started to work
@@ -404,6 +408,22 @@ def returning():
         return ''
     return ('LDS is putting your saved work back on this machine. Wait until your datasets are here: what you change '
             'before that would be lost.')
+
+
+def arriving():
+    """For the person who works here: 'coming' while their base is on its way, then the bytes of the
+    files that are still missing."""
+    if returning():
+        return {'state': 'coming', 'bytes': 0}
+    if _read().get('state') != 'placed':
+        return {'state': '', 'bytes': 0}
+    try:
+        here = {int(name) for name in os.listdir(_dir() / 'staged') if name.isdigit()}
+    except OSError:
+        here = set()
+    done = _done()
+    return {'state': 'placed', 'bytes': 0 if len(done) >= len(_files()) else sum(
+        item['size'] for number, item in enumerate(_files()) if number not in done and number not in here)}
 
 
 def restored():

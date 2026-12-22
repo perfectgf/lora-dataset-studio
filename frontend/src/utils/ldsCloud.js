@@ -8,6 +8,7 @@ export const SIGNUP_DISCLOSURE = false
 export const LOW_CREDIT = 2            // dollars: below this, renting would stop almost at once
 export const FAST_POLL_MS = 10_000     // while the machine starts and installs LDS
 export const SLOW_POLL_MS = 60_000
+export const MOVING_POLL_MS = 1_500    // while files move between the machine and this computer: read here only
 export const STUCK_SECONDS = 25 * 60   // an installation takes about 5 minutes: past this, it needs the person
 const RENTAL_SOON = 48 * 3600          // seconds before the end of the rental that call for a warning
 
@@ -109,10 +110,18 @@ export function leaveJob(sync) {
   return action ? { ...sync[action], action } : null
 }
 
-// Fast while the machine starts, while LDS prepares it from the cloud profile, or saves it before Stop or Destroy.
+// Fast while the machine starts, while LDS prepares it from the cloud profile, brings the saved work back, or saves
+// it before Stop or Destroy.
 export function pollDelay(machine, sync = null) {
-  if (sync?.prepare?.state === 'running' || isLeaving(leaveJob(sync))) return FAST_POLL_MS
+  if ([sync?.prepare, sync?.return].some(job => job?.state === 'running') || isLeaving(leaveJob(sync))) return FAST_POLL_MS
   return machine && phaseInfo(machine.phase).busy ? FAST_POLL_MS : SLOW_POLL_MS
+}
+
+// Whether files move between the machine and this computer right now, or are about to.
+export function isMoving(sync, machine = null) {
+  if (['datasets', 'bring', 'backup'].some(name => sync?.[name]?.state === 'running')) return true
+  return machine?.phase === 'ready' && sync?.prepare?.state !== 'running' && sync?.datasets?.state !== 'paused'
+    && (sync?.waiting || []).some(item => !item.error)
 }
 
 // 1 234 567 890 -> "1.2 GB", 56 075 028 -> "56 MB", null -> "".
@@ -123,10 +132,12 @@ export function formatBytes(value) {
   return `${Math.max(1, Math.round(value / 1e3))} kB`
 }
 
-// What an item of the cloud profile is called: a Setup action by its Setup label.
+// What an item of the cloud profile is called: a Setup action by the name Setup gives it, never by its id alone.
 export function profileLabel(item, setupLabel = (action) => action) {
-  if (item.kind === 'setup') return item.label || setupLabel(item.action || item.key)
-  return item.label || item.key
+  if (item.kind !== 'setup') return item.label || item.key
+  const action = item.action || item.key
+  const named = setupLabel(action)
+  return named && named !== action ? named : item.label || action
 }
 
 // The line under each item of "Your cloud profile": what it is, its size, its time.
@@ -139,14 +150,20 @@ export function profileDetail(item, now = Date.now() / 1000) {
   return [kind, item.detail, size, saved, time].filter(Boolean).join(' · ')
 }
 
-// "Preparing your machine: 7/12 · Installing Krea 2 VAE (40%)", or its outcome.
-export function prepareLine(prepare, setupLabel = (action) => action) {
+export function percent(done, total) {
+  return total ? ` (${Math.min(100, Math.floor(((done || 0) * 100) / total))}%)` : ''
+}
+
+// One of the steps that run now, or that failed: "Installing Krea 2 VAE", "Bringing your work back (40%)".
+export function stepLine(step, setupLabel = (action) => action) {
+  const named = step.kind === 'setup' ? setupLabel(step.key) : step.key
+  return (step.kind === 'setup' && named !== step.key ? `Installing ${named}` : step.label) + percent(step.done, step.total)
+}
+
+// "Preparing your machine: 7 of 12 done", or its outcome.
+export function prepareLine(prepare) {
   if (!prepare) return ''
-  if (prepare.state === 'running') {
-    const step = prepare.step === 'setup' && prepare.key ? `Installing ${setupLabel(prepare.key)}` : prepare.current
-    const pct = prepare.progress?.total ? ` (${Math.floor((prepare.progress.done * 100) / prepare.progress.total)}%)` : ''
-    return `Preparing your machine: ${prepare.done}/${prepare.total}${step ? ` · ${step}${pct}` : ''}`
-  }
+  if (prepare.state === 'running') return `Preparing your machine: ${prepare.done} of ${prepare.total} done`
   if (prepare.state === 'paused') return prepare.message || ''
   if (prepare.state === 'done' && prepare.total) {
     const failed = prepare.failed?.length || 0
@@ -154,4 +171,36 @@ export function prepareLine(prepare, setupLabel = (action) => action) {
       : `Your machine is prepared: ${prepare.total} ${prepare.total === 1 ? 'item' : 'items'} put back.`
   }
   return ''
+}
+
+// The larger saved files, which go on coming back while the person already works on the machine.
+export function returnLine(back) {
+  if (back?.state === 'running') {
+    return `Your larger files are still coming back${back.total ? `: ${formatBytes(back.done)} of ${formatBytes(back.total)}` : ''}. You can already work.`
+  }
+  if (back?.state === 'paused' || back?.state === 'failed') return back.message || ''
+  if (back?.state !== 'done') return ''
+  const lost = back.lost || 0
+  return lost ? `Your saved files are back, except ${lost} that this computer could not read.` : 'All your saved files are back.'
+}
+
+export const plural = (number, noun) => `${number} ${noun}${number === 1 ? '' : 's'}`
+
+// The line under a dataset or a LoRA of the saved work, or under a dataset of this computer.
+export function datasetDetail(item, now = Date.now() / 1000) {
+  return [plural(item.images || 0, 'image'), item.bytes ? formatBytes(item.bytes) : '', item.runs ? plural(item.runs, 'training run') : '',
+    item.loras ? plural(item.loras, 'LoRA') : '', item.sent_at ? `sent ${formatDuration(now - item.sent_at)} ago` : '',
+    item.here ? `you have it here as "${item.here}"` : ''].filter(Boolean).join(' · ')
+}
+
+export function loraDetail(item) {
+  return [formatBytes(item.bytes), item.root === 'output' ? 'last save of a training that was not put in ComfyUI there' : '',
+    item.here ? 'in your ComfyUI' : ''].filter(Boolean).join(' · ')
+}
+
+// A dataset on its way to the machine: `job` is the transfer that runs (sync.datasets).
+export function waitingLine(item, job, ready) {
+  if (item.error) return item.error
+  if (job?.state === 'running' && job.id === item.id) return `sending to the machine${percent(job.done, job.total)}`
+  return job?.state === 'paused' && ready ? job.message : ready ? 'goes next' : 'goes to your machine as soon as it is ready'
 }
