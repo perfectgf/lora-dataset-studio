@@ -6,7 +6,7 @@
 - **Replace a character in your video.** Give [Creative Library](#member-plugins) a clip and a portrait. Replace the whole character or just the head, then check how closely the result follows the original movement and timing.
 - **Try different looks with your LoRA.** Combine outfits, poses, scenes and lighting in [Creative Library](#member-plugins). For example, pick three outfits and two poses to generate all six combinations in one batch.
 
-Dataset Forge is one of the [16 public plugins](#plugins). [Member plugins](#member-plugins) include Creative Library and tools to relight a portrait, turn your footage into a first-person video, upscale a clip or make a short film from a script.
+Dataset Forge is one of the [17 public plugins](#plugins). [Member plugins](#member-plugins) include Creative Library and tools to relight a portrait, turn your footage into a first-person video, upscale a clip or make a short film from a script.
 
 [**Install**](#setup--install) · [7-minute LoRA demo](#character-lora-demo) · [20-second character swap](https://www.patreon.com/Loraperfectgf/posts/lds-character-to-178550269) · [Explore 81 tools](#what-it-does) · [GPU requirements](#minimum-requirements) · [Docs](docs/README.md) · [Discord](https://discord.gg/RYmF7qMfdh)
 
@@ -233,6 +233,7 @@ Open **Plugins → All** to browse the [plugin catalog](https://github.com/perfe
 
 | Plugin | What it does | Main requirements |
 |---|---|---|
+| [360° Panorama](bundled/panorama_360/) | Turn a description, up to four photos or both into a 360° panorama you can look around in, and save it for any 360° viewer | ComfyUI 0.27 or newer and an NVIDIA card with 16 GB; 18.2 GB of models, partly shared with FLUX.2 Klein; preparation included. Iris-360 is non-commercial |
 | [API image engines](bundled/api_engines/) | Generate images with Gemini/Nano Banana, ChatGPT or OpenRouter; experimental ChatGPT subscription connection | Provider credentials; API usage is billed by the provider |
 | [Camera angles](bundled/camera_angles/) | Create new viewpoints of Gallery or dataset images with controls for direction, height and distance | ComfyUI, Qwen-Image-Edit and Multiple-Angles LoRA |
 | [Canvas](bundled/canvas/) | Arrange runs and checkpoints on a visual board, compare or blend LoRAs, generate images and export layouts | ComfyUI for generation; one model family per generation batch |

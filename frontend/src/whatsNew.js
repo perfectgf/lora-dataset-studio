@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-22-zz-panorama-360-catalog', date: '2026-12-22',
+    title: 'Turn your photos or a description into a 360° panorama',
+    blurb: 'Install 360° Panorama from Plugins, then describe a place, add up to four photos of it, or both. Look around in the panorama LDS makes from them and download it for any 360° viewer. It runs on your own ComfyUI. One click installs the models: 18.2 GB, less if you already use FLUX.2 Klein 9B. Requires ComfyUI 0.27 or newer and an NVIDIA GPU with 16 GB. The Iris-360 model is for non-commercial use.',
+    to: '/plugins?plugin=panorama_360',
+  },
+  {
     id: '2026-12-22-z-lds-cloud-stop-destroy', date: '2026-12-22',
     title: 'LDS Cloud keeps more of your work when you stop or destroy a machine',
     blurb: 'LDS Cloud now also saves your Test Studio pictures, your large datasets and the last save of a training you never imported, and puts them back on your next machine. Stop can save your work first. Destroy says what is running and names the image banks and videos it erases without saving. If you close LDS meanwhile, it finishes the next time it runs. The page also shows your vast.ai credit, the end of the rental, a machine that waits for its GPU, what yours costs while it is stopped, and how long a break has to be for Destroy to cost less.',

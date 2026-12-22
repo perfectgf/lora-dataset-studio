@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "id": "panorama_360",
+  "bundled": true,
+  "name": "360° Panorama",
+  "version": "1.0.0",
+  "api": 1,
+  "publisher": { "id": "lds", "name": "LDS" },
+  "description": "Turn a description, up to four photos or both into a 360° panorama you can look around in. Iris-360 makes it on your own ComfyUI, and the file opens in any 360° viewer.",
+  "requires": [],
+  "python_package": "lds_panorama_360",
+  "frontend": "frontend/index.js",
+  "in_process_requirements": false,
+  "owns": {
+    "install_actions": ["panorama_360_model", "panorama_360_text_encoder", "panorama_360_vae"],
+    "install_groups": ["panorama_360"],
+    "probes": ["panorama_360", "comfyui.panorama_360_missing", "comfyui.panorama_360_invalid"],
+    "engines": [],
+    "config_sections": [],
+    "config_keys_in_shared_sections": {},
+    "help_topics": ["panorama-360", "panorama-360-setup"],
+    "tables": [],
+    "whats_new_ids": [],
+    "model_slots": [],
+    "job_kinds": ["is_panorama_360"]
+  },
+  "models": [],
+  "node_packs": [],
+  "permissions": ["comfyui", "filesystem", "gpu", "network"],
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "lora-dataset-studio",
+  "experience": {
+    "entrypoints": [{ "label": "Open 360° Panorama", "path": "/panorama-360" }],
+    "setup": { "label": "Prepare 360° Panorama", "path": "/plugins/panorama_360/settings" },
+    "setup_hint": "Requires a configured ComfyUI 0.27 or newer and an NVIDIA card with 16 GB. The models total about 18.2 GB; the text encoder and VAE are shared with FLUX.2 Klein. Iris-360 is non-commercial.",
+    "surfaces": ["360° Panorama"]
+  },
+  "compatibility": { "lds": ">=2026.11.15", "api": ">=1.23,<2", "python": ">=3.10,<4",
+    "os": ["windows", "linux", "darwin"], "arch": ["x86_64", "arm64"] },
+  "guide_ownership": { "chapters": ["panorama_360.guide"],
+    "sections": ["panorama_360.guide#make-a-panorama", "panorama_360.guide#look-around-and-keep-it", "panorama_360.guide#models"] }
+}
