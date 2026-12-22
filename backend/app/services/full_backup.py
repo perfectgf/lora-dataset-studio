@@ -569,17 +569,18 @@ def _add_presets(master, user_id, omissions) -> bool:
 
 def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                       check_disk: bool = True, include_loras: bool = False,
-                      include_studio: bool = False) -> dict:
+                      include_studio: bool = False, only=None) -> dict:
     """Write the master archive to ``out_path``. Best-effort per dataset: one that
     can't be read is skipped and reported, never aborting the run. Training
     provenance (runs) is ALWAYS bundled — it is light and is what restores a
     dataset's "Trained" status. ``include_loras`` additionally bundles the heavy
     deployed .safetensors (off by default), ``include_studio`` the Test Studio
     pictures and the presets (asked for by the computer that rented this machine).
+    ``only``: the ids of the datasets to carry, without the presets.
     Returns a result dict {ok, name, path, size_bytes, datasets_total,
     datasets_backed_up, skipped:[{id,name,reason}], config_included, runs_total,
     loras_included, loras_total, loras_bytes, studio_included, studio_pictures}."""
-    datasets = svc.list_datasets(user_id)
+    datasets = [ds for ds in svc.list_datasets(user_id) if only is None or ds.id in only]
     total = len(datasets)
     if check_disk:
         check_disk_space()
@@ -653,7 +654,7 @@ def build_full_backup(user_id, out_path: str, *, progress: ProgressCb = None,
                 runs = []
             master.writestr(_RUNS_NAME,
                             json.dumps(runs, ensure_ascii=False, indent=1))
-            presets = include_studio and _add_presets(master, user_id, omissions)
+            presets = include_studio and only is None and _add_presets(master, user_id, omissions)
             manifest = {
                 'format': FULL_BACKUP_FORMAT,
                 'version': STUDIO_BACKUP_VERSION if manifest_studio or presets else FULL_BACKUP_VERSION,
@@ -841,7 +842,7 @@ def check_cloud_backup(path, result=None):
 
 
 def restore_full_backup(user_id, master_path, *,
-                        progress: ProgressCb = None) -> dict:
+                        progress: ProgressCb = None, settings: bool = True, only=None) -> dict:
     """Rebuild config + datasets from a master archive (``master_path``: its path,
     or the open uploaded file the restore route hands over). Config merges
     non-destructively (secrets are never present, so nothing entered on the new
@@ -852,6 +853,8 @@ def restore_full_backup(user_id, master_path, *,
     trained LoRA files ride along only if the backup carried them AND ComfyUI is
     configured — a missing file is reported, never a lost "Trained" status. The Test
     Studio pictures and the presets of a rented machine's backup come back too.
+    ``settings``: False leaves this installation's own as they are. ``only``: the ids, in
+    the archive, of the datasets to restore. ``ids`` answers {id in the archive: id here}.
     Returns {ok, datasets_total, restored, skipped, renamed, config_restored,
     runs_restored, loras_restored, loras_skipped:[{name,reason}], studio_restored,
     studio_skipped:[{name,reason}]}.
@@ -886,7 +889,7 @@ def restore_full_backup(user_id, master_path, *,
         entry_source = _dataset_entry_sources_from_manifest(manifest)
 
         sanitized = {}
-        if _CONFIG_NAME in names:
+        if settings and _CONFIG_NAME in names:
             try:
                 incoming = json.loads(_read_master_entry_bounded(
                     z, entry_infos[_CONFIG_NAME],
@@ -904,7 +907,8 @@ def restore_full_backup(user_id, master_path, *,
             cfg.save_config(sanitized)
             config_restored = True
 
-        entries = sorted(n for n in names if _MASTER_DATASET_ENTRY_RE.fullmatch(n))
+        entries = sorted(n for n in names if _MASTER_DATASET_ENTRY_RE.fullmatch(n)
+                         and (only is None or entry_source.get(n) in only))
         if len(entries) > _MAX_DATASET_ENTRIES:
             raise ValueError('too many datasets in backup')
         total = len(entries)
@@ -954,7 +958,8 @@ def restore_full_backup(user_id, master_path, *,
 
         runs_restored, run_ids = _restore_runs(z, entry_infos, id_map, budget)
         loras_restored, loras_skipped = _restore_loras(
-            user_id, z, manifest, id_map, entry_infos, budget)
+            user_id, z, manifest, id_map, run_ids, entry_infos, budget)
+        _pin_loras_here(id_map.values(), run_ids)
         studio_restored, studio_skipped = _restore_studio(
             user_id, z, id_map, run_ids, entry_infos, budget)
     # Same-machine safety net: the app already back-fills a v1 baseline when a
@@ -981,6 +986,7 @@ def restore_full_backup(user_id, master_path, *,
         'loras_skipped': loras_skipped,
         'studio_restored': studio_restored,
         'studio_skipped': studio_skipped,
+        'ids': id_map,
     }
 
 
@@ -1122,9 +1128,10 @@ def _restore_runs(z, entry_infos, id_map, budget):
     return len(created), run_ids
 
 
-def _restore_loras(user_id, z, manifest, id_map, entry_infos, budget):
+def _restore_loras(user_id, z, manifest, id_map, run_ids, entry_infos, budget):
     """Copy the backup's trained .safetensors back into each restored dataset's
     ComfyUI loras folder. Non-destructive: an already-present file is left alone.
+    A name that carries its run's id takes the one that run has here.
     A file whose ComfyUI family folder can't be resolved (ComfyUI unconfigured on
     this machine) is reported skipped — never fatal, and never affecting the run's
     restored "Trained" status. Returns (restored_count, skipped:[{name,reason}])."""
@@ -1160,7 +1167,7 @@ def _restore_loras(user_id, z, manifest, id_map, entry_infos, budget):
             skipped.append({'name': str(name),
                             'reason': 'ComfyUI not configured on this machine'})
             continue
-        dest = os.path.join(dest_dir, os.path.basename(str(name)))
+        dest = os.path.join(dest_dir, lt.lora_name_here(os.path.basename(str(name)), run_ids))
         if os.path.isfile(dest):
             skipped.append({'name': str(name), 'reason': 'already present'})
             continue
@@ -1192,6 +1199,17 @@ def _restore_loras(user_id, z, manifest, id_map, entry_infos, budget):
             except OSError:
                 pass
     return restored, skipped
+
+
+def _pin_loras_here(dataset_ids, run_ids):
+    """The best settings a dataset pins name its LoRAs: under the names they have here."""
+    from ..models import FaceDataset
+    from . import lora_training as lt
+    for dataset_id in dataset_ids:
+        ds = db.session.get(FaceDataset, dataset_id)
+        if ds is not None and ds.best_settings:
+            ds.best_settings = lt.loras_named_here(ds.best_settings, run_ids)
+    db.session.commit()
 
 
 def _restore_studio(user_id, z, id_map, run_ids, entry_infos, budget):

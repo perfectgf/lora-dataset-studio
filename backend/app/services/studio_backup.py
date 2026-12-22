@@ -168,7 +168,12 @@ def _picture_bytes(package, info, name):
 
 def _restore_rows(tables, dataset_id, runs) -> dict:
     """Add a package's rows to the session. Returns {picture id in the archive: its new id}."""
+    from . import lora_training as lt
     ids = {'runs': runs, 'pictures': {}}
+    for data in tables['pictures']:            # the LoRAs a picture was made with, under the names they have here
+        if isinstance(data.get('checkpoint'), str):
+            data['checkpoint'] = lt.lora_name_here(data['checkpoint'], runs)
+        data['extra_loras'] = lt.loras_named_here(data.get('extra_loras'), runs)
     for table, model, links in _TABLES:
         fixed = {'dataset_id': dataset_id} if 'dataset_id' in model.__table__.columns else {}
         made = []

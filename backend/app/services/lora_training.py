@@ -4958,6 +4958,29 @@ def parse_deployed_run(filename):
     return ('cloud' if m.group(1) == 'c' else 'local'), int(m.group(2))
 
 
+def lora_name_here(name, run_ids):
+    """The name a LoRA of another installation has on this one. ``run_ids`` gives the id its run has
+    here: `_rl12` would otherwise claim it for run 12 of this installation. The folder separator is
+    this system's."""
+    name = os.sep.join(re.split(r'[\\/]', str(name)))
+    tag = _DEPLOYED_RUN_TAG_RE.search(name)
+    here = run_ids.get(int(tag.group(2))) if tag and tag.group(1) == 'l' else None
+    return name[:tag.start(2)] + str(here) + name[tag.end(2):] if here else name
+
+
+def loras_named_here(text, run_ids):
+    """The same for each LoRA a JSON column names: a pinned best setting, the extra LoRAs of a picture."""
+    def here(value):
+        if isinstance(value, dict):
+            return {key: lora_name_here(item, run_ids) if key in ('lora_filename', 'filename') and isinstance(item, str)
+                    else here(item) for key, item in value.items()}
+        return [here(item) for item in value] if isinstance(value, list) else value
+    try:
+        return json.dumps(here(json.loads(text)))
+    except (TypeError, ValueError):
+        return text
+
+
 def _run_name(ds, base_model=_PERSISTED, family=None,
               variant=_PERSISTED) -> str:
     """Return a run folder unique to user, trigger, base, family and recipe.
