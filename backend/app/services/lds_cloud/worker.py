@@ -38,10 +38,12 @@ KEEP_BACKUPS = 2
 LEAVING = ('stop', 'destroy')       # never both at once
 RESUME_WITHIN = 24 * 3600           # an interrupted Stop or Destroy older than this is asked again
 RESUME_UNSAVED_WITHIN = 10 * 60     # and sooner when it erases the machine without saving it
+RESUME_PATIENCE = 10 * 60           # after LDS opens, a machine that does not answer yet is not a failed save
 RESTORE_PAUSED = ('LDS could not confirm a complete restore. Your previous backup is protected. '
                   'Save any new work manually from the machine before destroying it without saving.')
 
 _RUN = secrets.token_hex(8)          # tells a Stop or Destroy of this run of LDS from one an earlier run left
+_opened = time.time()
 _state_lock = threading.Lock()
 _state = {'prepare': None, 'backup': None, 'stop': None, 'destroy': None, 'report': None}
 _cache_lock = threading.Lock()
@@ -561,6 +563,9 @@ def _leave(action, doing, key, record, save, finish):
         _set(action, state='failed', message=str(exc))
     except OSError:
         _set(action, state='failed', message='LDS could not update the rental record. Check the vast.ai console.')
+    except Exception:           # never "Stopping the machine…" for good on one that is still billed
+        log.exception('LDS Cloud %s failed', action)
+        _set(action, state='failed', message=f'LDS could not {action} the machine. Try again, or use the vast.ai console.')
     finally:
         machine.unnote(folder(), record['id'], 'leaving')
 
@@ -596,8 +601,11 @@ def _resume(key, record, link):
 
     Things may have changed since. An old wish, or a machine that is working, goes back to the
     person: the page then says that it is still running."""
-    if not _interrupted(record):
+    wish = _interrupted(record)
+    if not wish:
         return False
+    if link is None and wish.get('save') is not False and time.time() - _opened < RESUME_PATIENCE:
+        return False                       # it may answer in a moment
     if link is not None:
         capture(link, record)              # what it is doing now
     record = machine.load(folder())        # the person may have asked again meanwhile

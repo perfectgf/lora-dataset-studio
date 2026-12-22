@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +42,7 @@ PLAN_GB = 60              # what a first session downloads: LDS, Krea 2, a train
 PORTS = {'portal': 1111, 'comfy': 8188, 'lds': 5050}
 COMFY_INTERNAL, LDS_INTERNAL = 18188, 15050
 ONSTART_LIMIT = 15000     # vast.ai's on-start field
+CONFIRM_WAITS = (0, 2, 4, 8)   # seconds before each look at a machine just destroyed: it may stay listed a moment
 # A test of an unreleased branch: this computer's LDS_CLOUD_BRANCH (and LDS_CLOUD_REPO) reach the
 # installer as LDS_BRANCH and LDS_REPO. Never shown in the app; the default stays v2 of the public repo.
 _BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,199}')
@@ -319,11 +321,22 @@ def set_state(key, machine_id, state):
                     'Try again, or use the vast.ai console.')
 
 
+def _gone(key, machine_id):
+    """Whether vast.ai says so both ways it can be asked. No answer is not a yes."""
+    try:
+        return instance(key, machine_id) is None and not still_listed(key, machine_id)
+    except VastError:
+        return False
+
+
 def destroy(key, machine_id):
     code, data = call(key, 'DELETE', f'/instances/{int(machine_id)}/')
-    if (code not in (200, 404) or (code == 200 and isinstance(data, dict) and data.get('success') is False)
-            or instance(key, machine_id) is not None or still_listed(key, machine_id)):
-        raise VastError('vast.ai did not confirm destruction. Refresh LDS Cloud or check the vast.ai console.')
+    if code == 404 or (code == 200 and not (isinstance(data, dict) and data.get('success') is False)):
+        for seconds in CONFIRM_WAITS:
+            time.sleep(seconds)
+            if _gone(key, machine_id):
+                return
+    raise VastError('vast.ai did not confirm destruction. Refresh LDS Cloud or check the vast.ai console.')
 
 
 def published_port(inst, port):

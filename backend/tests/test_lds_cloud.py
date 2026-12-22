@@ -63,6 +63,7 @@ def fake(monkeypatch):
     fake = FakeVast()
     monkeypatch.setattr(vast, 'call', fake)
     monkeypatch.setattr(vast, 'lds_answers', lambda inst, pem=None, timeout=8: (False, pem))
+    monkeypatch.setattr(vast, 'CONFIRM_WAITS', (0, 0))
     return fake
 
 
