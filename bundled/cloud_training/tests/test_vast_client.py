@@ -1,4 +1,7 @@
 """vast.ai REST client — pure requests, fully mocked, no network."""
+import importlib
+import re
+
 import pytest
 
 
@@ -128,6 +131,27 @@ def test_create_instance_via_template(vc, monkeypatch):
     assert seen['json'] == {'template_hash_id': '471ed5903d8cdb8e63b0d0e50f6cd519',
                             'label': 'lds-7', 'disk': 48,
                             'image': 'vastai/ostris-ai-toolkit:new-tag'}
+
+
+@pytest.mark.parametrize('module', ['app.services.vast_client', 'lds_cloud_training.vast_client'])
+def test_a_pinned_trainer_image_is_rented_by_digest(app, monkeypatch, module):
+    """With the tag alone, the download server could hand out another image."""
+    from app.config import DEFAULTS
+    from app.services.lora_training import CLOUD_TRAINER_IMAGES
+    monkeypatch.setenv('VAST_API_KEY', 'k-test')
+    client = importlib.import_module(module)
+    sent = []
+
+    def fake_request(method, url, **kw):
+        sent.append(kw['json']['image'])
+        return FakeResp(200, {'success': True, 'new_contract': 1})
+
+    _patch_request(monkeypatch, client, fake_request)
+    pinned = [DEFAULTS['cloud']['image'], DEFAULTS['cloud']['video_image'], *CLOUD_TRAINER_IMAGES.values()]
+    for image in pinned:
+        client.create_instance(1, disk_gb=48, label='lds-1', template_hash='t', image=image)
+        tag = re.escape(image.rpartition(':')[2])
+        assert re.fullmatch(r'lds\.perfectgf\.fr/models/tools/aitoolkit:' + tag + '@sha256:[0-9a-f]{64}', sent.pop())
 
 
 def test_list_instances_uses_v1_endpoint(vc, monkeypatch):
