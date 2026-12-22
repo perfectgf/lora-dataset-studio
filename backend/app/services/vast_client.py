@@ -27,13 +27,20 @@ _TIMEOUT = 30
 MAX_IMAGE_CHARS = 1024
 MAX_ONSTART_CHARS = 16384
 
-# Keep the tag while sending a paid rental the LDS copy of its pinned image.
-# The registry resolves these names to the reviewed manifest digests.
-_TRAINER_IMAGE_TAGS = frozenset({
-    '4625406-2026-07-12-cuda-12.9', 'da79ebc-2026-08-27-cuda-12.9',
-    '0bd3411-2026-09-23-cuda-12.9', '8cf43dd-2026-10-18-cuda-12.9',
-    '4a7f285-2026-11-11-cuda-12.9',
-})
+# A paid rental pulls the LDS copy of its pinned image. The digest, the one Docker Hub
+# publishes for that tag, is sent along: the host then refuses any other image.
+_TRAINER_IMAGE_DIGESTS = {
+    '4625406-2026-07-12-cuda-12.9':
+        '86c1c16904f7fea6ecc89a904cf44f0c6e326b7e13c303b9ff6a700324b40df8',
+    'da79ebc-2026-08-27-cuda-12.9':
+        'bbd43d922cbd80897acca62b21723a3e743120cc6d5b67990b07b526bc5ce358',
+    '0bd3411-2026-09-23-cuda-12.9':
+        'e75bfc7ead06ce8edfa54d8e9258d8f457aac67c96fb5f3090a8634b51d5768c',
+    '8cf43dd-2026-10-18-cuda-12.9':
+        'a48418306fb67d92db28a46be796fcaec74884e47be57b1f6ace877ea6240823',
+    '4a7f285-2026-11-11-cuda-12.9':
+        '5ff61147067adee306954f9673d334e6c002e5b5c046beadee60ef21beb8fd47',
+}
 
 # How much of vast's own answer travels inside an exception. Long enough for a
 # sentence and a field name, short enough to stay a log line and to fit the
@@ -234,8 +241,8 @@ def create_instance(offer_id, disk_gb: int, label: str, template_hash: str | Non
     refuses the ask otherwise. See search_offers(min_disk_gb=…)."""
     if isinstance(image, str):
         repo, _, tag = image.rpartition(':')
-        if repo == 'vastai/ostris-ai-toolkit' and tag in _TRAINER_IMAGE_TAGS:
-            image = 'lds.perfectgf.fr/models/tools/aitoolkit:' + tag
+        if repo == 'vastai/ostris-ai-toolkit' and tag in _TRAINER_IMAGE_DIGESTS:
+            image = f'lds.perfectgf.fr/models/tools/aitoolkit:{tag}@sha256:{_TRAINER_IMAGE_DIGESTS[tag]}'
     if image and len(str(image)) > MAX_IMAGE_CHARS:
         raise VastError(f'image reference is {len(str(image))} characters; vast '
                         f'refuses more than {MAX_IMAGE_CHARS} — nothing was sent')
