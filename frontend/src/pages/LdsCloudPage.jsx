@@ -12,7 +12,7 @@ import { INPUT_CLASS } from '../components/settings/primitives'
 import { installActionLabel } from '../hooks/useSetupSteps'
 import { VAST_REFERRAL_ID, vastSignupUrl } from '../utils/vastReferral'
 import {
-  BASE, FAST_POLL_MS, LOW_CREDIT, SIGNUP_DISCLOSURE, currentStep, formatBytes, formatDollars, formatDuration, isLeaving,
+  BASE, FAST_POLL_MS, LOW_CREDIT, SIGNUP_DISCLOSURE, anotherMachineLine, currentStep, formatBytes, formatDollars, formatDuration, isLeaving,
   leaveJob, machinePrice, offerLine, phaseInfo, pollDelay, prepareLine, priceCap, profileDetail, profileLabel,
 } from '../utils/ldsCloud'
 
@@ -111,8 +111,10 @@ function Offers({ status, onRented }) {
   const rent = async () => {
     setBusy(true)
     try {
-      await postJson(`${BASE}/rent`, { offer_id: chosen.id, machine_id: chosen.machine_id, gpu: chosen.gpu,
-        per_hour: chosen.per_hour, confirm: true })
+      // `next`: this confirmation says that LDS takes the next machine like it if this one is gone.
+      const { another, machine } = await postJson(`${BASE}/rent`, { offer_id: chosen.id, machine_id: chosen.machine_id,
+        gpu: chosen.gpu, per_hour: chosen.per_hour, estimate: chosen.estimate, next: true, confirm: true })
+      if (another) toast.info(anotherMachineLine(machine))
       await onRented()
     } catch (e) {
       toast.error(e.message); setChosen(null)
@@ -136,8 +138,8 @@ function Offers({ status, onRented }) {
     {chosen && <div role="alertdialog" aria-label="Confirm the rental" className="space-y-2 rounded-lg border border-primary/50 bg-primary/5 p-3">
       <p>This starts billing your vast.ai account: about <strong>{formatDollars(chosen.per_hour)} per hour</strong> for
         the {chosen.gpu} and its {chosen.disk_gb ? `${chosen.disk_gb} GB ` : ''}disk, until you stop or destroy the machine here.
-        If its price moved since this list, LDS rents it for up to {formatDollars(priceCap(chosen.per_hour, list?.price_slack))} per
-        hour, and asks you again above that.</p>
+        If someone else takes it first, LDS rents the next {chosen.gpu} like it. If prices moved since this list, LDS pays up
+        to {formatDollars(priceCap(chosen.per_hour, list?.price_slack))} per hour, and asks you again above that.</p>
       <p>Your settings and API keys (Civitai, Hugging Face, OpenAI, Gemini, OpenRouter, Reddit, Pexels) are copied to this
         machine so you don't have to enter them again. They stay on its disk until you destroy it.</p>
       <div className="flex flex-wrap gap-2">
@@ -202,9 +204,9 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
   const stop = (body) => act('stop', body)
   const destroy = (body) => act('destroy', { confirm: true, ...body })
   // Only a machine that runs LDS has work to interrupt: the others stop at once.
-  const working = machine.phase === 'ready' || (machine.phase === 'installing' && machine.used)
+  const working = machine.phase === 'ready' || machine.phase === 'restarting'
   const known = Boolean(machine.id) && machine.phase !== 'unreachable'
-  const canStop = known && ['starting', 'installing', 'ready', 'waiting'].includes(machine.phase)
+  const canStop = known && ['starting', 'installing', 'restarting', 'ready', 'waiting'].includes(machine.phase)
   const canStart = machine.phase === 'stopped' || (machine.phase === 'failed' && machine.used)
   return <>
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">

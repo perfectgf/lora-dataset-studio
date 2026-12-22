@@ -1,8 +1,9 @@
 // ☁ Test Studio's "Add a model", only on a machine LDS Cloud rented (caps.cloud_machine).
 // pages/StudioPage.jsx mounts it with one line; its logic, state and styles all live here.
-// A pasted Civitai link waits until LDS on the person's computer reads Civitai with their key,
-// which never comes to the machine, and hands over a temporary download link. The machine then
-// downloads the file into ComfyUI, checks its SHA-256 and records it for the cloud profile.
+// A pasted Civitai link waits until LDS on the person's computer reads Civitai with their key and
+// hands over a temporary download link: the link stays the same whatever keys the machine holds.
+// The machine then downloads the file into ComfyUI, checks its SHA-256 and records it for the
+// cloud profile.
 import { useCallback, useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { apiFetch, postJson } from '../../api/fetchClient'
@@ -51,8 +52,8 @@ function AddModel() {
     </div>
     {open && <section aria-label="Add a model" className="mt-2 space-y-3 rounded-xl border border-border bg-surface p-3 text-sm">
       <p className="text-content-muted">Paste the link of a LoRA or a checkpoint on Civitai. LDS downloads it into ComfyUI,
-        checks it, and keeps it in your cloud profile for your next machine. Your Civitai key stays on your computer:
-        keep LDS running there.</p>
+        checks it, and keeps it in your cloud profile for your next machine. LDS on your computer opens the link with your
+        Civitai key: keep it running there.</p>
       <form onSubmit={add} className="flex flex-wrap items-end gap-2">
         <label className="min-w-0 flex-1 font-medium">Civitai link
           <input type="text" inputMode="url" autoComplete="off" placeholder="https://civitai.com/models/…" value={link}

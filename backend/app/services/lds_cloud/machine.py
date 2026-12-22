@@ -107,8 +107,8 @@ _OFF = ('exited', 'stopped', 'offline', 'unknown')
 
 
 def phase(inst, answers, since=None, now=None, used=False):
-    """What the page says about the machine: starting, waiting, installing, ready, stopping, stopped
-    or failed.
+    """What the page says about the machine: starting, waiting, installing, ready, restarting,
+    stopping, stopped or failed.
 
     The wish comes first: right after Stop, vast.ai still reports the machine running (with intended
     stopped), and right after Start it still reports it exited (with intended running) for a while.
@@ -120,7 +120,7 @@ def phase(inst, answers, since=None, now=None, used=False):
     if vast.intended(inst) == 'stopped':
         return 'stopped' if actual in ('exited', 'stopped', 'offline') else 'stopping'
     if actual == 'running':
-        return 'ready' if answers else 'installing'
+        return 'ready' if answers else 'restarting' if used else 'installing'
     message = str(inst.get('status_msg') or '').lower()
     if actual == 'error' or (actual == 'exited' and any(word in message for word in _ERROR_WORDS)):
         return 'failed'
@@ -142,11 +142,13 @@ def _details(record, inst=None):
     inst = inst or {}
     hourly, ends = inst.get('dph_total'), inst.get('end_date')
     disk, traffic = vast.disk_per_hour(inst, inst.get('disk_space')), inst.get('inet_down_cost')
+    back = inst.get('inet_up_cost')
     return {'id': record.get('id'), 'label': record.get('label'),
             'gpu': inst.get('gpu_name') or record.get('gpu'),
             'per_hour': round(float(hourly), 3) if isinstance(hourly, (int, float)) else record.get('per_hour'),
             'stopped_per_day': round(disk * 24, 2) or None,          # only its disk
             'traffic_per_gb': traffic if isinstance(traffic, (int, float)) else None,
+            'traffic_up_per_gb': back if isinstance(back, (int, float)) else None,
             'where': inst.get('geolocation') or record.get('where') or '',
             'rented_at': record.get('rented_at'),
             'started_at': max(record.get('rented_at') or 0, record.get('started_at') or 0) or None,   # last Start

@@ -25,6 +25,7 @@ class FakeVast:
     def __init__(self):
         self.calls, self.instances, self.next_id, self.lose_rent_answer = [], {}, 500, False
         self.offers = [dict(OFFER)]
+        self.refused = {}                # {offer id: (HTTP code, vast.ai's text)}
 
     def __call__(self, key, method, path, body=None, timeout=30, base=vast.API):
         assert key == 'k-secret'
@@ -34,6 +35,9 @@ class FakeVast:
         if path == '/bundles/':
             return 200, {'offers': self.offers}
         if method == 'PUT' and path.startswith('/asks/'):
+            refused = self.refused.get(int(path.split('/')[2]))
+            if refused:
+                return refused[0], {'_error': refused[1]}
             self.next_id += 1
             self.instances[self.next_id] = {'id': self.next_id, 'label': body['label'], 'actual_status': 'loading',
                                             'intended_status': 'running', 'gpu_name': 'RTX 4090', 'dph_total': 0.458}
@@ -404,6 +408,88 @@ def test_rent_finds_the_chosen_machine_under_its_new_offer_id(fake, client, monk
     gone = client.post('/api/lds-cloud/rent', json=chosen)
     assert gone.status_code == 409 and 'just taken' in gone.get_json()['error']
     assert client.post('/api/lds-cloud/rent', json={**chosen, 'per_hour': None}).status_code == 400
+
+
+# vast.ai's own answers on 2026-12-22, when someone else took the offer first.
+TAKEN = (400, '{"success":false,"error":"invalid_args","msg":"error 404/3603: no_such_ask Instance type by id 11 is '
+              'not available.","ask_id":11}')
+TAKEN_410 = (410, '{"success":false,"error":"no_such_ask","msg":"error 410/3907: no_such_ask Instance type 12 is no '
+                  'longer available.","ask_id":12}')
+
+
+@pytest.fixture
+def market(fake, client, monkeypatch):
+    """Three hosts with the same GPU, a dearer one, one with costly downloads, and another GPU."""
+    monkeypatch.setenv('VAST_API_KEY', 'k-secret')
+    fake.offers = [dict(OFFER, id=11, machine_id=1), dict(OFFER, id=12, machine_id=2), dict(OFFER, id=13, machine_id=3),
+                   dict(OFFER, id=14, machine_id=4, dph_total=0.60), dict(OFFER, id=15, machine_id=5, inet_down_cost=0.03),
+                   dict(OFFER, id=16, machine_id=6, gpu_name='RTX 5090', cuda_max_good=13.0)]
+    offer = client.get('/api/lds-cloud/offers').get_json()['offers'][0]
+    assert offer['id'] == 11
+
+    def rent(**changes):
+        fake.calls.clear()
+        answer = client.post('/api/lds-cloud/rent', json={
+            'offer_id': offer['id'], 'machine_id': offer['machine_id'], 'gpu': offer['gpu'], 'per_hour': offer['per_hour'],
+            'estimate': offer['estimate'], 'next': True, 'confirm': True, **changes})
+        return answer, [int(path.split('/')[2]) for method, path, _b in fake.calls if method == 'PUT' and '/asks/' in path]
+    return rent
+
+
+def test_a_machine_taken_first_is_replaced_by_the_next_one_at_the_agreed_price(fake, market):
+    fake.refused = {11: TAKEN, 12: TAKEN_410}
+    answer, asked = market()
+    assert answer.status_code == 200 and asked == [11, 12, 13]
+    assert answer.get_json()['another'] is True and len(fake.instances) == 1
+
+
+def test_the_chosen_machine_is_not_called_another_one(fake, market):
+    answer, asked = market()
+    assert asked == [11] and answer.get_json()['another'] is False
+
+
+def test_no_dearer_machine_and_no_other_gpu_is_ever_rented_instead(fake, market):
+    fake.refused = {11: TAKEN, 12: TAKEN, 13: TAKEN}
+    answer, asked = market()
+    assert answer.status_code == 409 and 'no other RTX 4090 at this price' in answer.get_json()['error']
+    assert asked == [11, 12, 13] and not fake.instances and machine.load(routes._data_dir()) is None
+
+
+@pytest.mark.parametrize('sent', [{'next': None}, {'next': 'yes'}, {'estimate': None}])
+def test_a_page_without_that_agreement_rents_the_chosen_machine_only(fake, market, sent):
+    fake.refused = {11: TAKEN}
+    answer, asked = market(**sent)
+    assert answer.status_code == 409 and asked == [11] and not fake.instances
+
+
+@pytest.mark.parametrize('code, text, said, status', [
+    (400, '{"success":false,"error":"invalid_args","msg":"disk size too large"}', 'disk size too large. Nothing was', 409),
+    (403, '{"msg":"nope"}', 'refused this key', 401),
+    (400, '{"msg":"You lack credit for this"}', 'credit is too low', 402),
+    (400, 'plain words', 'this rental: plain words. Nothing', 409),
+    (429, '{"success":false}', 'refused this rental. Nothing was rented', 409),
+])
+def test_another_refusal_says_why_and_stops_there(fake, market, code, text, said, status):
+    fake.refused = {11: (code, text)}
+    answer, asked = market()
+    assert answer.status_code == status and said in answer.get_json()['error'] and asked == [11]
+    assert machine.load(routes._data_dir()) is None
+
+
+def test_a_rental_vast_did_not_confirm_never_asks_for_a_second_machine(fake, market):
+    fake.refused = {11: (504, 'gateway')}
+    answer, asked = market()
+    assert answer.status_code == 504 and asked == [11] and machine.load(routes._data_dir())['pending'] is True
+
+
+def test_an_rtx_5090_needs_the_driver_its_trainer_needs():
+    old = dict(OFFER, id=21, gpu_name='RTX 5090', cuda_max_good=12.9)
+    assert [o['id'] for o in vast.rank([old, dict(old, id=22, cuda_max_good=13.0), dict(OFFER, cuda_max_good=12.9)])] == [11, 22]
+
+
+def test_the_estimate_counts_the_work_sent_back():
+    here, back = vast.rank([dict(OFFER)])[0], vast.rank([dict(OFFER, inet_up_cost=0.02)])[0]
+    assert back['estimate'] == pytest.approx(here['estimate'] + 0.02 * vast.PLAN_UP_GB, abs=0.011)
 
 
 @pytest.mark.parametrize('inst, since, now, expected', [

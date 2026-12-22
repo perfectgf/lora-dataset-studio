@@ -25,6 +25,7 @@ export const PHASES = {
   starting: { title: 'Starting the machine', text: 'vast.ai is preparing the machine and downloading its system. This takes a few minutes.', busy: true },
   installing: { title: 'Installing LDS', text: 'LDS is installing itself on the machine. About 5 minutes the first time.', busy: true },
   ready: { title: 'Ready', text: 'LDS is running on your rented GPU.', busy: false },
+  restarting: { title: 'LDS is starting again', text: 'After a start, an update or a new plugin, LDS takes a minute or two to answer again. Your files are on the machine.', busy: true },
   stopping: { title: 'Stopping', text: 'vast.ai is stopping the machine.', busy: true },
   stopped: { title: 'Stopped', text: 'The machine keeps your files and costs only its disk. Start it again when you need it: if its GPU was rented to someone else, it starts once that GPU is free.', busy: false },
   waiting: { title: 'Waiting for its GPU', text: 'Someone else rents its GPU, or its host is offline. Your files are still on the machine, and it starts by itself once it can. Stop cancels the wait.', busy: false },
@@ -65,6 +66,13 @@ export function machinePrice(machine) {
     return `${formatDollars(machine.stopped_per_day)} a day while stopped`
   }
   return machine?.per_hour ? `${formatDollars(machine.per_hour)} per hour` : ''
+}
+
+// Said once, when the chosen machine was gone and LDS rented the next one like it.
+export function anotherMachineLine(machine) {
+  const where = machine?.where ? ` in ${machine.where}` : ''
+  const price = machine?.per_hour ? ` at ${formatDollars(machine.per_hour)} per hour` : ''
+  return `Someone else took that machine first. LDS rented another ${machine?.gpu || 'one'}${where}${price}.`
 }
 
 // The date the host set for the end of the rental. Past it the machine does not start again, and

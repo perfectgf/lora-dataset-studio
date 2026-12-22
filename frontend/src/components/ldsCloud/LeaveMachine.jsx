@@ -56,7 +56,7 @@ export function DestroyDialog({ machine, report, saved, busy, onDestroy, onStart
     {!ready && !machine.used && <p>LDS was never ready on it, so there is nothing to save.</p>}
     {!ready && machine.used && <p className="text-amber-500">LDS is not answering on the machine, so its work cannot be saved
       first. {lastSave ? `The last save on this computer was ${lastSave} ago.` : 'Nothing from this machine is saved on this computer.'}
-      {['starting', 'installing'].includes(machine.phase) && ' Wait until it is ready to save it first.'}</p>}
+      {['starting', 'installing', 'restarting'].includes(machine.phase) && ' Wait until it is ready to save it first.'}</p>}
     <div className="flex flex-wrap gap-2">
       {canStart && <button type="button" className={BTN} onClick={onStart} disabled={busy}>Start it to save first</button>}
       <button type="button" className={DANGER} disabled={busy}

@@ -6,7 +6,7 @@ import { BTN, LINK } from './styles'
 
 export function RentalNotes({ machine, credit }) {
   const known = typeof credit === 'number'
-  const running = ['starting', 'installing', 'ready'].includes(machine.phase)
+  const running = ['starting', 'installing', 'restarting', 'ready'].includes(machine.phase)
   const end = rentalEnd(machine.ends_at)
   const facts = [
     known && credit > 0 ? `${formatDollars(credit)} of vast.ai credit left${running && machine.per_hour
@@ -26,12 +26,12 @@ export function RentalNotes({ machine, credit }) {
 
 export function InstallTrouble({ machine, report, busy, onPortal }) {
   const silent = machine.silent_since ? Date.now() / 1000 - machine.silent_since : 0
-  if (['starting', 'installing'].includes(machine.phase) && silent > STUCK_SECONDS) {
+  if (['starting', 'installing', 'restarting'].includes(machine.phase) && silent > STUCK_SECONDS) {
     return <div role="alert" className="space-y-2 rounded-lg border border-border p-3">
       <p className="text-amber-500">This is taking much longer than usual ({formatDuration(silent)}). {machine.used
         ? 'Stop the machine, then start it again: LDS repairs its installation at each start.'
         : 'Destroy it and rent another one, or stop it and start it again: LDS repairs its installation at each start.'}</p>
-      {machine.phase === 'installing' && <>
+      {machine.phase !== 'starting' && <>
         <p className="text-content-muted">The machine's portal shows what LDS was doing: open its Logs, then lds-provision. The
           first time, your browser warns about the machine's own certificate (Advanced, then Continue).</p>
         <button type="button" className={BTN} onClick={onPortal} disabled={busy}>Open the machine's portal</button>

@@ -13,7 +13,7 @@ from flask import Blueprint, jsonify, request
 
 from .. import config as cfg
 from ..services import civitai_link
-from ..services.lds_cloud import machine, profile, vast, worker
+from ..services.lds_cloud import machine, profile, renting, vast, worker
 
 bp = Blueprint('lds_cloud', __name__, url_prefix='/api/lds-cloud')
 
@@ -163,17 +163,20 @@ def rent():
         return _error('Choose a machine first.')
     # The machine the person saw, not only its offer id: vast.ai renames a multi-GPU host's offer at
     # each search. The price they saw sets the cap the confirmation showed (vast.PRICE_SLACK).
-    chosen = {'id': offer_id, 'machine_id': machine_id or None, 'gpu': str(data.get('gpu') or ''), 'per_hour': seen}
+    session = data.get('estimate')
+    session = session if isinstance(session, (int, float)) and not isinstance(session, bool) and session > 0 else None
+    chosen = {'id': offer_id, 'machine_id': machine_id or None, 'gpu': str(data.get('gpu') or ''), 'per_hour': seen,
+              'estimate': session}
 
     def run():
-        offer = vast.find_offer(key, chosen, disk_gb=_profile_view()['totals']['disk_gb'])
-        if offer is None:
-            raise vast.VastError('This machine was just taken. Look again and choose another one.', 409)
-        machine.rent(key, _data_dir(), offer)
+        # `next`: the confirmation said that LDS takes the next machine like it when this one is gone.
+        totals = _profile_view()['totals']
+        _record, another = renting.rent(key, _data_dir(), chosen, others=data.get('next') is True and session is not None,
+                                        gigabytes=totals['gigabytes'], disk_gb=totals['disk_gb'])
         worker.reset('prepare')
         worker.reset('destroy')
         worker.wake()
-        return jsonify({'ok': True, 'machine': machine.view(key, _data_dir(), probe=False)})
+        return jsonify({'ok': True, 'another': another, 'machine': machine.view(key, _data_dir(), probe=False)})
     return _answer(run)
 
 

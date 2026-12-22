@@ -39,6 +39,7 @@ PRICE_SLACK = 0.05
 GPU_RANK = {'RTX 4090': 0, 'RTX 5090': 1}
 PLAN_HOURS = 2.0          # the estimate shown next to each offer
 PLAN_GB = 60              # what a first session downloads: LDS, Krea 2, a training base
+PLAN_UP_GB = 3            # and what it sends back: the work saved on the person's computer
 PORTS = {'portal': 1111, 'comfy': 8188, 'lds': 5050}
 COMFY_INTERNAL, LDS_INTERNAL = 18188, 15050
 ONSTART_LIMIT = 15000     # vast.ai's on-start field
@@ -60,6 +61,10 @@ class VastError(Exception):
     def __init__(self, message, status=502):
         super().__init__(message)
         self.status = status
+
+
+class OfferGone(VastError):
+    """Someone else rented this offer first: another one can still do."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -129,6 +134,18 @@ def search_body(disk_gb=DISK_GB):
     return {**SEARCH, 'disk_space': {'gte': disk_gb}}
 
 
+def runs_the_trainer(offer):
+    """AI Toolkit's PyTorch for an RTX 50 card needs a driver that supports CUDA 13.0
+    (aitoolkit_install.cuda_build): on an older one the person could rent, but never train. An offer
+    that does not say its version passes: vast.ai's search already filtered it."""
+    if offer.get('gpu_name') != 'RTX 5090':
+        return True
+    try:
+        return float(offer.get('cuda_max_good') or 13.0) >= 13.0
+    except (TypeError, ValueError):
+        return True
+
+
 def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB, disk_gb=DISK_GB):
     """The offers worth showing, cheapest first for a first session (GPU time, disk and downloads).
     ``machine_id`` names the host machine: vast.ai gives it a new offer id at each search."""
@@ -141,7 +158,9 @@ def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB, disk_gb=DISK_GB):
             continue
         if (offer.get('cpu_ram') or 10 ** 9) < 30000:
             continue
-        traffic = float(offer.get('inet_down_cost') or 0)
+        if not runs_the_trainer(offer):
+            continue
+        traffic, back = float(offer.get('inet_down_cost') or 0), float(offer.get('inet_up_cost') or 0)
         hourly, ends = per_hour(offer, disk_gb), offer.get('end_date')
         kept.append({'id': offer.get('id'), 'machine_id': offer.get('machine_id'), 'gpu': offer['gpu_name'],
                      'per_hour': round(hourly, 3), 'disk_gb': disk_gb,
@@ -149,7 +168,7 @@ def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB, disk_gb=DISK_GB):
                      'reliability': round(float(offer.get('reliability2') or offer.get('reliability') or 0), 4),
                      'where': str(offer.get('geolocation') or ''),
                      'ends_at': float(ends) if isinstance(ends, (int, float)) and ends > 0 else None,
-                     'estimate': round(hourly * hours + traffic * gigabytes, 2)})
+                     'estimate': round(hourly * hours + traffic * gigabytes + back * PLAN_UP_GB, 2)})
     kept.sort(key=lambda o: (o['estimate'], GPU_RANK[o['gpu']]))
     return kept
 
@@ -188,6 +207,20 @@ def find_offer(key, chosen, disk_gb=DISK_GB):
         raise VastError(f'This machine now costs ${offer["per_hour"]:.2f} per hour, more than the ${cap:.2f} '
                         'you accepted. Look again and choose.', 409)
     return offer
+
+
+def next_offer(key, chosen, refused, gigabytes=PLAN_GB, disk_gb=DISK_GB):
+    """The next machine like the one the person chose, or None: the same GPU, at no more per hour than
+    the cap the confirmation showed, and no dearer for a first session (a cheap hour can hide costly
+    downloads). ``refused`` are the offers vast.ai just refused: their hosts are left out, since a
+    host with several GPUs goes on listing the one it gave away."""
+    ids, hosts = {str(o['id']) for o in refused}, {str(o['machine_id']) for o in refused if o.get('machine_id')}
+    cap, session = price_cap(chosen['per_hour']), float(chosen.get('estimate') or 0) * (1 + PRICE_SLACK)
+    for offer in offers(key, limit=200, gigabytes=gigabytes, disk_gb=disk_gb):       # cheapest first
+        if (offer['gpu'] == chosen.get('gpu') and offer['per_hour'] <= cap and offer['estimate'] <= session
+                and str(offer['id']) not in ids and str(offer.get('machine_id')) not in hosts):
+            return offer
+    return None
 
 
 # ── the rental ──────────────────────────────────────────────────────────────
@@ -255,9 +288,18 @@ def new_label():
     return LABEL_PREFIX + secrets.token_hex(3)
 
 
+def _reason(data):
+    """vast.ai's own words about a refusal, without its codes: '' when it gave none."""
+    text = str((data or {}).get('_error') or '') if isinstance(data, dict) else ''
+    said = re.search(r'"msg"\s*:\s*"((?:[^"\\]|\\.)*)', text)
+    said = said.group(1) if said else ('' if text.startswith('{') else text)
+    return re.sub(r'^error \d+(/\d+)?:\s*', '', said).replace('\\"', '"').strip()[:160]
+
+
 def rent(key, offer_id, label, disk_gb=DISK_GB):
-    """Rent the offer. Returns the new machine id; raises VastError, with status 409 when the offer is gone,
-    and 504 when the answer was lost (the caller then looks the label up before saying anything)."""
+    """Rent the offer. Returns the new machine id; raises OfferGone when someone else has it, VastError
+    for another refusal, and with status 504 when the answer was lost (the caller then looks the
+    label up before saying anything)."""
     code, data = call(key, 'PUT', f'/asks/{int(offer_id)}/', rental_body(label, disk_gb), timeout=60)
     contract = str((data or {}).get('new_contract') or '') if isinstance(data, dict) else ''
     if code == 200 and isinstance(data, dict) and data.get('success') is True and contract.isdigit():
@@ -268,7 +310,11 @@ def rent(key, offer_id, label, disk_gb=DISK_GB):
         message = str((data or {}).get('_error') or '') if isinstance(data, dict) else ''
         if 'credit' in message.lower() or 'balance' in message.lower():
             raise VastError('Your vast.ai credit is too low for this machine. Add credit, then try again.', 402)
-        raise VastError('This machine was just taken. Choose another one.', 409)
+        # Seen on 2026-12-22: 400 invalid_args or 410, both with no_such_ask in the text.
+        if code in (404, 410) or 'no_such_ask' in message:
+            raise OfferGone('This machine was just taken. Choose another one.', 409)
+        reason = _reason(data).rstrip('.')
+        raise VastError(f'vast.ai refused this rental{": " + reason if reason else ""}. Nothing was rented.', 409)
     raise VastError('vast.ai did not confirm the rental.', 504)
 
 
