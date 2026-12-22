@@ -536,13 +536,24 @@ def _restore(link, backup, record):
         machine.note(folder(), record['id'], restore_submitted=True)
     result = _wait(link, '/api/backup/full/restore/status', 'restoring your work')
     if (not isinstance(result, dict) or result.get('ok') is not True or result.get('config_restored') is not True
-            or result.get('skipped') != [] or result.get('loras_skipped') != []
+            or result.get('skipped') != []
             or any(type(result.get(key)) is not int for key in ('restored', 'datasets_total', 'runs_restored', 'loras_restored'))
             or result['restored'] != result['datasets_total']
             or not _checked_backup(path, backup['bytes'], {'datasets_total': result['restored'],
                                                            'runs_total': result['runs_restored'],
-                                                           'loras_total': result['loras_restored']})):
+                                                           'loras_total': _loras_in_place(result)})):
         raise StepError('The machine did not restore all the contents of the backup.')
+
+
+def _loras_in_place(result):
+    """How many of the backup's LoRAs the machine has after a restore, or None when one is missing.
+    Datasets that share a trigger word share their LoRAs, and the backup carries such a file once
+    per dataset: from the second on, the machine answers that it is already there."""
+    skipped = result.get('loras_skipped')
+    if not isinstance(skipped, list) or any(not isinstance(item, dict) or item.get('reason') != 'already present'
+                                            for item in skipped):
+        return None
+    return result['loras_restored'] + len(skipped)
 
 
 def _hold_comfyui(link, force=False):
