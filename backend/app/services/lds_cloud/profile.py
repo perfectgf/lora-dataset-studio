@@ -26,6 +26,8 @@ UNKNOWN_BYTES = 1 << 30       # a Setup action of unknown size counts 1 GB in th
 DOWNLOAD_RATE = 60e6          # bytes/s a machine downloads (offers are filtered on 1.5 Gb/s)
 UPLOAD_RATE = 4e6             # bytes/s the backup goes up from this computer (a home connection)
 STEP_SECONDS = 45             # installing one item, beyond its download
+READY_SECONDS = 300           # from the rental to LDS answering on the machine
+TRAINING_BASE_BYTES = 33e9    # AI Toolkit downloads its base model at the first training (Z-Image Turbo)
 DISK_MIN_GB, DISK_MAX_GB = 150, 400   # vast.DISK_GB, vast.MAX_DISK_GB
 DISK_ROOM_GB = 50             # free room on top of what the profile installs
 _lock = threading.RLock()
@@ -183,6 +185,19 @@ def totals(profile):
     return {'count': len(listed), 'bytes': downloads, 'seconds': seconds,
             'gigabytes': PLAN_GB if not listed else BASE_GB + math.ceil(downloads / 1e9),
             'disk_gb': min(DISK_MAX_GB, max(DISK_MIN_GB, math.ceil(installed / 1e9) + DISK_ROOM_GB))}
+
+
+def destroy_pays_after(profile, machine):
+    """Hours past which a stopped machine has cost more than destroying it and getting everything back on
+    another one at the same prices. None when vast.ai does not give the price of its disk."""
+    disk = (machine.get('stopped_per_day') or 0) / 24
+    if not disk:
+        return None
+    again, training = totals(profile), TRAINING_BASE_BYTES if 'aitoolkit_install' in profile['setup'] else 0
+    seconds = READY_SECONDS + again['seconds'] + training / DOWNLOAD_RATE
+    gigabytes = again['gigabytes'] + training / 1e9
+    cost = seconds / 3600 * (machine.get('per_hour') or 0) + gigabytes * (machine.get('traffic_per_gb') or 0)
+    return max(1, math.ceil(cost / disk))
 
 
 # ── the next machine: what to do, in order ──────────────────────────────────

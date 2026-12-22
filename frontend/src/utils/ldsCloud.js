@@ -59,6 +59,14 @@ export function formatDuration(seconds) {
   return rest ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`
 }
 
+// What the rented machine costs now: by the hour while it runs, its disk by the day once it is stopped.
+export function machinePrice(machine) {
+  if (['stopping', 'stopped', 'waiting'].includes(machine?.phase) && machine.stopped_per_day) {
+    return `${formatDollars(machine.stopped_per_day)} a day while stopped`
+  }
+  return machine?.per_hour ? `${formatDollars(machine.per_hour)} per hour` : ''
+}
+
 // The date the host set for the end of the rental. Past it the machine does not start again, and
 // vast.ai can delete it with its files. null when vast.ai gives none.
 export function rentalEnd(endsAt, now = Date.now() / 1000) {

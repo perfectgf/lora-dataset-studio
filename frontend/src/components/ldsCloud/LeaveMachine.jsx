@@ -1,6 +1,6 @@
 // Stop and Destroy on the LDS Cloud page: what each interrupts, saves and erases, then how it went.
 // LDS saves the machine's work on this computer first, which only a machine that answers allows.
-import { formatDuration, isLeaving } from '../../utils/ldsCloud'
+import { formatDollars, formatDuration, isLeaving } from '../../utils/ldsCloud'
 import { BTN, DANGER, PRIMARY } from './styles'
 
 const BOX = 'space-y-2 rounded-lg border p-3 '
@@ -27,10 +27,14 @@ function NotSaved({ report }) {
 
 export function StopDialog({ machine, report, busy, onStop, onCancel }) {
   const ready = machine.phase === 'ready'
+  const price = formatDollars(machine.stopped_per_day)
   return <div role="alertdialog" aria-label="Confirm the stop" className={BOX + 'border-primary/50 bg-primary/5'}>
-    <p>Stop keeps your files on the machine and costs only its disk. Its GPU can be rented to someone else meanwhile, and
-      you would wait for it to start again.{ready ? ' Save your work on this computer first to have it in any case.'
+    <p>Stop keeps your files on the machine and costs only its disk{price && `, ${price} a day for this one`}. Its GPU can be
+      rented to someone else meanwhile, and you would wait for it to start again.{ready
+        ? ' Save your work on this computer first to have it in any case.'
         : ' LDS is not answering on the machine, so its work cannot be saved on this computer first.'}</p>
+    {ready && machine.destroy_pays_after > 0 && <p>For a break longer than about {formatDuration(machine.destroy_pays_after * 3600)},
+      Destroy costs less: LDS saves your work on this computer, then puts it back on your next machine.</p>}
     <InProgress report={report} action="Stop" />
     <div className="flex flex-wrap gap-2">
       {ready && <button type="button" className={PRIMARY} onClick={() => onStop({ save: true })} disabled={busy}>Save and stop</button>}

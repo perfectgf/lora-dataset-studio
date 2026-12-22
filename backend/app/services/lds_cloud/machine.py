@@ -141,9 +141,12 @@ def _details(record, inst=None):
     """The rental as the page shows it, from vast.ai's answer or, without one, from the record."""
     inst = inst or {}
     hourly, ends = inst.get('dph_total'), inst.get('end_date')
+    disk, traffic = vast.disk_per_hour(inst, inst.get('disk_space')), inst.get('inet_down_cost')
     return {'id': record.get('id'), 'label': record.get('label'),
             'gpu': inst.get('gpu_name') or record.get('gpu'),
             'per_hour': round(float(hourly), 3) if isinstance(hourly, (int, float)) else record.get('per_hour'),
+            'stopped_per_day': round(disk * 24, 2) or None,          # only its disk
+            'traffic_per_gb': traffic if isinstance(traffic, (int, float)) else None,
             'where': inst.get('geolocation') or record.get('where') or '',
             'rented_at': record.get('rented_at'),
             'started_at': max(record.get('rented_at') or 0, record.get('started_at') or 0) or None,   # last Start

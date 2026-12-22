@@ -84,9 +84,9 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
-    id: '2026-12-22-lds-cloud-stop-destroy', date: '2026-12-22',
+    id: '2026-12-22-z-lds-cloud-stop-destroy', date: '2026-12-22',
     title: 'LDS Cloud keeps more of your work when you stop or destroy a machine',
-    blurb: 'LDS Cloud now also saves your Test Studio pictures, your large datasets and the last save of a training you never imported, and puts them back on your next machine. Stop can save your work first. Destroy says what is running and names the image banks and videos it erases without saving. If you close LDS meanwhile, it finishes the next time it runs. The page also shows your vast.ai credit, the end of the rental, and a machine that waits for its GPU.',
+    blurb: 'LDS Cloud now also saves your Test Studio pictures, your large datasets and the last save of a training you never imported, and puts them back on your next machine. Stop can save your work first. Destroy says what is running and names the image banks and videos it erases without saving. If you close LDS meanwhile, it finishes the next time it runs. The page also shows your vast.ai credit, the end of the rental, a machine that waits for its GPU, what yours costs while it is stopped, and how long a break has to be for Destroy to cost less.',
     to: '/lds-cloud',
   },
   {

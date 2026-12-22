@@ -21,6 +21,15 @@ test('Stop saves first only while LDS answers on the machine', () => {
   assert.deepEqual(buttons(render(StopDialog, { machine: { phase: 'installing' } })), ['Stop now', 'Cancel'])
 })
 
+test('Stop gives the price of this machine, and points to Destroy only while LDS can save the work first', () => {
+  const machine = { phase: 'ready', stopped_per_day: 2, destroy_pays_after: 7 }
+  const ready = render(StopDialog, { machine, report: QUIET })
+  assert.match(ready, /costs only its disk, \$2\.00 a day for this one\. /)
+  assert.match(ready, /For a break longer than about 7 h, Destroy costs less/)
+  assert.doesNotMatch(render(StopDialog, { machine: { ...machine, phase: 'installing' } }), /Destroy/)
+  assert.match(render(StopDialog, { machine: { phase: 'ready' }, report: QUIET }), /costs only its disk\. /)
+})
+
 test('Stop and Destroy say what they interrupt, also on a machine whose LDS does not tell', () => {
   const machine = { id: '1', phase: 'ready', used: true }
   for (const Dialog of [StopDialog, DestroyDialog]) {

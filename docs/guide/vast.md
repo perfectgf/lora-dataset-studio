@@ -36,7 +36,7 @@ In the machine's LDS, open **Setup** and install what you need. Each feature dow
 |---|---|
 | **Running** | About $0.45 to $0.55 per hour for the GPU and its disk. LDS leaves out offers above $0.80 per hour |
 | **First downloads** | 20 to 60 GB of models for a first session, or what your cloud profile puts back, at under $0.01 to about $0.03 per GB depending on the host; the estimate on each offer includes them |
-| **Stopped** | Only the disk: about $1 a day for 150 GB at $0.20 per GB per month, more for a larger disk |
+| **Stopped** | Only the disk, at the price its host set: often $1 to $2 a day for 150 GB, from $0.50 to more than $3 on 22 December 2026. The page shows the price of your machine |
 | **Destroyed** | Nothing more |
 
 The page shows the credit you have left and how long it lasts at the machine's price, and warns you below $2. LDS never stops a machine by itself to spare your credit. At zero, vast.ai stops the machine, then destroys it with its files unless a card is saved in your account.
@@ -49,10 +49,10 @@ The page shows the credit you have left and how long it lasts at the machine's p
 
 | | Keeps | Pays |
 |---|---|---|
-| **Stop** | Everything on the machine: datasets, LoRAs, models, settings | Only the disk, about $1 a day |
+| **Stop** | Everything on the machine: datasets, LoRAs, models, settings | Only the disk, often $1 to $2 a day |
 | **Destroy** | Nothing on the machine: the disk is erased | Nothing more |
 
-Both are on the LDS Cloud page, and both say what is running on the machine, since they interrupt it. **Stop…** offers **Save and stop**, which saves your work on your computer first, or **Stop now**. **Destroy…** saves it first, and names the image banks and videos it erases without saving them. If you close LDS while it saves, it finishes the next time it runs, and the machine stays billed until then. If the machine is working by that time, or more than a day has passed, LDS asks you again instead.
+Both are on the LDS Cloud page, and both say what is running on the machine, since they interrupt it. **Stop…** offers **Save and stop**, which saves your work on your computer first, or **Stop now**. It also says how long a break has to be for Destroy to cost less, counting what the next machine downloads again. **Destroy…** saves it first, and names the image banks and videos it erases without saving them. If you close LDS while it saves, it finishes the next time it runs, and the machine stays billed until then. If the machine is working by that time, or more than a day has passed, LDS asks you again instead.
 
 **Start again** restarts a stopped machine. If someone else rented its GPU in the meantime, the page shows **Waiting for its GPU**: your files are still on the machine, and it starts once that GPU is free. That can take long, so do not leave the only copy of your work on a stopped machine.
 

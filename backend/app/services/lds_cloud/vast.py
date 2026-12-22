@@ -111,10 +111,17 @@ def account(key):
 
 # ── the offers ──────────────────────────────────────────────────────────────
 
+def disk_per_hour(row, disk_gb):
+    """The machine's disk, billed while it runs and while it is stopped: each host sets its price, per GB
+    per 30-day month. 0 when ``row``, an offer or an instance, does not give it."""
+    price = row.get('storage_cost')
+    known = isinstance(price, (int, float)) and isinstance(disk_gb, (int, float))
+    return float(price) * disk_gb / 720 if known else 0.0
+
+
 def per_hour(offer, disk_gb=DISK_GB):
-    """GPU and the machine's disk, per hour (vast.ai bills storage per GB per 30-day month)."""
-    storage = float(offer.get('storage_cost') or 0) * disk_gb / 720
-    return float(offer.get('dph_total') or 0) + storage
+    """GPU and the machine's disk, per hour."""
+    return float(offer.get('dph_total') or 0) + disk_per_hour(offer, disk_gb)
 
 
 def search_body(disk_gb=DISK_GB):

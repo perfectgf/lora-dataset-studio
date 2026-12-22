@@ -63,9 +63,13 @@ def save_key():
     return jsonify({'ok': True})
 
 
-def _profile_view():
+def _profile():
     with profile.lock():
-        current = profile.load(_data_dir())
+        return profile.load(_data_dir())
+
+
+def _profile_view(current=None):
+    current = current or _profile()
     return {'items': profile.items(current), 'totals': profile.totals(current)}
 
 
@@ -84,12 +88,14 @@ def status():
             other_key = isinstance(exc, machine.OtherKey)
         if request.args.get('fresh') == '1' and (view or {}).get('phase') == 'ready':
             worker.refresh(key, machine.load(_data_dir()))     # what it is doing now, not a minute ago
-        account = vast.account(key) if key else None
+        account, current = vast.account(key) if key else None, _profile()
+        if view:
+            view['destroy_pays_after'] = profile.destroy_pays_after(current, view)
         return jsonify({'ok': True, 'key': bool(key), 'account': account,
                         'needs_key': not key or other_key or bool(account.get('refused')),
                         'machine': view, 'problem': problem,
                         'previous': None if view else machine.previous(_data_dir()),
-                        'profile': _profile_view(), 'sync': worker.status((view or {}).get('id'))})
+                        'profile': _profile_view(current), 'sync': worker.status((view or {}).get('id'))})
     return _answer(run)
 
 

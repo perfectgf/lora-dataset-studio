@@ -13,7 +13,7 @@ import { installActionLabel } from '../hooks/useSetupSteps'
 import { VAST_REFERRAL_ID, vastSignupUrl } from '../utils/vastReferral'
 import {
   BASE, FAST_POLL_MS, LOW_CREDIT, SIGNUP_DISCLOSURE, currentStep, formatBytes, formatDollars, formatDuration, isLeaving,
-  leaveJob, offerLine, phaseInfo, pollDelay, prepareLine, priceCap, profileDetail, profileLabel,
+  leaveJob, machinePrice, offerLine, phaseInfo, pollDelay, prepareLine, priceCap, profileDetail, profileLabel,
 } from '../utils/ldsCloud'
 
 const STORE = { intro: 'ldsCloud.introSeen', account: 'ldsCloud.accountSeen' }
@@ -47,7 +47,7 @@ function Intro({ onNext }) {
       <li>The whole studio on an RTX 4090 or 5090: datasets, captions, test renders and LoRA training, in your browser.</li>
       <li>About $0.45 to $0.55 per hour while the machine runs, plus its first downloads. You pay vast.ai directly, from prepaid credit (from $5, by card or crypto).</li>
       <li>Your work lives on the machine. LDS saves your datasets, training runs, LoRAs and Test Studio pictures on this computer, and puts them back on your next machine with your models and plugins. Image banks and videos are not saved: download them before you destroy the machine.</li>
-      <li><strong>Stop</strong> keeps everything on the machine and costs only its disk (about $1 a day). <strong>Destroy</strong> erases the machine and ends every charge.</li>
+      <li><strong>Stop</strong> keeps everything on the machine and costs only its disk, often $1 to $2 a day. <strong>Destroy</strong> erases the machine and ends every charge.</li>
     </ul>
     <button type="button" className={PRIMARY} onClick={onNext}>Get started</button>
   </>
@@ -209,7 +209,7 @@ function Machine({ machine, sync, saved, credit, onChanged }) {
   return <>
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
       <strong className="text-content">{info.title}{info.busy ? '…' : ''}</strong>
-      <span className="text-content-muted">{[machine.gpu, machine.where, machine.per_hour ? `${formatDollars(machine.per_hour)} per hour` : '',
+      <span className="text-content-muted">{[machine.gpu, machine.where, machinePrice(machine),
         since ? `rented ${formatDuration(since)} ago` : ''].filter(Boolean).join(' · ')}</span>
     </div>
     <p className="text-content-muted">{info.text}{machine.message ? ` (${machine.message})` : ''}</p>

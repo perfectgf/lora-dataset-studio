@@ -545,6 +545,30 @@ def test_open_reads_the_portal_tunnel_fresh_and_keeps_the_direct_link(monkeypatc
     assert vast.lds_tunnel(INST, None) is None                # nothing pinned yet: the direct link
 
 
+def test_a_stop_shows_its_real_price_and_when_destroy_costs_less(fake, client):
+    """A rental of 2026-12-22: $0.40 per GB per month on 150 GB, $2 a day stopped where the page said about $1."""
+    from app.services.lds_cloud import profile
+    client.post('/api/lds-cloud/key', json={'key': 'k-secret'})
+    offer = client.get('/api/lds-cloud/offers').get_json()['offers'][0]
+    client.post('/api/lds-cloud/rent', json={'offer_id': offer['id'], 'machine_id': offer['machine_id'],
+                                             'gpu': offer['gpu'], 'per_hour': offer['per_hour'], 'confirm': True})
+
+    def seen():
+        view = client.get('/api/lds-cloud/status').get_json()['machine']
+        return view['stopped_per_day'], view['destroy_pays_after']
+
+    assert seen() == (None, None)                                     # vast.ai gave no price: the page says none
+    next(iter(fake.instances.values())).update(dph_total=0.497, storage_cost=0.4, disk_space=150.0, inet_down_cost=0.0052)
+    current = profile._empty()
+    current['setup'] = {'studio_zimage_diffusion_model': {'bytes': 12309866400},
+                        'studio_zimage_text_encoder': {'bytes': 8044982048}, 'studio_zimage_vae': {'bytes': 335304388}}
+    profile.save(routes._data_dir(), current)
+    assert seen() == (2.0, 4)                                         # $0.27 to get them back, $0.083 per hour stopped
+    current['setup']['aitoolkit_install'] = {'bytes': None}
+    profile.save(routes._data_dir(), current)
+    assert seen() == (2.0, 7)                                         # a training also downloads its base model again
+
+
 def test_the_disk_grows_with_the_profile_and_its_price_counts(fake, client, monkeypatch):
     """Finding 11: 150 GB cannot hold the public plugin set."""
     from app.services.lds_cloud import profile

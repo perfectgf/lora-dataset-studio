@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  currentStep, formatBytes, formatDollars, formatDuration, leaveJob, offerLine, phaseInfo, pollDelay, prepareLine,
+  currentStep, formatBytes, formatDollars, formatDuration, leaveJob, machinePrice, offerLine, phaseInfo, pollDelay, prepareLine,
   priceCap, profileDetail, profileLabel, rentalEnd, FAST_POLL_MS, SLOW_POLL_MS,
 } from './ldsCloud.js'
 
@@ -83,6 +83,14 @@ test('the cloud profile reads as labels, sizes and times', () => {
   assert.equal(profileDetail({ kind: 'setup', bytes: 9e9, seconds: 195 }), 'Setup · 9.0 GB · about 3 min')
   assert.equal(profileDetail({ kind: 'backup', detail: 'Your work', bytes: 2e9, at: 1000, seconds: 545 }, 1000 + 7200),
     'Your work · 2.0 GB · saved 2 h ago · about 9 min')
+})
+
+test('a stopped machine shows the price of its disk, not the hourly price of its GPU', () => {
+  const machine = { per_hour: 0.497, stopped_per_day: 2 }
+  assert.equal(machinePrice({ ...machine, phase: 'ready' }), '$0.50 per hour')
+  assert.equal(machinePrice({ ...machine, phase: 'stopped' }), '$2.00 a day while stopped')
+  assert.equal(machinePrice({ ...machine, phase: 'waiting' }), '$2.00 a day while stopped')
+  assert.equal(machinePrice({ phase: 'unreachable' }), '')
 })
 
 test('the preparation says where it is and how it ended', () => {

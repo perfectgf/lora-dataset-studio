@@ -251,9 +251,10 @@ one at a time:
 **Cost and billing.** vast.ai bills your own account from prepaid credit, from
 $5 by card or crypto; LDS never handles a payment. A machine costs about $0.45
 to $0.55 per hour while it runs, plus the data its first session downloads.
-**Stop** keeps everything on the machine and costs only its disk, about $1 a
-day. **Destroy** erases the machine and ends every charge. The page shows the
-credit you have left and warns you below $2: at zero, vast.ai stops the machine,
+**Stop** keeps everything on the machine and costs only its disk, often $1 to
+$2 a day; its question gives the price of your machine, and how long a break has
+to be for Destroy to cost less. **Destroy** erases the machine and ends every
+charge. The page shows the credit you have left and warns you below $2: at zero, vast.ai stops the machine,
 then destroys it with its files unless a card is saved in your account. It also
 shows the end of the rental, set by the host: past that date the machine does
 not start again, and vast.ai can delete it.
