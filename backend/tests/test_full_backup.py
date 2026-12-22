@@ -1010,6 +1010,58 @@ def test_the_last_save_never_imported_is_in_a_rented_machines_backup(app, tmp_pa
         assert found['run_id'] == run_id                   # the restored file is known as this run's
 
 
+@pytest.mark.parametrize('mark', ['_archived_', '_superseded_'])
+def test_the_run_a_fresh_start_or_a_continuation_set_aside_keeps_its_last_save(app, tmp_path, monkeypatch, mark):
+    """Both rename the run's folder: its last save is still the only copy on a rented machine."""
+    from datetime import datetime, timezone
+    from app import config as cfg
+    from app.config import LOCAL_USER
+    from app.extensions import db
+    from app.services import checkpoint_registry as reg
+    from app.services import face_dataset_service as svc
+    from app.services import full_backup as fb
+    from app.services import lora_training as lt
+
+    monkeypatch.setenv('LDS_CLOUD_MACHINE', '1')
+    with app.app_context():
+        cfg.save_config({'comfyui': {'loras_dir': str(tmp_path / 'loras')}, 'aitoolkit': {'dir': str(tmp_path / 'aitk')}})
+        alice = _dataset_with_image(svc, LOCAL_USER, 'Alice', 'alice')
+        folder = lt._run_dir(LOCAL_USER, alice.id, '', 'zimage', 'turbo')
+        runs, start = [], time.time()
+
+        def save(step, content, written):
+            path = os.path.join(folder, f'lora_alice_{step:09d}.safetensors')
+            with open(path, 'wb') as fh:
+                fh.write(b'\x08\x00\x00\x00\x00\x00\x00\x00{}\x00\x00' + bytes(content) * 2048)
+            os.utime(path, (written, written))
+
+        for number, step in enumerate((1000, 1250)):
+            launched = start + number * 3600
+            os.makedirs(folder)
+            if number and mark == '_superseded_':          # a continuation starts from a copy of an earlier save
+                save(750, [0, 0], launched - 1)
+            record = reg.register_launch(LOCAL_USER, alice.id, 'zimage', 'local', base_model='', variant='turbo', steps=step)
+            record.created_at = datetime.fromtimestamp(launched, timezone.utc).replace(tzinfo=None)
+            db.session.commit()
+            runs.append(record.id)
+            for offset in (0, 1):
+                save(step - 250 * (1 - offset), [number, offset], launched + 60 * (offset + 1))
+            if not number:                                 # the second launch sets the first run aside
+                top = os.path.dirname(folder)
+                os.rename(top, f'{top}{mark}20261222-120000')
+        out = str(tmp_path / 'master.zip')
+        assert fb.build_full_backup(LOCAL_USER, out, include_loras=True)['loras_total'] == 2
+        with zipfile.ZipFile(out) as z:
+            saved = {lt.parse_deployed_run(os.path.basename(n)): z.read(n)[-2:] for n in z.namelist() if n.startswith('loras/')}
+        assert saved == {('local', runs[0]): bytes([0, 1]), ('local', runs[1]): bytes([1, 1])}   # the last save of each
+
+        _wipe(svc, LOCAL_USER)
+        shutil.rmtree(tmp_path / 'aitk')
+        assert fb.restore_full_backup(LOCAL_USER, out)['loras_restored'] == 2
+        new = svc.list_datasets(LOCAL_USER)[0]
+        assert {item['run_id'] for item in lt.list_imported_checkpoints(LOCAL_USER, new.id, family='zimage')} == set(runs)
+
+
 def test_an_imported_save_is_the_one_a_rented_machine_saves(app, tmp_path, monkeypatch):
     from app import config as cfg
     from app.config import LOCAL_USER

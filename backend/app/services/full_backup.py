@@ -452,7 +452,8 @@ def _training_runs_for(dataset_ids) -> list:
 
 def _unimported_last_saves(user_id, ds) -> list:
     """[(family, path, import name)]: the last save of each local training run that has
-    none in ComfyUI. On a rented machine that file exists nowhere else."""
+    none in ComfyUI, a run set aside by a later one included. On a rented machine that
+    file exists nowhere else."""
     from ..models import TrainingRunRecord
     from . import lora_training as lt
     output = cfg.aitoolkit_path('output')
@@ -471,13 +472,10 @@ def _unimported_last_saves(user_id, ds) -> list:
                 for item in lt.list_imported_checkpoints(user_id, ds.id, family=run.family)}
         if ('local', run.id) in imported[run.family]:
             continue                       # the user chose which save to keep
-        base = run.base_model or ''
-        own = [item['filename'] for item in lt.list_checkpoints(
-                   user_id, ds.id, base, run.family, run.variant)
-               if item.get('record_id') == run.id]
-        for filename in reversed(own):
+        for folder, filename in reversed(lt.run_saves(user_id, ds.id, run)):
             path, _folder, name = lt.import_plan(
-                user_id, ds.id, filename, base, run.family, variant=run.variant)
+                user_id, ds.id, filename, run.base_model or '', run.family, src_dir=folder,
+                version=run.version, variant=run.variant, run_id=run.id, run_source='local')
             if training and time.time() - os.path.getmtime(path) < _SAVE_SETTLE_SECONDS:
                 continue                   # the one before it is complete
             saves.append((run.family, path, name))

@@ -6304,6 +6304,37 @@ def _run_dir(user_id, dataset_id, base_model=_PERSISTED, family=None,
                / f'lora_{_safe_trigger(ds)}')
 
 
+def run_saves(user_id, dataset_id, run) -> list[tuple[str, str]]:
+    """[(folder, filename)] of one local run's saves, first to last.
+
+    Unlike list_checkpoints, this also finds a run that a later one set aside: a
+    fresh start (_archived_) and a continuation (_superseded_) rename the run's top
+    folder and keep its files. Their dates, which a rename keeps, still name the run."""
+    from . import checkpoint_registry
+    base = run.base_model or ''
+    variant = str(run.variant or _default_variant_for(run.family)).strip().lower()
+    current = Path(_run_dir(user_id, dataset_id, base, run.family, run.variant))
+    aside = tuple(current.parent.name + mark for mark in ('_archived_', '_superseded_'))
+    folders = [current, *(entry / current.name for entry in _output_dir().iterdir()
+                          if entry.name.startswith(aside))]
+    saves = []
+    for folder in folders:
+        for path in folder.glob('*.safetensors'):
+            numbered = _CK_RE.search(path.name)
+            if not numbered and path.stem != current.name:
+                continue
+            try:
+                owner = checkpoint_registry.record_for_mtime(
+                    dataset_id, run.family, path.stat().st_mtime, base_model=base,
+                    variant=variant, source=('local', 'legacy'))
+            except OSError:
+                continue                   # ai-toolkit just pruned this older save
+            if owner is not None and owner.id == run.id:
+                step = int(numbered.group(1)) if numbered else sys.maxsize
+                saves.append((step, str(folder), path.name))
+    return [(folder, filename) for _step, folder, filename in sorted(saves)]
+
+
 def open_training_folder(user_id, dataset_id, target='loras', family=None,
                          base_model=_PERSISTED, variant=_PERSISTED) -> str:
     """Open a server-resolved folder in this local computer's file explorer.
