@@ -95,26 +95,56 @@ def previous(data_dir):
 
 
 START_GRACE = 600     # seconds a machine may stay exited while vast.ai starts it, before "failed"
+GPU_WAIT = 60         # a machine that already ran and is still off after this long waits for its GPU
 _ERROR_WORDS = ('error', 'fail', 'unable', 'cannot')
+_OFF = ('exited', 'stopped', 'offline', 'unknown')
 
 
-def phase(inst, answers, since=None, now=None):
-    """What the page says about the machine: starting, installing, ready, stopping, stopped or failed.
+def phase(inst, answers, since=None, now=None, used=False):
+    """What the page says about the machine: starting, waiting, installing, ready, stopping, stopped
+    or failed.
 
     The wish comes first: right after Stop, vast.ai still reports the machine running (with intended
     stopped), and right after Start it still reports it exited (with intended running) for a while.
-    ``since``, the last rental or Start, tells that start window from a machine that did not start."""
+    ``since``, the last rental or Start, tells that start window from a machine that did not start.
+    ``used``: LDS already ran on it, so the person's work is there. Such a machine that stays off
+    waits for its GPU, rented to someone else since Stop, or for its host: being late never makes
+    it a failed one, which the page would offer to destroy."""
     actual = str(inst.get('actual_status') or '').lower()
-    intended = str(inst.get('intended_status') or inst.get('next_state') or '').lower()
-    if intended == 'stopped':
+    if vast.intended(inst) == 'stopped':
         return 'stopped' if actual in ('exited', 'stopped', 'offline') else 'stopping'
     if actual == 'running':
         return 'ready' if answers else 'installing'
     message = str(inst.get('status_msg') or '').lower()
-    late = since is not None and (time.time() if now is None else now) - float(since) > START_GRACE
-    if actual == 'error' or (actual == 'exited' and (late or any(word in message for word in _ERROR_WORDS))):
+    if actual == 'error' or (actual == 'exited' and any(word in message for word in _ERROR_WORDS)):
+        return 'failed'
+    elapsed = 0 if since is None else (time.time() if now is None else now) - float(since)
+    if used and actual in _OFF and elapsed > GPU_WAIT:
+        return 'waiting'
+    if actual == 'exited' and elapsed > START_GRACE:
         return 'failed'
     return 'starting'
+
+
+def _details(record, inst=None):
+    """The rental as the page shows it, from vast.ai's answer or, without one, from the record."""
+    inst = inst or {}
+    hourly, ends = inst.get('dph_total'), inst.get('end_date')
+    return {'id': record.get('id'), 'label': record.get('label'),
+            'gpu': inst.get('gpu_name') or record.get('gpu'),
+            'per_hour': round(float(hourly), 3) if isinstance(hourly, (int, float)) else record.get('per_hour'),
+            'where': inst.get('geolocation') or record.get('where') or '',
+            'rented_at': record.get('rented_at'),
+            'started_at': max(record.get('rented_at') or 0, record.get('started_at') or 0) or None,
+            'used': bool(record.get('ready_at')),
+            # The host sets this date. Past it the machine does not start again and vast.ai can delete it.
+            'ends_at': float(ends) if isinstance(ends, (int, float)) and ends > 0 else None}
+
+
+def last_known(data_dir):
+    """The page's view while vast.ai does not say how the machine is: the rental itself goes on."""
+    record = load(data_dir)
+    return {**_details(record), 'phase': 'unreachable', 'message': ''} if record else None
 
 
 def view(key, data_dir, *, probe=True):
@@ -139,16 +169,12 @@ def view(key, data_dir, *, probe=True):
             if pem and pem != record.get('pem'):
                 record['pem'] = pem
                 save(data_dir, record)
-        current = phase(inst, answers, since=max(record.get('rented_at') or 0, record.get('started_at') or 0) or None)
-        if current == 'ready' and not record.get('ready_at'):
+        if answers and not record.get('ready_at'):
             record['ready_at'] = time.time()
             save(data_dir, record)
-        hourly = inst.get('dph_total')
-        return {'id': record['id'], 'label': record.get('label'), 'phase': current,
-                'gpu': inst.get('gpu_name') or record.get('gpu'),
-                'per_hour': round(float(hourly), 3) if isinstance(hourly, (int, float)) else record.get('per_hour'),
-                'where': inst.get('geolocation') or record.get('where') or '',
-                'rented_at': record.get('rented_at'),
+        details = _details(record, inst)
+        current = phase(inst, answers, since=details['started_at'], used=details['used'])
+        return {**details, 'phase': current,
                 'ready_after': (round(record['ready_at'] - record['rented_at'])
                                 if record.get('ready_at') and record.get('rented_at') else None),
                 'message': str(inst.get('status_msg') or '')[:160] if current in ('starting', 'failed') else ''}

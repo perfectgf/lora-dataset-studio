@@ -93,10 +93,12 @@ def _refused(code):
 # ── the account ─────────────────────────────────────────────────────────────
 
 def account(key):
-    """{'connected': True, 'credit': dollars} or {'connected': False, 'reason': ...}."""
+    """{'connected': True, 'credit': dollars} or {'connected': False, 'reason': ...}, with
+    ``refused`` when only a new key can help."""
     code, data = call(key, 'GET', '/users/current/')
     if _refused(code):
-        return {'connected': False, 'reason': 'vast.ai refused this key. Create a new key and paste it again.'}
+        return {'connected': False, 'refused': True,
+                'reason': 'vast.ai refused this key. Create a new key and paste it again.'}
     if code != 200 or not isinstance(data, dict):
         return {'connected': False, 'reason': 'vast.ai did not answer. Try again in a moment.'}
     credit = data.get('credit')
@@ -131,12 +133,13 @@ def rank(offers, hours=PLAN_HOURS, gigabytes=PLAN_GB, disk_gb=DISK_GB):
         if (offer.get('cpu_ram') or 10 ** 9) < 30000:
             continue
         traffic = float(offer.get('inet_down_cost') or 0)
-        hourly = per_hour(offer, disk_gb)
+        hourly, ends = per_hour(offer, disk_gb), offer.get('end_date')
         kept.append({'id': offer.get('id'), 'machine_id': offer.get('machine_id'), 'gpu': offer['gpu_name'],
                      'per_hour': round(hourly, 3), 'disk_gb': disk_gb,
                      'traffic_per_gb': round(traffic, 4), 'download_mbps': round(offer.get('inet_down') or 0),
                      'reliability': round(float(offer.get('reliability2') or offer.get('reliability') or 0), 4),
                      'where': str(offer.get('geolocation') or ''),
+                     'ends_at': float(ends) if isinstance(ends, (int, float)) and ends > 0 else None,
                      'estimate': round(hourly * hours + traffic * gigabytes, 2)})
     kept.sort(key=lambda o: (o['estimate'], GPU_RANK[o['gpu']]))
     return kept
@@ -298,12 +301,22 @@ def instance(key, machine_id):
     raise VastError('vast.ai did not answer about your machine. Try again in a moment.')
 
 
+def intended(inst):
+    """What vast.ai was asked to make of the machine: running or stopped."""
+    return str(inst.get('intended_status') or inst.get('next_state') or '').lower()
+
+
 def set_state(key, machine_id, state):
     assert state in ('running', 'stopped')
     code, data = call(key, 'PUT', f'/instances/{int(machine_id)}/', {'state': state})
-    if code != 200 or not (isinstance(data, dict) and data.get('success') is not False):
-        raise VastError('vast.ai did not ' + ('start' if state == 'running' else 'stop') + ' the machine. '
-                        'Try again, or use the vast.ai console.')
+    if code == 200 and isinstance(data, dict) and data.get('success') is not False:
+        return
+    # A start can wait for a GPU rented to someone else: whatever this answer says, the machine's
+    # own intended state tells whether vast.ai took the request.
+    if state == 'running' and intended(instance(key, machine_id) or {}) == 'running':
+        return
+    raise VastError('vast.ai did not ' + ('start' if state == 'running' else 'stop') + ' the machine. '
+                    'Try again, or use the vast.ai console.')
 
 
 def destroy(key, machine_id):

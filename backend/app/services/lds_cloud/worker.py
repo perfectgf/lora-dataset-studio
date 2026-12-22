@@ -151,8 +151,14 @@ def connect(key, record, force=False):
     link = None
     if inst is not None and str(inst.get('actual_status') or '').lower() == 'running':
         answers, pem = vast.lds_answers(inst, record.get('pem'))
+        first = {}
         if pem and pem != record.get('pem'):
-            machine.note(folder(), record['id'], pem=pem)
+            first['pem'] = pem
+        if answers and not record.get('ready_at'):     # from now on, the person's work can be on it
+            first['ready_at'] = now
+        if first:
+            machine.note(folder(), record['id'], **first)
+            record.update(first)
         if answers:
             link = channel.Machine(inst, pem)
     with _cache_lock:
