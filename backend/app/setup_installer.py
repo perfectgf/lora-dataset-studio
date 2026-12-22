@@ -53,7 +53,7 @@ import requests
 from . import capabilities
 from . import config as cfg
 from .utils.redact import redact_tokens, redact_user_paths
-from .services import infer_env, install_usage, managed_python, plugin_tool_sources
+from .services import infer_env, install_usage, managed_python, plugin_tool_sources, tool_index
 from .usage_statistics import operation_ticket
 from .version import APP_VERSION
 
@@ -772,7 +772,7 @@ def _capability_python(action) -> str:
 
 
 def _manual_pip(python, args, *, index=plugin_tool_sources.PYPI):
-    cmd = f'{_quote(python)} -m pip install {args} --index-url {index} --isolated'
+    cmd = f'{_quote(python)} -m pip install {args} --index-url {tool_index.address(index)} --isolated'
     if 'transnetv2-pytorch' in args:
         cmd += ' --constraint ' + _quote(plugin_tool_sources.MODEL_CONSTRAINTS)
     return cmd
@@ -797,7 +797,7 @@ def manual_command(action) -> str:
         if callable(spec.get('run')):
             return f"(run from Setup: {spec.get('label') or action})"
         try:
-            command, _ = plugin_tool_sources.pip_install(_plugin_action_command(spec), {})
+            command, _ = plugin_tool_sources.pip_install(_plugin_action_command(spec), {}, write_index=False)
             return ' '.join(_quote(part) for part in [*command, '--isolated'])
         except Precondition as e:
             return f'({e})'

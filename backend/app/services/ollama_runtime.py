@@ -92,12 +92,14 @@ def _extract(archive, destination, filename, stage):
     else:
         # Older supported CPython versions need a decoder for the publisher's
         # Linux tar.zst. Keep it in this operation's private staging directory.
+        from . import tool_index
         from .managed_python import subprocess_env
         env = subprocess_env()
         decoder = stage / 'decoder'
         subprocess.run([sys.executable, '-I', '-m', 'pip', '--isolated', 'install',
                         '--disable-pip-version-check', '--no-input', '--no-deps',
-                        '--only-binary=:all:', '--index-url', TOOLS + 'pypi/simple/',
+                        '--only-binary=:all:', '--index-url',
+                        tool_index.address(TOOLS + 'pypi/simple/', write=True),
                         '--target', str(decoder), 'zstandard==0.25.0'], env=env, check=True,
                        capture_output=True)
         subprocess.run([sys.executable, '-I', str(Path(__file__).resolve()), str(decoder),

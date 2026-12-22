@@ -251,8 +251,8 @@ def prepared_version(recipe, destination):
 
 
 def _run(python, args):
-    args, env = plugin_tool_sources.pip_install(args, subprocess_env())
     try:
+        args, env = plugin_tool_sources.pip_install(args, subprocess_env())
         result = subprocess.run([str(python), '-I', *args], capture_output=True,
                                 text=True, timeout=processing_timeout(300), env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:

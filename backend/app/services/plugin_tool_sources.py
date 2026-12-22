@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import tool_index
+
 ROOT = 'https://lds.perfectgf.fr/models/tools'
 PYPI = ROOT + '/pypi/simple/'
 CPU = ROOT + '/pytorch/cpu/'
@@ -76,15 +78,20 @@ def is_installer_wheel(name, url, digest):
     return is_mirrored_wheel(url)
 
 
-def pip_install(command, environment):
-    """Keep local wheel installs offline and replace upstream indexes for network installs."""
+def pip_install(command, environment, *, write_index=True):
+    """Keep local wheel installs offline and replace upstream indexes for network installs.
+
+    Network installs read the index LDS writes from its own checksum list, so a file
+    changed on the download server is refused. `write_index=False` only words a command.
+    """
     if not any(command[i:i + 2] == ['-m', 'pip'] for i in range(len(command) - 1)) or 'install' not in command:
         return command, environment
     env = dict(environment if environment is not None else os.environ)
     for key in list(env):
         if key.upper() in {'PIP_EXTRA_INDEX_URL', 'PIP_FIND_LINKS', 'PIP_NO_INDEX', 'PIP_TRUSTED_HOST'}:
             del env[key]
-    env.update(PIP_CONFIG_FILE=os.devnull, PIP_INDEX_URL=PYPI, PIP_DISABLE_PIP_VERSION_CHECK='1')
+    env.update(PIP_CONFIG_FILE=os.devnull, PIP_INDEX_URL=tool_index.address(PYPI, write=write_index),
+               PIP_DISABLE_PIP_VERSION_CHECK='1')
     args = [PYPI if arg == 'https://pypi.org/simple' else
             CPU if arg == 'https://download.pytorch.org/whl/cpu' else arg for arg in command]
     if '--no-index' not in args:
@@ -92,4 +99,4 @@ def pip_install(command, environment):
             args += ['--index-url', PYPI]
         if MODEL_CONSTRAINTS not in args:
             args += ['--constraint', MODEL_CONSTRAINTS]
-    return args, env
+    return [tool_index.address(arg, write=write_index) for arg in args], env
