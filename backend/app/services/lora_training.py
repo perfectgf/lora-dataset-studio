@@ -6612,10 +6612,13 @@ def checkpoint_file_path(user_id, dataset_id, filename, base_model=_PERSISTED,
     return path if os.path.isfile(path) else None
 
 
-def import_checkpoint(user_id, dataset_id, filename, base_model=_PERSISTED, family=None,
-                      src_dir=None, version=None, variant=_PERSISTED,
-                      run_id=None, run_source=None, return_meta=False):
-    """Copy a selected checkpoint to its family's ComfyUI LoRA folder.
+def import_plan(user_id, dataset_id, filename, base_model=_PERSISTED, family=None,
+                src_dir=None, version=None, variant=_PERSISTED,
+                run_id=None, run_source=None):
+    """(source path, ComfyUI folder, file name) import_checkpoint gives a checkpoint.
+
+    Copies nothing: a full backup names a save that was never imported the way its
+    import would, so the app recognizes the file wherever it is restored.
 
     Require filename membership in the run checkpoint allowlist for traversal
     protection. Encode base and recipe in the destination name so same-trigger,
@@ -6656,7 +6659,6 @@ def import_checkpoint(user_id, dataset_id, filename, base_model=_PERSISTED, fami
     # Deploy into the selected family folder so the corresponding generation
     # menu discovers it without exposing incompatible LoRAs to Z-Image Studio.
     dest_dir = _lora_dest_dir(ds, family)
-    os.makedirs(dest_dir, exist_ok=True)
     tag = _dest_base_tag(ds, base_model, family, variant)
     # Dataset-version suffix (_v3): makes successive dataset states
     # distinguishable in the ComfyUI/Test Studio dropdowns AND prevents a
@@ -6714,8 +6716,19 @@ def import_checkpoint(user_id, dataset_id, filename, base_model=_PERSISTED, fami
     runtag = _run_tag(run_tag_source, run_tag_id)
     suffix = f'{tag}{runtag}' + (f'_v{int(version)}' if version else '')
     dest_name = f'{stem}{suffix}{ext}' if suffix else filename
+    return os.path.join(run_dir, filename), dest_dir, dest_name
+
+
+def import_checkpoint(user_id, dataset_id, filename, base_model=_PERSISTED, family=None,
+                      src_dir=None, version=None, variant=_PERSISTED,
+                      run_id=None, run_source=None, return_meta=False):
+    """Copy a selected checkpoint to its family's ComfyUI LoRA folder, under the
+    name import_plan gives it."""
+    src_path, dest_dir, dest_name = import_plan(
+        user_id, dataset_id, filename, base_model, family, src_dir=src_dir,
+        version=version, variant=variant, run_id=run_id, run_source=run_source)
+    os.makedirs(dest_dir, exist_ok=True)
     dest = os.path.join(dest_dir, dest_name)
-    src_path = os.path.join(run_dir, filename)
     # Last-resort anti-clobber: the run tag already keeps distinct runs apart, so
     # a same-name collision means DIFFERENT content is already there — a legacy
     # untagged import, or (theoretically) a run-id reuse. Never overwrite it in

@@ -106,6 +106,9 @@ _MAX_DATASET_ENTRIES = 5000
 _MAX_MASTER_ENTRIES = 50_000
 _NO_FIXED_LIMIT = sys.maxsize
 
+# While its dataset trains, a save this recent may still be being written.
+_SAVE_SETTLE_SECONDS = 30
+
 # Metadata is read into memory, unlike the large payloads which are streamed.  The
 # generous ceilings preserve v1/v2 backups while keeping a compressed config/runs
 # member from becoming an in-memory bomb before JSON validation.
@@ -434,39 +437,83 @@ def _training_runs_for(dataset_ids) -> list:
     return out
 
 
+def _unimported_last_saves(user_id, ds) -> list:
+    """[(family, path, import name)]: the last save of each local training run that has
+    none in ComfyUI. On a rented machine that file exists nowhere else."""
+    from ..models import TrainingRunRecord
+    from . import lora_training as lt
+    output = cfg.aitoolkit_path('output')
+    if output is None or not output.is_dir():
+        return []                          # nothing was ever trained here
+    training = lt._local_training_active_for(ds.id)
+    imported = {}
+    saves = []
+    for run in (TrainingRunRecord.query
+                .filter(TrainingRunRecord.dataset_id == ds.id,
+                        TrainingRunRecord.source != 'cloud')
+                .order_by(TrainingRunRecord.id.asc()).all()):
+        if run.family not in imported:
+            imported[run.family] = {
+                lt.parse_deployed_run(item['filename'])
+                for item in lt.list_imported_checkpoints(user_id, ds.id, family=run.family)}
+        if ('local', run.id) in imported[run.family]:
+            continue                       # the user chose which save to keep
+        base = run.base_model or ''
+        own = [item['filename'] for item in lt.list_checkpoints(
+                   user_id, ds.id, base, run.family, run.variant)
+               if item.get('record_id') == run.id]
+        for filename in reversed(own):
+            path, _folder, name = lt.import_plan(
+                user_id, ds.id, filename, base, run.family, variant=run.variant)
+            if training and time.time() - os.path.getmtime(path) < _SAVE_SETTLE_SECONDS:
+                continue                   # the one before it is complete
+            saves.append((run.family, path, name))
+            break
+    return saves
+
+
 def _add_dataset_loras(master, user_id, ds, families, seen, omissions) -> list:
     """Add this dataset's deployed LoRA .safetensors (across the families it was
-    trained in) to the master under loras/<source_id>/<family>/<name>. Returns a
-    list of manifest entries; a family with an unconfigured ComfyUI or no deployed
-    file simply contributes nothing (never fatal)."""
+    trained in) to the master under loras/<source_id>/<family>/<name>. A rented
+    machine adds the last save of each run that was never imported into ComfyUI.
+    Returns a list of manifest entries; a family with an unconfigured ComfyUI or no
+    deployed file simply contributes nothing (never fatal)."""
+    from .. import capabilities
     from . import lora_training as lt
-    added = []
+    files = []
     for fam in sorted(set(families or [])):
         try:
-            paths = lt.deployed_lora_paths(user_id, ds.id, family=fam)
+            files += [(fam, path, os.path.basename(path))
+                      for path in lt.deployed_lora_paths(user_id, ds.id, family=fam)]
         except Exception:
             logger.exception('full backup: listing LoRA for dataset #%s (%s) failed',
                              ds.id, fam)
             omissions.add('loras')
-            paths = []
-        for src in paths:
-            name = os.path.basename(src)
-            if not _LORA_NAME_RE.fullmatch(name):
-                omissions.add('loras')
-                continue
-            entry = f'{_LORAS_PREFIX}{ds.id}/{fam}/{name}'
-            if entry in seen:
-                continue
-            seen.add(entry)
-            try:
-                size = os.path.getsize(src)
-                master.write(src, entry, compress_type=zipfile.ZIP_STORED)
-            except OSError:
-                logger.exception('full backup: LoRA %r unreadable, skipped', src)
-                omissions.add('loras')
-                continue
-            added.append({'source_id': ds.id, 'family': fam,
-                          'name': name, 'entry': entry, 'bytes': size})
+    if capabilities.cloud_machine():
+        try:
+            files += _unimported_last_saves(user_id, ds)
+        except Exception:
+            logger.exception('full backup: listing the training saves of dataset #%s failed',
+                             ds.id)
+            omissions.add('loras')
+    added = []
+    for fam, src, name in files:
+        if not _LORA_NAME_RE.fullmatch(name):
+            omissions.add('loras')
+            continue
+        entry = f'{_LORAS_PREFIX}{ds.id}/{fam}/{name}'
+        if entry in seen:
+            continue
+        seen.add(entry)
+        try:
+            size = os.path.getsize(src)
+            master.write(src, entry, compress_type=zipfile.ZIP_STORED)
+        except OSError:
+            logger.exception('full backup: LoRA %r unreadable, skipped', src)
+            omissions.add('loras')
+            continue
+        added.append({'source_id': ds.id, 'family': fam,
+                      'name': name, 'entry': entry, 'bytes': size})
     return added
 
 

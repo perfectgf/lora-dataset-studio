@@ -127,10 +127,28 @@ def snapshot(registry=None):
             'models': sorted(data['models'].values(), key=lambda m: str(m.get('key')))}
 
 
+def _weights_stats(root):
+    """[(relative path, size, mtime)] of every .safetensors below a folder."""
+    stats = []
+    if not root or not os.path.isdir(root):
+        return stats
+    for current, _dirs, files in os.walk(root):
+        for name in sorted(files):
+            if name.endswith('.safetensors'):
+                path = os.path.join(current, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                stats.append((os.path.relpath(path, root), st.st_size, st.st_mtime_ns))
+    return stats
+
+
 def backup_fingerprint():
     """Changes when the work a full backup carries may have changed: the database (WAL mode, so
-    its -wal file too), the settings and the LoRA folders. The computer skips a periodic backup,
-    or the one before Destroy, while this stays the same as at its last saved backup."""
+    its -wal file too), the settings, the LoRA folders and the saves of the training runs. The
+    computer skips a periodic backup, or the one before Destroy, while this stays the same as at
+    its last saved backup."""
     stats = []
     data = cfg.data_dir()
     for path in (data / 'studio.db', data / 'studio.db-wal', cfg._config_path()):
@@ -144,13 +162,5 @@ def backup_fingerprint():
         root = comfy_model_paths.write_root('loras')
     except Exception:
         root = None
-    if root and os.path.isdir(root):
-        for current, _dirs, files in os.walk(root):
-            for name in sorted(files):
-                if name.endswith('.safetensors'):
-                    try:
-                        st = os.stat(os.path.join(current, name))
-                    except OSError:
-                        continue
-                    stats.append((os.path.relpath(os.path.join(current, name), root), st.st_size, st.st_mtime_ns))
+    stats += _weights_stats(root) + _weights_stats(cfg.aitoolkit_path('output'))
     return hashlib.sha256(json.dumps(stats, sort_keys=True).encode('utf-8')).hexdigest()[:24]
