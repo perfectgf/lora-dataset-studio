@@ -1,6 +1,8 @@
 """Local consent API; inherits LDS access-token and CSRF guards."""
 from flask import Blueprint, jsonify, request
 
+from .. import capabilities
+from ..services import readiness_usage
 from ..usage_statistics import current, FEATURES, POLICY_VERSION
 
 bp = Blueprint('usage_statistics', __name__, url_prefix='/api/usage-statistics')
@@ -20,11 +22,17 @@ def choose():
             or body['policy_version'] != POLICY_VERSION):
         return jsonify({'error': 'Choose whether to share the current usage statistics policy.'}), 400
     try:
-        return jsonify(current().set_enabled(body['enabled']))
+        state = current().set_enabled(body['enabled'])
     except ValueError:
         return jsonify({'error': 'Usage statistics are not available in this build.'}), 409
     except OSError:
         return jsonify({'error': 'Could not save your choice. Check that the LDS data folder is writable.'}), 503
+    # Nothing read before this choice was kept, and a first launch asks for it after the page
+    # loaded: without the answer that page still shows, it never says where Setup stopped.
+    shown = capabilities.last_answer() if state['enabled'] else None
+    if shown:
+        readiness_usage.capabilities_seen(shown)
+    return jsonify(state)
 
 
 @bp.post('/activity')

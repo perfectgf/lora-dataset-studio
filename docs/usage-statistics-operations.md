@@ -202,7 +202,9 @@ These are states, not failures: `ready`, `blocked` with a cause, or `skipped` wh
 person chose to continue without the tool. They are read off answers LDS already gave to
 a page (`backend/app/services/readiness_usage.py`), without any extra check, and
 reported once per UTC day and outcome, only once that page has seen a real interaction
-that day. They are kept in memory until then, never in the outbox.
+that day. They are kept in memory until then, never in the outbox. Nothing read before the
+person agrees is kept: agreeing reads the answer the open page shows once more, so that a
+first launch, which asks after its page loaded, reports them too.
 
 | Feature and action | From | Causes |
 |---|---|---|

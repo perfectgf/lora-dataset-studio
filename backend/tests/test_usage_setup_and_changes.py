@@ -16,7 +16,7 @@ from app.plugins.restart import RestartBlocked
 from app.plugins.store.client import NoCompatibleVersions, StoreError
 from app.services import readiness_usage, updater
 from app.services.install_usage import error_cause, log_cause
-from app.usage_statistics import UsageStatistics, operation_ticket
+from app.usage_statistics import POLICY_VERSION, UsageStatistics, operation_ticket
 
 TOKEN = 'phc_' + 'test' * 12
 
@@ -173,6 +173,26 @@ def test_setup_steps_are_reported_only_on_a_day_setup_is_used(observed, monkeypa
         ('setup', 'step_vision', 'blocked', 'vision_model_missing'),
         ('setup', 'step_quality', 'blocked', 'quality_tools_missing'),
         ('setup', 'step_trainer', 'blocked', 'training_toolkit_missing')]
+
+
+def test_a_first_launch_reports_what_its_page_showed_before_the_person_agreed(observed, monkeypatch):
+    app, service = observed
+    service.set_enabled(False)
+    monkeypatch.setattr('app.capabilities._probe_uncached', lambda: dict(CAPS))
+    monkeypatch.setattr('app.capabilities._cache', None)
+    client = app.test_client()
+    client.get('/api/capabilities')                     # The page loads, then asks.
+    assert not service._observed                        # Nothing is set aside before the answer.
+
+    def choose(enabled):
+        assert client.put('/api/usage-statistics', json={
+            'enabled': enabled, 'policy_version': POLICY_VERSION}).status_code == 200
+        service.activity('setup')
+        return outcomes(service, 'action', 'result')
+
+    assert choose(False) == []
+    assert choose(True) == [(step, 'blocked') for step in (
+        'step_images', 'step_comfyui', 'step_vision', 'step_quality', 'step_trainer')]
 
 
 @pytest.mark.parametrize('step,change,expected', [

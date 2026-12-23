@@ -2592,6 +2592,12 @@ def probe(force=False) -> dict:
         return copy.deepcopy(caps)
 
 
+def last_answer():
+    """What the open page was last told, whatever its age. Never probes; None before the first."""
+    with _cache_lock:
+        return copy.deepcopy(_cache)
+
+
 def _probe_uncached():
     from .services import vision_llm as _vision_llm
     _llm_provider = _vision_llm.provider()
