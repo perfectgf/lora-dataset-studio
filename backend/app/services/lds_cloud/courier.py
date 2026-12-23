@@ -11,6 +11,7 @@ import logging
 import os
 import time
 import urllib.parse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from . import channel, frames, vault, workset
 
@@ -23,7 +24,7 @@ TRIES = 8                     # in a row, without one more byte in between
 PAUSE = 10
 LISTING_MAX = 512 * 1024 * 1024
 GREW_MAX = 4 * 10 ** 9        # files grow while they are read (a log, a save being written), not without end
-BATCH = 48 * 1024 * 1024      # one request, below the 64 MB LDS accepts
+BATCH = channel.PIECE         # one request
 _ORDER = {'loras': 0, 'output': 1, 'data': 2}
 
 
@@ -273,8 +274,9 @@ class Return:
     # sending
 
     def _batch(self, numbers):
-        """(the parts of one request, the raw bytes it carries, the numbers it completes)."""
-        parts, carried, complete = [], 0, []
+        """One request: its ``parts``, the raw bytes it carries, the files it completes, and the piece it
+        carries of a larger one, as (number, the bytes of it sent by then)."""
+        parts, carried, complete, piece = [], 0, [], None
         for number in numbers:
             if carried >= BATCH:
                 break
@@ -300,53 +302,82 @@ class Return:
             if sent >= item['size']:
                 complete.append(number)
             else:
-                self.parts[number] = sent
-        parts.append(frames.END)
-        return parts, carried, complete
+                piece = (number, sent)
+        return {'parts': [*parts, frames.END], 'carried': carried, 'complete': complete, 'piece': piece, 'sent': 0}
 
     def _done_bytes(self, until):
         return sum(item['size'] for n, item in enumerate(self.files[:until]) if n not in self.left) \
             + sum(size for n, size in self.parts.items() if n in self.left and n < until)
 
+    def _missing(self, until, running=()):
+        """The files below ``until`` that no request carries yet."""
+        carried = {n for request in running for n in (*request['complete'], *(request['piece'] or ())[:1])}
+        return sorted(n for n in self.left - self.lost - carried if n < until)
+
+    def _post(self, link, request):
+        wire = sum(map(len, request['parts']))
+
+        def progress(sent):
+            request['sent'] = request['carried'] * sent // wire
+        return link.send(API + 'put', request['parts'], progress=progress)
+
+    def _together(self, pool, link, until, total):
+        """Send, several requests at once, until nothing is left or one of them goes wrong: the others then
+        end first. Returns (how many the machine took, {the files it refused: why}, what went wrong)."""
+        running, taken, refused, wrong = {}, 0, {}, None
+        while True:
+            while not wrong and not refused and len(running) < channel.SENDERS:
+                numbers = self._missing(until, running.values())
+                if not numbers:
+                    break
+                request = self._batch(numbers)
+                if request['complete'] or request['piece']:
+                    running[pool.submit(self._post, link, request)] = request
+            if not running:
+                return taken, refused, wrong
+            for future in wait(running, timeout=1, return_when=FIRST_COMPLETED).done:
+                request = running.pop(future)
+                try:
+                    status, data = future.result()
+                except channel.ChannelError as exc:
+                    wrong = wrong or exc
+                    continue
+                if status != 200 or not isinstance(data, dict) or not data.get('ok'):
+                    wrong = Failed(_said(data, 'The machine did not take your saved files.'))
+                    continue
+                taken += 1
+                refused.update({item.get('n'): item.get('why') for item in data.get('refused') or [] if isinstance(item, dict)})
+                for number in request['complete']:
+                    self.parts.pop(number, None)
+                    if number not in refused:
+                        self.left.discard(number)
+                if request['piece']:
+                    self.parts.update([request['piece']])
+            self.progress(self._done_bytes(until) + sum(request['sent'] for request in running.values()), total)
+
     def _send(self, link, until, reconnect):
         """Send the files below ``until`` that the machine misses."""
         total = sum(item['size'] for item in self.files[:until])
         missed, damaged = 0, {}
-        while True:
-            self.left -= self.lost
-            numbers = sorted(n for n in self.left if n < until)
-            if not numbers:
-                self.progress(total, total)
-                return
-            before = self._done_bytes(until)
-            parts, carried, complete = self._batch(numbers)
-            wire = sum(map(len, parts))
-            try:
-                status, data = link.send(API + 'put', parts,
-                                         progress=lambda sent: self.progress(before + carried * sent // wire, total))
-            except channel.ChannelError:
-                missed += 1
-                if missed > TRIES:
-                    raise
-                time.sleep(PAUSE if missed > 1 else POLL)
-                link = reconnect() or link
-                self._again(link)
-                continue
-            if status != 200 or not isinstance(data, dict) or not data.get('ok'):
-                raise Failed(_said(data, 'The machine did not take your saved files.'))
-            missed = 0
-            refused = {item.get('n'): item.get('why') for item in data.get('refused') or [] if isinstance(item, dict)}
-            for number in complete:
-                self.parts.pop(number, None)
-                if number not in refused:
-                    self.left.discard(number)
-            for number, why in refused.items():
-                damaged[number] = damaged.get(number, 0) + (why == 'damaged')
-                if damaged[number] > 1:           # twice: it is this computer's copy that is
-                    log.warning('LDS Cloud: a saved file is damaged on this computer')
-                    self.lost.add(number)
-            if refused:
-                self._again(link)
+        with ThreadPoolExecutor(channel.SENDERS, thread_name_prefix='lds-cloud-send') as pool:
+            while self._missing(until):
+                self.left -= self.lost
+                self.progress(self._done_bytes(until), total)
+                taken, refused, wrong = self._together(pool, link, until, total)
+                missed = (0 if taken else missed) + 1 if wrong else 0
+                if wrong and (missed > TRIES or not isinstance(wrong, channel.ChannelError)):
+                    raise wrong
+                if wrong:
+                    time.sleep(PAUSE if missed > 1 else POLL)
+                    link = reconnect() or link
+                for number, why in refused.items():
+                    damaged[number] = damaged.get(number, 0) + (why == 'damaged')
+                    if damaged[number] > 1:       # twice: it is this computer's copy that is
+                        log.warning('LDS Cloud: a saved file is damaged on this computer')
+                        self.lost.add(number)
+                if refused or wrong:
+                    self._again(link)
+        self.progress(total, total)
 
     def _again(self, link):
         try:

@@ -6,16 +6,19 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 import time
+from unittest import mock
 
 import pytest
 from PIL import Image
 
+from app import capabilities
 from app import config as cfg
 from app.config import LOCAL_USER
 from app.models import FaceDataset, FaceDatasetImage, LoraTestImage, TrainingRunRecord
 from app.services import face_dataset_service as svc
-from app.services.lds_cloud import channel, exchange, machine, profile, vault, worker, workset
+from app.services.lds_cloud import channel, exchange, journal, machine, pieces, profile, vault, worker, workset
 
 RECORD = {'id': '7', 'label': 'ldscloud-7', 'rented_at': 1, 'prepare': True, 'prepared': True}
 
@@ -175,30 +178,56 @@ def test_the_saved_files_open_in_folders_a_person_can_read(studio, tmp_path, mon
 
 
 class Link:
-    """The machine as this LDS itself: what it imports lands beside the originals."""
+    """The machine as this LDS itself: what it imports lands beside the originals. An ``old`` one takes whole
+    archives only."""
 
-    def __init__(self, client):
-        self.client, self.lose, self.status, self.uploads = client, False, None, 0
+    def __init__(self, client, old=False):
+        self.client, self.old, self.lose, self.status, self.uploads = client, old, False, None, 0
+        self.pieces, self.cut, self.turn = [], 0, threading.Lock()
 
     def get_json(self, path, timeout=None):
         return 200, self.client.get(path).get_json()
 
-    def upload(self, path, field, file_path, progress=None, timeout=300):
-        self.uploads += 1
+    def _there(self, path, **body):
+        with self.turn, mock.patch.object(capabilities, 'cloud_machine', lambda: not self.old):
+            answer = self.client.post(path, **body)
+        return answer.status_code, answer.get_json(silent=True)
+
+    def send(self, path, parts, progress=None, timeout=300):
         if self.status:
             return self.status, {'error': 'The disk of the machine is full.'}
+        data = b''.join(parts)
+        self.pieces.append(len(data))
+        if data and self.cut:
+            self.cut -= 1
+            raise channel.ChannelError('cut')
+        if progress:
+            progress(len(data))
+        return self._there(path, data=data, content_type='application/octet-stream')
+
+    def post_json(self, path, body=None, timeout=None):
+        return self._import(path, json=body)
+
+    def upload(self, path, field, file_path, progress=None, timeout=300):
         with open(file_path, 'rb') as file:
-            answer = self.client.post(path, data={field: (file, 'x.zip')})
-        progress(1, 1)
+            return self._import(path, data={field: (file, 'x.zip')})
+
+    def _import(self, path, **body):
+        self.uploads += 1
+        answer = self._there(path, **body)
         if self.lose:
             self.lose = False
             raise channel.ChannelError('cut')
-        return answer.status_code, answer.get_json()
+        return answer
 
 
-def test_the_datasets_the_person_picks_go_to_the_machine_once(studio, client, monkeypatch):
-    link = Link(client)
+@pytest.mark.parametrize('old', [False, True])
+def test_the_datasets_the_person_picks_go_to_the_machine_once(studio, client, monkeypatch, old):
+    link = Link(client, old)
     monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: link)
+    monkeypatch.setattr(channel, 'PIECE', 150)
+    monkeypatch.setattr(pieces, 'PAUSE', 0)
+    link.cut = 3                                           # pieces lost on the way go again alone
     ds = _dataset()
     listed = client.get('/api/lds-cloud/work/datasets').get_json()['datasets']
     assert listed == [{'id': ds.id, 'name': 'Alice', 'images': 2, 'bytes': 2 * len(_picture()), 'sent_at': None}]
@@ -211,6 +240,7 @@ def test_the_datasets_the_person_picks_go_to_the_machine_once(studio, client, mo
     assert worker.status('7')['datasets']['state'] == 'paused' and exchange.waiting() == [{'id': ds.id, 'name': 'Alice', 'error': ''}]
     exchange.send_waiting('k', RECORD)
     assert (link.uploads, FaceDataset.query.count(), exchange.waiting()) == (1, 2, [])
+    assert max(link.pieces) == (0 if old else 150) and not list((journal.folder() / 'pieces').glob('*'))
     copy = FaceDataset.query.filter(FaceDataset.id != ds.id).one()
     assert copy.name == 'Alice' and FaceDatasetImage.query.filter_by(dataset_id=copy.id).count() == 2
     sent = {item['id']: item['sent_at'] for item in client.get('/api/lds-cloud/work/datasets').get_json()['datasets']}
@@ -218,8 +248,17 @@ def test_the_datasets_the_person_picks_go_to_the_machine_once(studio, client, mo
     assert not list((worker.folder() / exchange.WORKING).iterdir())
 
 
+def test_a_file_damaged_on_its_way_is_not_used(studio, client):
+    link = Link(client)
+    pieces.put('0123456789abcdef', 0, b'half of a file')
+    status, answer = link.post_json('/api/cloud-machine/dataset', {'name': '0123456789abcdef', 'sha256': '0' * 64})
+    assert status == 400 and 'damaged' in answer['error'] and not list((journal.folder() / 'pieces').iterdir())
+    assert link.post_json('/api/cloud-machine/dataset', {'name': '../../studio.db', 'sha256': ''})[0] == 400
+
+
 def test_a_dataset_the_machine_refuses_waits_with_the_reason(studio, client, monkeypatch):
     link = Link(client)
+    monkeypatch.setattr(pieces, 'PAUSE', 0)
     monkeypatch.setattr(worker, 'connect', lambda *args, **kwargs: link)
     first, second = _dataset(), _dataset('Bob', pictures=('local_dsimport_cccccccc.png',))
     exchange.choose([first.id, second.id])
@@ -239,7 +278,6 @@ def test_a_dataset_the_machine_refuses_waits_with_the_reason(studio, client, mon
 
 
 def test_the_backup_of_a_machine_with_an_older_lds_gives_its_datasets_back(studio, tmp_path, monkeypatch):
-    from app import capabilities
     from app.services import full_backup
     ds, other = _worked(studio), _dataset('Bob', pictures=('local_dsimport_cccccccc.png',))
     folder = worker.folder() / profile.BACKUPS

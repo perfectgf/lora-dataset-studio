@@ -247,6 +247,27 @@ def test_a_cut_line_is_taken_up_where_it_stopped(rentals, monkeypatch):
     assert (two.data / 'datasets/1/big.png').read_bytes() == big
 
 
+def test_the_work_goes_back_through_several_requests_at_once(rentals, monkeypatch):
+    rent, save = rentals
+    kept, two = save(_worked(rent)), rent('two')
+    monkeypatch.setattr(courier, 'BATCH', 20_000)                        # the base takes more than one request
+    both, calls, real = threading.Barrier(2, timeout=10), [], two.send
+
+    def send(path, parts, **kwargs):
+        if path.endswith('/put'):
+            calls.append(path)
+            if len(calls) <= 2:
+                both.wait()                                              # never one after the other
+            if len(calls) == 4:
+                two.cut = 3                                              # and one of them is lost on the way
+        return real(path, parts, **kwargs)
+    monkeypatch.setattr(two, 'send', send)
+    back = _send_back(two, kept)
+    back.send_rest(two, lambda: two)
+    with two.inside():
+        assert incoming.report()['missing'] == [] and not back.lost and len(calls) > 4
+
+
 def test_a_machine_with_work_on_it_keeps_it(rentals, app):
     from app.extensions import db
     from app.models import FaceDataset

@@ -18,6 +18,10 @@ import urllib.parse
 from . import vast
 
 CHUNK = 1024 * 1024
+# To a machine far away, many connections crawl at 0.3 MB/s for their first megabytes while others run at 3 MB/s. What
+# goes there is cut in pieces, each on a connection of its own, several at once (measured: 3 to 4 times faster than one).
+PIECE = 16 * 1024 * 1024      # below the 64 MB LDS accepts in a request
+SENDERS = 6
 
 
 class ChannelError(Exception):

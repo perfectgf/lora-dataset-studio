@@ -23,9 +23,10 @@ import os
 from flask import Blueprint, Response, abort, current_app, jsonify, request
 
 from .. import capabilities
+from .. import config as cfg
 from ..services import civitai_link, comfyui_restart, hf_link
 from ..services import full_backup as fb
-from ..services.lds_cloud import frames, hf, incoming, journal, models, outgoing, settings, work
+from ..services.lds_cloud import frames, hf, incoming, journal, models, outgoing, pieces, settings, work
 
 bp = Blueprint('cloud_machine', __name__, url_prefix='/api/cloud-machine')
 
@@ -226,6 +227,31 @@ def commit_work():
     response = jsonify({'ok': True, 'state': 'restarting'})
     response.call_on_close(gate.finished.wait)     # the thread that holds the locks lives until the exit
     return response
+
+
+@bp.post('/pieces')
+def take_piece():
+    """A piece of a file the computer sends over several connections (lds_cloud.pieces)."""
+    try:
+        pieces.put(request.args.get('name'), *_numbers('at'), request.get_data())
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    except OSError as exc:
+        return jsonify({'ok': False, 'error': 'This machine could not write the file'
+                        + (': its disk is full.' if exc.errno == 28 else '.')}), 507
+    return jsonify({'ok': True})
+
+
+@bp.post('/dataset')
+def take_dataset():
+    """A dataset of the computer, whose archive came in pieces."""
+    from ..services import face_dataset_service as svc
+    data = _body()
+    try:
+        with pieces.whole(data.get('name'), data.get('sha256')) as archive:
+            return jsonify({'ok': True, 'id': svc.import_backup_zip(cfg.LOCAL_USER, archive).id})
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
 
 
 @bp.post('/comfyui-hold')

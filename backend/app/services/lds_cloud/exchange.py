@@ -26,7 +26,7 @@ from pathlib import Path
 from ... import config as cfg
 from ...config import LOCAL_USER
 from ..dataset_storage import dataset_path
-from . import channel, profile, vault, worker, workset
+from . import channel, pieces, profile, vault, worker, workset
 
 log = logging.getLogger(__name__)
 
@@ -194,8 +194,13 @@ def _send(link, record, entry):
         with open(archive, 'wb') as out:
             svc.write_backup_zip(LOCAL_USER, ds.id, out)
         _note(ds.id, machine=record['id'], after=max((item['id'] for item in there), default=0))
-        status, data = link.upload('/api/dataset/backup/import', 'file', str(archive), timeout=1800,
-                                   progress=lambda done, total: worker._set('datasets', done=done, total=total))
+        def progress(done, total):
+            worker._set('datasets', done=done, total=total)
+        there = pieces.send(link, archive, progress)
+        if there:
+            status, data = link.post_json('/api/cloud-machine/dataset', there, timeout=1800)
+        else:                                  # an older LDS there
+            status, data = link.upload('/api/dataset/backup/import', 'file', str(archive), timeout=1800, progress=progress)
     finally:
         archive.unlink(missing_ok=True)
     if status in (502, 503, 504):               # LDS restarts there, or its proxy waits for it
