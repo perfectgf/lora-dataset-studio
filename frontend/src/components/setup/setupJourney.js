@@ -22,7 +22,7 @@ export const IMAGE_PLACES = [
 export const CLOUD_PATH = '/lds-cloud'
 export const RUN_PLACES = [
   { id: 'here', title: 'On this computer', icon: 'computer',
-    description: 'Uses this computer’s NVIDIA GPU. Setup installs ComfyUI and the models here.' },
+    description: 'Prepare datasets here and choose which local tools to install.' },
   { id: 'cloud', title: 'In the cloud', icon: 'cloud',
     description: 'No GPU needed. LDS rents one on vast.ai (about $0.50 per hour) and installs itself there. Nothing heavy is installed on this computer.' },
 ]

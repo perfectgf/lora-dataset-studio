@@ -168,8 +168,8 @@ The training failure panel now recognises this case and says so.
 ## The Setup wizard
 
 On first launch, Setup first asks **Where will LDS run?** **On this computer**
-uses this computer's NVIDIA GPU: Setup installs ComfyUI and the models here, and
-continues with the goals below. **In the cloud** opens **LDS Cloud**, described
+continues with the goals below: you choose which local tools to install. To generate
+images locally, install ComfyUI first, then give Setup its folder. **In the cloud** opens **LDS Cloud**, described
 in the next section.
 
 On this computer, **Open LDS** opens the dataset workspace. You can create a
