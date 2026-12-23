@@ -81,8 +81,8 @@ Anyone who controls the machine, its host included, can read the keys copied the
 | | What it does |
 |---|---|
 | **Add to this LDS** | Adds the dataset to the LDS of this computer with its training runs, their LoRAs and its Test Studio pictures, always as a new dataset. When you already have it here, the page says so and the button reads **Add a copy** |
-| **Add to ComfyUI** | Copies one LoRA into the ComfyUI of this computer, in the same subfolder. A LoRA of yours with the same name stays as it is |
-| **Download** | Saves one LoRA as a file. A training you never put in ComfyUI is listed too, by its last save |
+| **Add to ComfyUI** | Copies one LoRA into the ComfyUI of this computer, in the same subfolder. A training you never put in ComfyUI there is listed too, by its last save: it goes to the folder of its model. A LoRA of yours with the same name stays as it is |
+| **Download** | Saves one LoRA as a file |
 | **Open the saved files** | Opens a folder with every saved file: datasets by name, LoRAs, training saves, image banks, videos. They are read-only: copy the ones you want to change |
 
 ## Access and security
@@ -99,6 +99,7 @@ Anyone who controls the machine, its host included, can read the keys copied the
 - Your work lives on the rented machine. LDS saves it on your computer every half hour, before **Destroy** and with **Save and stop**, only while LDS runs on your computer; do not count on a stopped machine as storage.
 - One machine per installation: destroy it before renting another.
 - One studio per machine: do not start a second one on the same disk.
+- Hugging Face limits the downloads of one address, and a rented machine shares its own with other people. When it refuses a Setup model there, LDS gets the download link through your computer, or waits a few minutes and asks again. With your Hugging Face token in **Settings → API keys**, the limit is the one of your account.
 - Offers change quickly: a machine can be taken, or change price, between the list and **Rent now**. LDS finds the same machine again or takes the next one like it, up to 5 % above the price you saw, and otherwise asks you to choose again.
 - A host's network decides how long the first model downloads take; the measured machine took 101 s for 18.6 GB.
 - The machine's own LDS does not offer LDS Cloud: its Setup does not ask where LDS runs, and its side menu has no LDS Cloud entry.
