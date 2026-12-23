@@ -223,6 +223,23 @@ def test_preexisting_broken_environment_is_refused_before_mutation(sandbox):
     assert sandbox.gets == [] and pip_installs(sandbox) == []
 
 
+def test_a_portable_without_its_gallery_media_accepts_python_packages_and_nothing_else_is_excused(monkeypatch):
+    # What pip check answers on the official ComfyUI 0.48.0 portable, before any node pack.
+    answer = SimpleNamespace(stderr='', returncode=1, stdout='\r\n'.join(
+        f'comfyui-workflow-templates 0.11.130 requires comfyui-workflow-templates-media-{kind}, which is not installed.'
+        for kind in ('assets-01', 'image', 'other', 'video')) + '\r\n')
+    monkeypatch.setattr(nodes.subprocess, 'run', lambda *_a, **_k: answer)
+    recipe = SimpleNamespace(requirements=('example-helper==1.2.3',), wheels=())
+    nodes._check_pack_dependencies(recipe, 'python')
+    for other in ('matplotlib 3.11.2 requires numpy, which is not installed.',
+                  'comfyui-workflow-templates 0.11.130 has requirement comfyui-workflow-templates-core==0.3.420, '
+                  'but you have comfyui-workflow-templates-core 0.3.402.'):
+        answer.stdout += other
+        with pytest.raises(nodes.NodeInstallError):
+            nodes._check_pack_dependencies(recipe, 'python')
+        answer.stdout = answer.stdout.removesuffix(other)
+
+
 def test_missing_wheels_use_constraints_dry_run_hashes_and_comfy_python_only(sandbox):
     result = prepare(sandbox, recipe=replace(sandbox.recipe, requirements=('example-helper==1.2.3',)))
     assert result['packages_to_add'] == [{'name': 'example-helper', 'version': '1.2.3'}]

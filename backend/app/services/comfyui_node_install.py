@@ -250,6 +250,19 @@ def prepared_version(recipe, destination):
     return None
 
 
+# The official Windows portables omit the pictures and videos of ComfyUI's workflow gallery,
+# which its templates package still lists. No node uses them, so only their absence is
+# harmless. A version conflict or any other failed check still stops an install.
+_GALLERY_MEDIA = re.compile(r'comfyui-workflow-templates \S+ requires '
+                            r'comfyui-workflow-templates-media-[a-z0-9-]+, which is not installed\.')
+
+
+def _only_gallery_media_missing(result):
+    problems = result.stdout.strip().splitlines()
+    return (result.returncode == 1 and not result.stderr.strip() and bool(problems)
+            and all(_GALLERY_MEDIA.fullmatch(line.strip()) for line in problems))
+
+
 def _run(python, args):
     try:
         args, env = plugin_tool_sources.pip_install(args, subprocess_env())
@@ -259,7 +272,7 @@ def _run(python, args):
         raise NodeInstallError('The ComfyUI Python operation could not finish. Its installation was not marked prepared.') from exc
     # Child output can contain credentials, repository URLs or personal paths.
     # Do not relay it through an API/log. The caller receives a fixed diagnosis.
-    if result.returncode:
+    if result.returncode and not _only_gallery_media_missing(result):
         raise NodeInstallError('The ComfyUI Python dependency check or installation failed. No node was marked prepared.')
     return result.stdout
 

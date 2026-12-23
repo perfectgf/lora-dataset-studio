@@ -84,6 +84,14 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-23-zzzz-node-packs-official-portable', date: '2026-12-23',
+    title: 'Detail Daemon installs in one click on the official ComfyUI portable',
+    blurb: 'The Install button for Detail Daemon, and for any node pack that brings a Python package, used to stop on the '
+      + 'official ComfyUI Windows portable, even a freshly unpacked one. That portable leaves out the pictures and videos of '
+      + 'its workflow gallery, and LDS took them for a broken installation. LDS now ignores only that: packages that really '
+      + 'do not fit together still stop the install. Restart ComfyUI afterwards to load the nodes.',
+  },
+  {
     id: '2026-12-23-zzz-live-removed', date: '2026-12-23',
     title: 'The Live plugin is no longer part of LDS',
     blurb: 'Live channels stop with this update, and the plugin has left the Store. Your datasets, videos and other plugins do not change, and the video models it used stay in your ComfyUI folder.',
