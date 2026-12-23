@@ -14,13 +14,12 @@ import fs from 'node:fs';
 import { registerDescriptor, resetRegistry, setEnabled, contributions } from '../plugins/registry.js';
 import apiEngines from '../../../bundled/api_engines/frontend/index.js';
 import video from '../../../bundled/video/frontend/index.js';
-import live from '../../../bundled/live/frontend/index.js';
 import camera from '../../../bundled/camera_angles/frontend/index.js';
 import scrape from '../../../bundled/scrape/frontend/index.js';
 
 // Main-era product cases exercise the real, explicitly active public products.
 // The core-only case below verifies that absent products stay absent.
-const products = [apiEngines, video, live, camera, scrape];
+const products = [apiEngines, video, camera, scrape];
 test.beforeEach(() => {
   resetRegistry();
   for (const product of products) {
@@ -408,7 +407,6 @@ const fullCaps = () => ({
   video_decode: true, video_detect: true, video_encode: true,
   // The safe-zone pass's OCR half — its own action, its own probe.
   video_text: true, video_host_ready: true,
-  live: { encoder: true, ready: true, missing: [] },
   ollama: { reachable: true, vision_model_ready: true, vision_model: 'qwen3-vl:8b' },
   // reachable matters for the Krea node pack: an unreachable ComfyUI's node probe
   // fails open, so "nothing missing" from a stopped ComfyUI must not read as
@@ -485,8 +483,6 @@ test('installCatalog lists every app-installable component, present + available'
       'h3_base_light', 'h3_vdn_stage', 'h3_vdn_stage_int8', 'h3_ref_base', 'h3_ref_base_light',
       'h3_ref_base_eros', 'h3_ref_turbo_4_lora', 'h3_ref_turbo_8_lora', 'h3_reference_nodes',
       'h3_attention_nodes',
-      'live_encoder', 'live_h3_base', 'live_h3_text_encoder', 'live_h3_video_vae',
-      'live_h3_audio_vae', 'live_h3_turbo_lora',
       'camera_model', 'camera_lora', 'camera_speed_lora', 'camera_text_encoder'],
   );
   // Everything installed in fullCaps -> every tile present, and available to REINSTALL.
@@ -499,7 +495,7 @@ test('installCatalog lists every app-installable component, present + available'
 test('installCatalog stays fully available for reinstall when all is green', () => {
   // The menu must never collapse once installed — each item can always be repaired.
   const cat = installCatalog(fullCaps());
-  assert.equal(cat.length, 50); // Core plus explicitly active products; shared OCR appears once.
+  assert.equal(cat.length, 44); // Core plus explicitly active products; shared OCR appears once.
   for (const c of cat) assert.equal(c.available, true, `${c.action} available to reinstall`);
 });
 
@@ -557,22 +553,20 @@ test('installCatalog gates the vision model on a reachable, named Ollama', () =>
   assert.match(noName.ollama_model.hint, /model name/);
 });
 
-test('Video and Live expose their own preparation rows; DLSS has its own settings', () => {
+test('Video exposes its own preparation rows; DLSS has its own settings', () => {
   const row = (caps, label) => deriveCapabilitySummary(caps).find((s) => s.label === label);
   const DLSS = 'DLSS 5 neural rendering';
   const SMOOTH = '↗ Smooth (frame interpolation)';
-  const LIVE = 'Live — local generation';
   // Everything there.
   const on = { comfyui: { dir_valid: true, reachable: true, video_studio_ready: true,
-    video_studio_options: { vfi: { available: true } } }, dlss5nr: { ready: true }, video_encode: true, live: { ready: true, encoder: true, missing: [] } };
-  for (const l of [SMOOTH, LIVE]) assert.equal(row(on, l).ok, true, l);
+    video_studio_options: { vfi: { available: true } } }, dlss5nr: { ready: true }, video_encode: true };
+  assert.equal(row(on, SMOOTH).ok, true);
   assert.equal(row(on, DLSS), undefined);
-  // ComfyUI down with the weights on disk: Smooth and Live wait.
+  // ComfyUI down with the weights on disk: Smooth waits.
   const off = { comfyui: { dir_valid: true, reachable: false, video_studio_missing: [] },
-    dlss5nr: { ready: false }, video_encode: true, live: { ready: false, encoder: true, missing: [] } };
+    dlss5nr: { ready: false }, video_encode: true };
   assert.equal(row(off, SMOOTH).pending, true);
   assert.match(row(off, SMOOTH).note, /launch ComfyUI/);
-  assert.equal(row(off, LIVE).pending, true);
   assert.equal(row(off, DLSS), undefined);
   // ComfyUI up, packs missing: Smooth is plainly missing, its door the video
   // install card (which lists the packs) — never "waiting".
@@ -586,19 +580,6 @@ test('Video and Live expose their own preparation rows; DLSS has its own setting
   const unread = { comfyui: { dir_valid: true, reachable: true, video_studio_ready: true,
     video_studio_options: { vfi: { available: null } } } };
   assert.equal(row(unread, SMOOTH).ok, false);
-  // Weights there, ffmpeg not: Live names the gap and its door is the video
-  // extra on the quality step, not the weights it already has.
-  const noFfmpeg = { comfyui: { dir_valid: true, reachable: true }, live: { ready: true, encoder: false, missing: [] } };
-  assert.equal(row(noFfmpeg, 'Live — stream encoder').ok, false);
-  assert.match(row(noFfmpeg, 'Live — stream encoder').note, /ffmpeg/);
-  assert.equal(row(noFfmpeg, 'Live — stream encoder').topic, 'setup-live');
-  assert.equal(row(noFfmpeg, LIVE).ok, true, 'model readiness is independent of the encoder');
-  // Weights missing: the door is the video install.
-  const noWeights = { comfyui: { dir_valid: true, reachable: true, video_studio_ready: false,
-    video_studio_missing: ['h3_unet'] }, video_encode: true, live: { ready: false, missing: [{ action: 'live_h3_base' }] } };
-  assert.equal(row(noWeights, LIVE).ok, false);
-  assert.equal(row(noWeights, LIVE).pending, undefined);
-  assert.equal(row(noWeights, LIVE).topic, 'setup-live');
 });
 
 test('installCatalog gates Klein weights on a validated ComfyUI', () => {
@@ -1192,17 +1173,4 @@ test('managed Python enables ML installation even when LDS itself runs on 3.14',
   const rows = byAction(installCatalog(caps));
   for (const action of ['face_scoring', 'masks']) assert.equal(rows[action].available, true);
   assert.deepEqual(installAllPlan(caps), ['face_scoring', 'masks', 'watermark_inpaint']);
-});
-
-
-test('Live preparation reads its own facts with Video disabled', () => {
-  setEnabled(['live']);
-  const rows = deriveCapabilitySummary({ live: { ready: true, encoder: true, missing: [] }, video_encode: false });
-  assert.equal(rows.find(row => row.label === 'Live — local generation').ok, true);
-  assert.equal(rows.find(row => row.label === 'Live — stream encoder').ok, true);
-  assert.ok(!rows.some(row => row.plugin === 'video'));
-  const waiting = deriveCapabilitySummary({ comfyui: { dir_valid: true, reachable: false }, live: { ready: false, encoder: true, missing: [] } });
-  const local = waiting.find(row => row.label === 'Live — local generation');
-  assert.equal(local.pending, true);
-  assert.equal(capabilityDestination(local).href, '/settings/local-tools?focus=comfyui-api-url');
 });

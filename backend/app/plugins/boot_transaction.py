@@ -112,6 +112,9 @@ def boot_transaction(app, root):
         if transaction['phase'] == 'preparing':
             transaction['phase'] = 'rolled_back'
             txs._save(root, transaction)
+        elif transaction['phase'] == 'prepared':
+            txs.leave_out_withdrawn(root, transaction)
+        if transaction['phase'] in txs.TERMINAL:
             yield None
             return
         with app.app_context():

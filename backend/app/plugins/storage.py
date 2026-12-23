@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import config as cfg
 from .install import ArchiveError, extract_plugin_zip
-from .manifest import EXTERNAL_ID, ManifestError, load_manifest
+from .manifest import BUNDLED_ID, EXTERNAL_ID, ManifestError, load_manifest
 from . import official
 
 
@@ -46,8 +46,17 @@ def data_dir(plugin_id: str) -> Path:
     return managed_path(cfg.data_dir(), 'plugin-data', plugin_id)
 
 
+def known_id(plugin_id):
+    return isinstance(plugin_id, str) and bool(EXTERNAL_ID.fullmatch(plugin_id) or official.is_official_id(plugin_id))
+
+
+def recorded_id(plugin_id):
+    """An id LDS may have written down earlier, whether or not it still has that product."""
+    return isinstance(plugin_id, str) and bool(EXTERNAL_ID.fullmatch(plugin_id) or BUNDLED_ID.fullmatch(plugin_id))
+
+
 def _id(plugin_id):
-    if not isinstance(plugin_id, str) or not (EXTERNAL_ID.fullmatch(plugin_id) or official.is_official_id(plugin_id)):
+    if not known_id(plugin_id):
         raise StorageError('Invalid external plugin id.')
 
 

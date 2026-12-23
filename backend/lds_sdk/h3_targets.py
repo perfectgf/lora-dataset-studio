@@ -1,4 +1,4 @@
-"""Named public H3 target settings shared by Video and Live."""
+"""Named public H3 target settings used by Video."""
 
 from app.services.video_targets import (
     PROFILE_KEYS, clip_seconds, frame_choices, get, is_legal_frames,

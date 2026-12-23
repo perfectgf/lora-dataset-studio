@@ -282,7 +282,6 @@ def test_the_sdxl_studio_offers_the_detail_daemon_install_where_the_node_is_miss
 
 @pytest.mark.parametrize('catalog,expected', [
     ({'h3_turbo_nodes': {'kind': 'node_pack', 'plugin': 'video'}}, 'h3_turbo_nodes'),
-    ({'live_h3_turbo_nodes': {'kind': 'node_pack', 'plugin': 'live'}}, 'live_h3_turbo_nodes'),
     ({}, None),                                           # a plugin that installs nothing
     ({'h3_turbo_nodes': {'kind': 'download', 'plugin': 'video'}}, None),
     (RuntimeError('registry unreadable'), None),

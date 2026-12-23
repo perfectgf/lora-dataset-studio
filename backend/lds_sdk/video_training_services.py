@@ -62,16 +62,10 @@ def reference_dirs(*args, **kwargs):
 
 
 def deployment_spec(*args, **kwargs):
-    from . import live_services
-    if live_services.available():
-        return live_services.deployment_spec(*args, **kwargs)
     return _provider().deployment_spec(*args, **kwargs)
 
 
 def session():
-    from . import live_services
-    if live_services.available():
-        return live_services.session()
     from app.plugins.optional import ServiceUnavailable
     try:
         provider = _provider()
@@ -107,7 +101,4 @@ video_run_lineage, video_bank_service = _RunLineage(), _Bank()
 
 
 def block_attention_backends(node_info):
-    from . import live_services
-    if live_services.available():
-        return live_services.block_attention_backends(node_info)
     return _provider().block_attention_backends(node_info)

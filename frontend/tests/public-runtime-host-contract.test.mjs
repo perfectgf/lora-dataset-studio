@@ -103,8 +103,8 @@ test('popover height follows active contribution count on the actual surface', (
   assert.equal(canvas.pillSelectScale(0.25, 150), pillSelectScale(0.25, 150))
 })
 
-test('shared H3 picker mounts with a Live endpoint and no Video plugin', () => {
-  const html = mount(ui.H3LoraPicker, { apiBase: '/api/video-studio/live', lockKey: 'fixture.lora',
+test('shared H3 picker mounts with the endpoint it is given and no Video plugin', () => {
+  const html = mount(ui.H3LoraPicker, { apiBase: '/api/example-lane', lockKey: 'fixture.lora',
     value: null, onChange: () => {}, strength: 1, onStrength: () => {} })
   assert.match(html, /LoRA under test/)
   assert.match(html, /No LoRA/)

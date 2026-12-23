@@ -9,7 +9,6 @@ import civitaiPublish from '../../../bundled/civitai_publish/frontend/index.js'
 import cloudTraining from '../../../bundled/cloud_training/frontend/index.js'
 import hfPublish from '../../../bundled/hf_publish/frontend/index.js'
 import imageUpscale from '../../../bundled/image_upscale/frontend/index.js'
-import live from '../../../bundled/live/frontend/index.js'
 import modelTools from '../../../bundled/model_tools/frontend/index.js'
 import resourceMonitor from '../../../bundled/resource_monitor/frontend/index.js'
 import scrape from '../../../bundled/scrape/frontend/index.js'
@@ -18,7 +17,7 @@ import video from '../../../bundled/video/frontend/index.js'
 import qwenDataset from '../../../bundled/qwen_dataset/frontend/index.js'
 
 export const PUBLIC_DESCRIPTORS = [apiEngines, cameraAngles, canvas, civitaiPublish,
-  cloudTraining, hfPublish, imageUpscale, live, modelTools, resourceMonitor, scrape, seedvr2, video, qwenDataset]
+  cloudTraining, hfPublish, imageUpscale, modelTools, resourceMonitor, scrape, seedvr2, video, qwenDataset]
 export const PUBLIC_PLUGIN_IDS = PUBLIC_DESCRIPTORS.map(descriptor => descriptor.id)
 
 export function mountPublicPlugins(enabled = PUBLIC_PLUGIN_IDS) {

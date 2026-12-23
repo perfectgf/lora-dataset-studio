@@ -71,7 +71,7 @@ def connected(remote):
 def write_config(tmp_path, monkeypatch, **over):
     value = {'format': 'lds-patreon/1', 'service_url': 'https://store.example.test',
              'checkout_origin': 'https://www.patreon.com', 'join_url': JOIN,
-             'catalog': {'root': {'signed': {'_type': 'root'}}, 'first_party_ids': ['creature_battle', 'manga'],
+             'catalog': {'root': {'signed': {'_type': 'root'}}, 'first_party_ids': ['dlss5', 'manga'],
                          'plugin_ids': []}}
     value.update(over)
     path = tmp_path / 'patreon-test.json'
@@ -144,10 +144,10 @@ def test_operator_sources_keep_the_identifiers_they_claim(tmp_path, monkeypatch)
     write_config(tmp_path, monkeypatch)
     private = SimpleNamespace(selected_ids=frozenset({'manga'}))
     source = patreon_source([private])
-    assert source.provider == 'patreon' and source.selected_ids == {'creature_battle'}
+    assert source.provider == 'patreon' and source.selected_ids == {'dlss5'}
     assert source.metadata_url == 'https://store.example.test/tuf/metadata/'
     assert source.target_url == 'https://store.example.test/tuf/targets/'
-    assert patreon_source([SimpleNamespace(selected_ids=frozenset({'manga', 'creature_battle'}))]) is None
+    assert patreon_source([SimpleNamespace(selected_ids=frozenset({'manga', 'dlss5'}))]) is None
 
 
 def test_only_the_patreon_source_can_label_patreon_products():
@@ -177,20 +177,20 @@ def test_a_release_for_a_newer_lds_does_not_hide_the_catalog():
     def release(plugin_id, version, **manifest):
         return {'manifest': contract(id=plugin_id, name=plugin_id.title(), version=version, **manifest),
                 'manifest_sha256': 'a' * 64, 'target': f'{plugin_id}/{version}.ldsplugin', 'price': price}
-    ids = frozenset({'manga', 'creature_battle'})
+    ids = frozenset({'manga', 'dlss5'})
     config = StoreConfig('https://s.example.test/m/', 'https://s.example.test/t/', b'{}',
                          ids, frozenset(), ids, (), provider='patreon')
     newer = {'permissions': ['membership:future']}
     catalog = {'schema_version': 1, 'products': [
         {'id': 'manga', 'releases': [release('manga', '1.1.0', **newer), release('manga', '1.0.0')]},
-        {'id': 'creature_battle', 'releases': [release('creature_battle', '2.0.0', owns={'future_kind': []})]}]}
+        {'id': 'dlss5', 'releases': [release('dlss5', '2.0.0', owns={'future_kind': []})]}]}
     parsed = parse_catalog(catalog, config)
     assert [item.manifest.version for item in parsed['manga']] == ['1.0.0']
-    assert 'creature_battle' not in parsed
+    assert 'dlss5' not in parsed
     # Anything else wrong still refuses the whole catalog, duplicates included.
     duplicate = {'schema_version': 1, 'products': [
-        {'id': 'creature_battle', 'releases': [release('creature_battle', '2.0.0', **newer)]},
-        {'id': 'creature_battle', 'releases': [release('creature_battle', '1.0.0')]}]}
+        {'id': 'dlss5', 'releases': [release('dlss5', '2.0.0', **newer)]},
+        {'id': 'dlss5', 'releases': [release('dlss5', '1.0.0')]}]}
     with pytest.raises(StoreError):
         parse_catalog(duplicate, config)
     catalog['products'][0]['releases'][1]['price'] = {'kind': 'free'}

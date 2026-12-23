@@ -25,7 +25,7 @@ from tuf.ngclient.fetcher import FetcherInterface
 
 from ... import config as cfg
 from ..install import MAX_TOTAL_BYTES, _entry_relpath
-from ..official import OFFICIAL_IDS
+from ..official import OFFICIAL_IDS, withdrawn
 from ..manifest import EXTERNAL_ID
 from ..storage import managed_path
 
@@ -186,8 +186,11 @@ def _read_config(data, directory, *, external_ids=frozenset(), scoped_ids=frozen
             root_path = directory / root_path
         root = root_path.read_bytes()
         ids = data.get('official_ids', [])
-        if (not root or len(root) > 512000 or not isinstance(ids, list)
-                or any(not isinstance(pid, str) or pid not in OFFICIAL_IDS for pid in ids)):
+        if not root or len(root) > 512000 or not isinstance(ids, list):
+            raise ValueError('invalid trust configuration')
+        # An operator's own file may still name a product LDS has withdrawn.
+        ids = [pid for pid in ids if not withdrawn(pid)]
+        if any(not isinstance(pid, str) or pid not in OFFICIAL_IDS for pid in ids):
             raise ValueError('invalid trust configuration')
         return StoreConfig(_base_url(data['metadata_url']), _base_url(data['target_url']), root,
                            frozenset(ids), external_ids, scoped_ids,
@@ -215,9 +218,14 @@ def load_private_configs():
                         or any(not isinstance(pid, str) or not EXTERNAL_ID.fullmatch(pid) for pid in external)
                         or 'official_ids' in source):
                     raise ValueError('invalid first-party source permissions')
+                # A product LDS has withdrawn leaves the operator's list; the
+                # plugins named with it stay available.
+                kept = [pid for pid in official if not withdrawn(pid)]
+                if official and not (external or kept):
+                    continue
                 # Older clients keep their external scope and ignore this new
                 # field until the core update; no temporary catalog outage.
-                source = {**source, 'plugin_ids': external + official, 'official_ids': official}
+                source = {**source, 'plugin_ids': external + kept, 'official_ids': kept}
             ids = source['plugin_ids']
             if (not isinstance(ids, list) or not 1 <= len(ids) <= 100
                     or any(not isinstance(pid, str) or not (EXTERNAL_ID.fullmatch(pid) or pid in OFFICIAL_IDS)

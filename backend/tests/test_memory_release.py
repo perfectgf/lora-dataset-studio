@@ -6,7 +6,7 @@ release, re-read), the refusals and the arithmetic of the answer."""
 
 import pytest
 
-pytestmark = pytest.mark.plugins('live')
+pytestmark = pytest.mark.plugins()
 
 
 from app.services import memory_release as mr
@@ -146,9 +146,8 @@ def own_render(levers, monkeypatch):
     the interrupt it is asked for empties ComfyUI's queue (unless told not to)."""
     from types import SimpleNamespace
     from app.job_queue import queue_manager
-    from lds_live import live_studio
     state = {'state': 'own', 'verdict': 'interrupted', 'lets_go': True, 'interrupts': 0, 'expected': [],
-             'live': None}
+             'automatic': None}
     row = SimpleNamespace(job_id='job-own', status='sent_to_comfy', comfyui_prompt_id='prompt-own')
     levers['busy'] = True
     monkeypatch.setattr(queue_manager, 'own_running_job',
@@ -161,7 +160,11 @@ def own_render(levers, monkeypatch):
             levers['busy'] = False   # ComfyUI let go, or the render had already ended
         return (state['verdict'], 'job-other' if state['verdict'] == 'other' else 'job-own')
     monkeypatch.setattr(queue_manager, 'interrupt_own_running', interrupt)
-    monkeypatch.setattr(live_studio, 'current', lambda: state['live'])
+
+    def plugin_work(name, value, *args, **kwargs):
+        busy = name == 'system.free_memory_blockers' and state['automatic']
+        return [*value, state['automatic']] if busy else value
+    monkeypatch.setattr('app.plugins.hooks.run_filter', plugin_work)
     return state
 
 
@@ -205,23 +208,18 @@ def test_a_render_that_ended_by_itself_lets_the_gesture_go_on(app, levers, own_r
     assert out['ok'] is True and out['interrupted'] is None and out['comfyui'] == 'freed'
 
 
-@pytest.mark.parametrize('state', ['starting', 'running', 'stopping'])
-def test_the_local_live_channel_refuses_whatever_the_press(app, levers, own_render, state):
-    from types import SimpleNamespace
-    own_render['live'] = SimpleNamespace(state=state, params={'gpu': 'local'})
+def test_work_a_plugin_runs_by_itself_refuses_whatever_the_press(app, levers, own_render):
+    own_render['automatic'] = 'Stop the running batch before freeing the memory.'
     with app.app_context():
         for interrupt in (False, True):
             with pytest.raises(mr.MemoryReleaseBusy) as e:
                 mr.free_memory(interrupt=interrupt, job_id='job-own', settle_seconds=0)
-            assert e.value.can_interrupt is False
-            assert 'Stop the local Live channel' in str(e.value) and 'before freeing the memory' in str(e.value)
+            assert e.value.can_interrupt is False and str(e.value) == own_render['automatic']
     assert own_render['interrupts'] == 0 and levers['calls'] == []
 
 
-@pytest.mark.parametrize('state', ['starting', 'running', 'stopping'])
-def test_live_protects_the_gap_between_clips(app, levers, own_render, monkeypatch, state):
-    from types import SimpleNamespace
-    own_render['live'] = SimpleNamespace(state=state, params={'gpu': 'local'})
+def test_that_work_is_protected_between_two_renders(app, levers, own_render, monkeypatch):
+    own_render['automatic'] = 'Stop the running batch before freeing the memory.'
     monkeypatch.setattr(mr, 'comfyui_queue_busy', lambda: False)
     with app.app_context():
         with pytest.raises(mr.MemoryReleaseBusy) as error:
@@ -241,32 +239,9 @@ def test_failed_plugin_activity_check_never_unloads_memory(client, levers, monke
     assert levers['calls'] == []
 
 
-@pytest.mark.plugins()
-def test_without_live_memory_release_never_loads_a_live_runtime(app, monkeypatch):
-    import builtins
-    original = builtins.__import__
-
-    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
-        assert 'live_studio' not in name and 'live_studio' not in fromlist
-        assert 'lds_live' not in name
-        return original(name, globals, locals, fromlist, level)
-
-    monkeypatch.setattr(builtins, '__import__', guarded_import)
+def test_without_a_plugin_nothing_blocks_the_gesture(app):
     with app.app_context():
         assert mr._automatic_work_reason() is None
-
-
-@pytest.mark.plugins()
-def test_live_installation_requires_the_memory_guard_api(monkeypatch):
-    from pathlib import Path
-    from app.plugins import compatibility
-    from app.plugins.manifest import load_manifest
-
-    manifest = load_manifest(Path(__file__).resolve().parents[2] / 'bundled' / 'live')
-    assert compatibility.host_issues(manifest) == []
-    monkeypatch.setattr(compatibility, 'LDS_PLUGIN_API_MINOR', 20)
-    issues = compatibility.host_issues(manifest)
-    assert len(issues) == 1 and issues[0]['field'] == 'compatibility.api'
 
 
 def test_an_own_render_whose_id_was_lost_is_refused_with_the_banner_not_as_foreign(app, levers, own_render):

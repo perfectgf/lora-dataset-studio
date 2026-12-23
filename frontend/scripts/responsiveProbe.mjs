@@ -372,9 +372,6 @@ const PAGES = {
       { name: 'video-neural-render',
         open: ['[data-testid="studio-lane-video"]', '?button:has-text("Clips")',
                'button[title*="DLSS 5 Neural"]'] },
-      /* 🔴 The Live lane: a take sheet, a rail of six dials and the player —
-         another tab the Images run would never open. */
-      { name: 'live', open: ['[data-testid="studio-lane-live"]'] },
       /* ↗ The Smooth window: three rate segments and two buttons, on the
          first finished clip of the history (absent → NOT covered, said so). */
       { name: 'video-smooth', open: ['[data-testid="studio-lane-video"]', 'button:has-text("Smooth")'] },

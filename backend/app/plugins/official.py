@@ -15,8 +15,8 @@ from pathlib import Path
 OFFICIAL_IDS = frozenset({
     'api_engines', 'camera_angles', 'civitai_publish', 'cloud_training',
     'hf_publish', 'model_tools', 'scrape', 'video', 'canvas',
-    'image_upscale', 'resource_monitor', 'seedvr2', 'live',
-    'manga', 'dlss5', 'creature_battle', 'qwen_dataset', 'remove_background', 'moback', 'panorama_360',
+    'image_upscale', 'resource_monitor', 'seedvr2',
+    'manga', 'dlss5', 'qwen_dataset', 'remove_background', 'moback', 'panorama_360',
 })
 
 
@@ -86,3 +86,20 @@ def bundled_retired(plugin_id):
         return False
     # A damaged marker is not permission to silently load an older version.
     return retired_path(plugin_id).exists()
+
+
+def withdrawn(plugin_id):
+    """A product this installation once got from an LDS store and that LDS no longer has.
+
+    The migration marker outlives an uninstall, so it tells such a product from
+    an unknown name, and nothing has to list what was removed.
+    """
+    from .. import config as cfg
+    from .manifest import BUNDLED_ID
+    from .storage import managed_path
+    if not isinstance(plugin_id, str) or not BUNDLED_ID.fullmatch(plugin_id) or is_official_id(plugin_id):
+        return False
+    try:
+        return managed_path(cfg.data_dir(), 'plugin-store', 'retired-bundled', plugin_id + '.json').is_file()
+    except (OSError, ValueError):
+        return False

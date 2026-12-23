@@ -414,6 +414,49 @@ def test_a_committed_change_drops_its_recovery_copies_and_keeps_its_history(host
     assert (data / 'keep.txt').read_text() == 'kept'
 
 
+def test_a_product_lds_no_longer_has_never_blocks_a_start(host):
+    """Installed from an LDS store, then withdrawn: LDS still reads what it wrote about it."""
+    app, csrf, root = host
+    directory = write(host)
+    external = directory.parent
+    write(host, 'former_product')
+    marker = root / 'data' / 'plugin-store' / 'retired-bundled' / 'former_product.json'
+    marker.parent.mkdir(parents=True)
+    marker.write_text('{"id": "former_product", "external": true}')
+    cfg.save_config({'plugins': {'enabled': {'former_product': False}}})
+    former = {'id': 'former_product', 'action': 'install', 'desired_enabled': True}
+
+    def journal(phase, items):
+        txid = uuid.uuid4().hex
+        (external / '.transactions' / txid).mkdir(parents=True)
+        transactions._save(external, {'id': txid, 'format': 1, 'phase': phase, 'created_at': 1.0, 'items': items})
+    journal('committed', [former])
+    # Waiting in one group when LDS was updated: the withdrawn product and another change.
+    waiting = transactions.prepare_batch(external, [{'id': 'sample.feature', 'action': 'remove'}])['id']
+    group = transactions.active(external)
+    group['items'].insert(0, former)
+    transactions._save(external, group)
+    loaded = load_plugins(app, csrf)
+    assert (dict(loaded.records), loaded.invalid, loaded.stale, loaded.lifecycle_errors) == ({}, [], [], [])
+    assert (external / 'former_product').is_dir() and not directory.exists()
+    after = {tx['id']: tx for tx in transactions.journals(external)}
+    assert {tx['phase'] for tx in after.values()} == {'committed'}
+    assert [item['id'] for item in after[waiting]['items']] == ['sample.feature']
+
+
+def test_a_waiting_install_of_a_withdrawn_product_is_dropped_at_start(host):
+    app, csrf, root = host
+    external = root / 'data' / 'plugins'
+    txid = uuid.uuid4().hex
+    (external / '.transactions' / txid).mkdir(parents=True)
+    transactions._save(external, {'id': txid, 'format': 1, 'phase': 'prepared', 'created_at': 1.0,
+                                  'items': [{'id': 'former_product', 'action': 'install', 'desired_enabled': True}]})
+    assert load_plugins(app, csrf).lifecycle_errors == []
+    (journal,) = transactions.journals(external)
+    assert journal['phase'] == 'rolled_back' and 'no longer has' in journal['reason']
+    assert not (external / 'former_product').exists()
+
+
 def test_purge_keeps_unfinished_and_rolled_back_recovery_material(host):
     directory = write(host)
     external = directory.parent

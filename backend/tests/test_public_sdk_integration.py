@@ -24,7 +24,7 @@ from app.plugins import registry
 from app.plugins.loader import load_plugins
 
 ROOT = Path(__file__).resolve().parents[2]
-PRODUCTS = ('api_engines', 'camera_angles', 'canvas', 'civitai_publish', 'cloud_training', 'hf_publish', 'image_upscale', 'live',
+PRODUCTS = ('api_engines', 'camera_angles', 'canvas', 'civitai_publish', 'cloud_training', 'hf_publish', 'image_upscale',
             'model_tools', 'resource_monitor', 'scrape', 'seedvr2', 'video')
 
 
@@ -242,39 +242,39 @@ def test_model_worker_isolation_keeps_transport_but_removes_python_injection():
 
 
 def test_video_queue_owns_admission_and_cancellation(host, monkeypatch):
-    activate(host, {'live'})
+    activate(host, {'video'})
     from lds_sdk import video_runtime
     from app.job_queue import queue_manager
     calls = []
     monkeypatch.setattr(queue_manager, 'add_job', lambda **kw: calls.append(kw) or 'queued')
     monkeypatch.setattr(queue_manager, 'cancel_job', lambda *args: calls.append(args) or True)
-    metadata = {'is_live': True, 'model_name': 'video_live', 'live_session': 'fixture'}
+    metadata = {'is_video_test': True, 'model_name': 'video_lora_test', 'clip_id': 1}
     kwargs = dict(job_type='image', user_id='local', workflow_data={}, prompt='test', metadata=metadata)
     app = host[0]
     with app.app_context():
         assert video_runtime.queue.add_job(**kwargs) == 'queued'
         assert calls[-1]['metadata'] == metadata
-        for invalid in ({}, {**metadata, 'is_video_test': True}, {**metadata, 'is_external': True},
-                        {**metadata, 'model_name': 'video_lora_test'}):
+        for invalid in ({}, {**metadata, 'is_live': True}, {**metadata, 'is_external': True},
+                        {**metadata, 'model_name': 'klein_edit_dataset'}):
             with pytest.raises(ValueError):
                 video_runtime.queue.add_job(**{**kwargs, 'metadata': invalid})
-        db.session.add(models.ImageGenerationQueue(job_id='live-job', user_id='local',
+        db.session.add(models.ImageGenerationQueue(job_id='video-job', user_id='local',
                        status='pending', job_metadata=json.dumps(metadata)))
         db.session.add(models.ImageGenerationQueue(job_id='other-job', user_id='local',
                        status='pending', job_metadata='{}'))
         db.session.commit()
-        snapshot = video_runtime.job('live-job')
+        snapshot = video_runtime.job('video-job')
         assert snapshot.status == 'pending'
         with pytest.raises(FrozenInstanceError):
             snapshot.status = 'done'
         assert video_runtime.job('other-job') is None
         with pytest.raises(LookupError):
-            video_runtime.queue.cancel_job('live-job', 'someone-else')
+            video_runtime.queue.cancel_job('video-job', 'someone-else')
         with pytest.raises(LookupError):
             video_runtime.queue.cancel_job('other-job', 'local')
-        assert video_runtime.queue.cancel_job('live-job', 'local') is True
-        cfg.save_config({'plugins': {'enabled': {'live': False}}})
-        with pytest.raises(ValueError, match='Enable live'):
+        assert video_runtime.queue.cancel_job('video-job', 'local') is True
+        cfg.save_config({'plugins': {'enabled': {'video': False}}})
+        with pytest.raises(ValueError, match='Enable video'):
             video_runtime.queue.add_job(**kwargs)
         assert len(calls) == 2
 

@@ -59,8 +59,8 @@ def deployment_spec():
 
 
 def session():
-    from lds_sdk import live_services
-    return live_services.session()
+    """Part of API v1. No LDS product opens a continuous session any more."""
+    return None
 
 
 def block_attention_backends(node_info):

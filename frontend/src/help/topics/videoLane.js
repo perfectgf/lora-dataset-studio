@@ -40,11 +40,6 @@ export const VIDEO_LANE_TOPICS = [
   // ("smooth", "interpolate"), by the numbers ("48 fps", "60 fps", "why not
   // 60") and by what it costs.
 
-  // 🔴 The Live lane: the same engine as a channel that never stops. Searched
-  // for by the idea ("stream", "tv channel", "endless"), by the player ("vlc",
-  // "hls"), by the dials ("playback rate", "fps") and by what goes wrong
-  // ("behind", "slow motion", "buffering").
-
   // The start frame picker: its four sources and the 🔍 that sizes their tiles.
   // Searched for by what someone holds (a bank image, a generated picture, a
   // clip of the set), by the gesture ("bigger thumbnails") and by the tab that

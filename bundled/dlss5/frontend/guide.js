@@ -4,7 +4,7 @@ export const GUIDE = { chapters: [], sections: [{
       markdown: [
         "## Neural render for video clips",
         "",
-        "Open **DLSS 5** from the navigation, import a finished video and press Render. The original stays untouched. Compare both versions, then download the result or a side-by-side comparison. No Video lane, Live or Creature Battle plugin is required.",
+        "Open **DLSS 5** from the navigation, import a finished video and press Render. The original stays untouched. Compare both versions, then download the result or a side-by-side comparison.",
         "Prepare the isolated Python engine and pinned bridge in **Plugins > DLSS 5 > Settings**. Existing DLL files remain in the same data/dlss5nr folder. Advanced users can choose their own Python interpreter there.",
         "The Video dataset and clip Studio integrations below are available only when Video and DLSS 5 are both installed and enabled.",
         "",

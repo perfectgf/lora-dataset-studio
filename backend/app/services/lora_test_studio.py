@@ -2679,20 +2679,20 @@ STUDIO_NODE_PACKS = {
         'url': 'https://github.com/kijai/ComfyUI-KJNodes',
         'search': 'KJNodes',
     },
-    # `plugin_actions`: the node-pack installs the Video and Live plugins
-    # register for that pack. The hint names Setup only when an enabled plugin
+    # `plugin_actions`: the node-pack installs the Video plugin
+    # registers for that pack. The hint names Setup only when an enabled plugin
     # really offers one (`studio_missing_node_hints`); an older plugin keeps the link.
     'MiniMaxH3TurboLoRA': {
         'pack': 'ComfyUI-MiniMax-H3-Turbo',
         'url': 'https://github.com/Larryvrh/ComfyUI-MiniMax-H3-Turbo',
         'search': 'MiniMax H3 Turbo',
-        'plugin_actions': ('h3_turbo_nodes', 'live_h3_turbo_nodes'),
+        'plugin_actions': ('h3_turbo_nodes',),
     },
     'MiniMaxH3TurboSampler': {
         'pack': 'ComfyUI-MiniMax-H3-Turbo',
         'url': 'https://github.com/Larryvrh/ComfyUI-MiniMax-H3-Turbo',
         'search': 'MiniMax H3 Turbo',
-        'plugin_actions': ('h3_turbo_nodes', 'live_h3_turbo_nodes'),
+        'plugin_actions': ('h3_turbo_nodes',),
     },
     'H3SparseAttentionAdvanced': {
         'pack': 'H3-Optimizations',

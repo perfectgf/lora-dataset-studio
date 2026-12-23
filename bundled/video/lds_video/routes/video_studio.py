@@ -1013,7 +1013,7 @@ def video_studio_generate():
     if not isinstance(data, dict):
         return jsonify({'error': 'Expected video settings.'}), 400
     if 'cloud_session_id' in data:
-        return jsonify({'error': 'Open Creature Battle to render with its cloud GPU session.'}), 400
+        return jsonify({'error': 'This page renders with your own ComfyUI, not with a cloud GPU session.'}), 400
     blocked = _require_comfyui() or _require_no_stalled_comfyui()
     if blocked:
         return blocked
@@ -1124,7 +1124,7 @@ def video_studio_generate():
 def enqueue_video_clip(data, prompt, *, mode, image, end_image=None, references=None):
     """Shared queue seam: Auto uses the same name fence, graph and preflight."""
     if 'cloud_session_id' in data:
-        raise ValueError('Open Creature Battle to render with its cloud GPU session.')
+        raise ValueError('This page renders with your own ComfyUI, not with a cloud GPU session.')
     # ⏭ A reference continuation renders at the shape of the picture it starts
     # on, and the panel says so in words — the shape control reads "From clip
     # #N" and is locked. If that picture cannot be measured, falling back to

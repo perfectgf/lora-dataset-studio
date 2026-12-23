@@ -17,7 +17,7 @@ def _product(client, pid):
     return next(row for row in client.get('/api/plugins/').json['plugins'] if row['id'] == pid)
 
 
-@pytest.mark.parametrize('enabled', [{'cloud_training'}, {'cloud_training', 'live'}])
+@pytest.mark.parametrize('enabled', [{'cloud_training'}, {'cloud_training', 'resource_monitor'}])
 def test_idle_cloud_disable_is_accepted_with_real_registered_filters(factory, enabled):
     app = factory(enabled)
     client, headers = _client(app)
@@ -38,7 +38,7 @@ def test_idle_cloud_disable_is_accepted_with_real_registered_filters(factory, en
     ('delivery_lock', 'FP8 model delivery'),
 ])
 def test_busy_cloud_disable_preserves_work_and_reports_a_complete_reason(factory, work, phrase):
-    app = factory({'cloud_training', 'live'})
+    app = factory({'cloud_training', 'resource_monitor'})
     from lds_cloud_training import cloud_quantize as quantize, fp8_local_delivery as delivery
 
     client, headers = _client(app)
@@ -75,12 +75,12 @@ def test_busy_cloud_disable_preserves_work_and_reports_a_complete_reason(factory
 
 
 def test_cloud_work_does_not_block_disabling_an_idle_unrelated_owner(factory):
-    app = factory({'cloud_training', 'live'})
+    app = factory({'cloud_training', 'resource_monitor'})
     client, headers = _client(app)
     with app.app_context():
         db.session.add(CloudTrainingRun(dataset_id=1, status='training', train_params='{}'))
         db.session.commit()
-    response = client.post('/api/plugins/live/disable', json={}, headers=headers)
+    response = client.post('/api/plugins/resource_monitor/disable', json={}, headers=headers)
     assert response.status_code == 200, response.json
-    assert _product(client, 'live')['pending_action'] == 'disable'
+    assert _product(client, 'resource_monitor')['pending_action'] == 'disable'
     assert _product(client, 'cloud_training')['pending_action'] is None

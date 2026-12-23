@@ -84,6 +84,11 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-23-zzz-live-removed', date: '2026-12-23',
+    title: 'The Live plugin is no longer part of LDS',
+    blurb: 'Live channels stop with this update, and the plugin has left the Store. Your datasets, videos and other plugins do not change, and the video models it used stay in your ComfyUI folder.',
+  },
+  {
     id: '2026-12-23-z-lds-cloud-both-ways', date: '2026-12-23',
     title: 'Send your datasets to a rented GPU and bring the LoRAs back',
     blurb: 'Pick datasets of your computer in LDS Cloud, even before renting: LDS copies them to your machine. What you make there comes back into this LDS and your ComfyUI, also once the machine is destroyed. Image banks, videos, plugin data and training saves are now saved here too; only models you merged there or added by hand stay for you to download. Your next machine puts your work back, installs several things at once and tells you when to open it. If someone takes the machine you chose, LDS rents the next one like it.',

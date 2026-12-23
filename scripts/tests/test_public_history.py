@@ -590,7 +590,7 @@ class PublicHistoryTests(unittest.TestCase):
             self.refused(candidate)
         self.write('bundled/dlss5/unreviewed.py', 'UNREVIEWED = True\n')
         self.refused(tip=self.commit('unreviewed product change'))
-        for product in ('manga', 'creature_battle'):
+        for product in ('manga', 'unreviewed_product'):
             candidate = copy.deepcopy(self.manifest)
             candidate['products'].append(product)
             self.refused(candidate)

@@ -2,7 +2,7 @@
 
 
 class LivePodError(RuntimeError):
-    """A rental refusal or failure suitable for the Live rail."""
+    """A refused or failed rental of a cloud render session."""
 
 
 class VastError(RuntimeError):

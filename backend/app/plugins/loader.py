@@ -76,6 +76,8 @@ def _discover(registry: PluginRegistry, root: Path, *, bundled: bool) -> None:
                 continue
         if not bundled and name.endswith('.data-kept'):
             continue  # Recovery data from the old installer, never a plugin.
+        if not bundled and official.withdrawn(name):
+            continue  # LDS no longer has this product: its folder is neither loaded nor an error.
         if not (path / MANIFEST_NAME).is_file():
             if bundled:
                 registry.misplaced.append({'dir': name, 'reason': f'no {MANIFEST_NAME}'})
@@ -316,7 +318,8 @@ def _register_discovered(app, csrf, registry):
                 record.error = '; '.join(issue['message'] for issue in issues)
     # Enablement (a missing key means enabled; None means "no entry").
     enabled_map = _enabled_map()
-    registry.stale = sorted(k for k, v in enabled_map.items() if v is not None and k not in registry.records)
+    registry.stale = sorted(k for k, v in enabled_map.items()
+                            if v is not None and k not in registry.records and not official.withdrawn(k))
     for pid, record in registry.records.items():
         flag = enabled_map.get(pid)
         record.enabled = True if flag is None else bool(flag)

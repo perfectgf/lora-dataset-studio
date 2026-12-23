@@ -119,8 +119,8 @@ def _offer(job_id, lead="ComfyUI is rendering a clip of LDS's own."):
 
 
 def _automatic_work_reason():
-    """The local Live channel: a second press must not drop its clip (found
-    in review). Its sentence, said for this gesture."""
+    """Work a plugin runs by itself: a second press must not drop it (found
+    in review). The plugin's own sentence, said for this gesture."""
     from ..plugins.hooks import run_filter
     reasons = run_filter('system.free_memory_blockers', [], strict=True)
     return reasons[0] if reasons else None
@@ -182,7 +182,7 @@ def free_memory(*, interrupt=False, job_id=None, interrupt_wait_seconds=INTERRUP
     cancelled and interrupted first — the first press refused with
     `can_interrupt` and the job's id, so the person chose it for THAT job
     (`job_id`; another render on the card by then is offered afresh, never
-    dropped unasked). A training, the local Live channel, a prompt that is
+    dropped unasked). A training, a plugin's own work, a prompt that is
     not LDS's, and an LDS render whose prompt id was lost are refused either
     way."""
     from . import system_stats

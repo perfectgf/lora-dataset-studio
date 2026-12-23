@@ -1,7 +1,4 @@
-"""Video Bank, video datasets, clip Studio and their complete installation.
-
-Live channels are installed separately starting with Video 1.1.
-"""
+"""Video Bank, video datasets, clip Studio and their complete installation."""
 from __future__ import annotations
 
 

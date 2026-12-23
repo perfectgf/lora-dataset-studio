@@ -68,13 +68,6 @@ export const WHATS_NEW = [
     to: '/studio?lane=video',
   },
 {
-  "id": "2026-09-07-video-live-separate",
-  "date": "2026-09-07",
-  "title": "Live is now installed separately",
-  "blurb": "Video keeps its Bank, datasets, training and clip Test Studio. The Live channel now has its own complete plugin, with its player, controls, setup and help. Install Live from the Store to keep using that channel; existing H3 models are reused.",
-  "to": "/plugins"
-},
-{
     // Same-day ids sort the feed (date, then id): 'zzzz' keeps this one above
     // the day's earlier entries, so the badge counts it (2026-09-06).
     id: '2026-09-06-zzzz-video-prompt-survives-reload',

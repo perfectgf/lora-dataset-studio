@@ -73,7 +73,7 @@ def authorize_official_product(source):
     source.path.write_text(json.dumps({'sources': [source.source]}), encoding='utf-8')
     artifacts = {}
     # Only neutral fixture bytes: no implementation of these historic products.
-    for plugin_id in ('manga', 'creature_battle', 'camera_angles'):
+    for plugin_id in ('manga', 'dlss5', 'camera_angles'):
         catalog, archive = package('1.0.1', plugin_id)
         source.catalog['products'].extend(catalog['products'])
         artifacts.update(archive)
@@ -252,7 +252,7 @@ def test_first_party_field_preserves_external_updates_and_canonical_permissions(
     {'first_party_ids': ['unreviewed']},
     {'first_party_ids': ['camera_angles']},
     {'first_party_ids': ['manga'], 'official_ids': ['manga']},
-    {'first_party_ids': ['manga'], 'plugin_ids': ['creature_battle']},
+    {'first_party_ids': ['manga'], 'plugin_ids': ['dlss5']},
 ], ids=['not-a-list', 'external-id', 'unknown-id', 'primary-takeover',
         'ambiguous-permissions', 'nonexternal-base-scope'])
 def test_first_party_field_rejects_invalid_or_ambiguous_permissions(private_source, permissions):
@@ -318,3 +318,38 @@ def test_tampered_private_archive_cannot_reach_staging(private_source):
     with pytest.raises(StoreError, match='verification'):
         service.prepare(None, PID, None, plan['plan_id'])
     assert storage.pending(source.root / 'installed') == ({}, [])
+
+
+def leave_the_marker_of_a_former_product():
+    """What an LDS store install leaves behind, uninstall included."""
+    marker = cfg.data_dir() / 'plugin-store' / 'retired-bundled' / 'former_product.json'
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({'id': 'former_product', 'external': True}), encoding='utf-8')
+
+
+def test_a_product_lds_no_longer_has_keeps_the_other_private_plugins(private_source):
+    source = private_source
+
+    def declare(**permissions):
+        source.source.update(permissions)
+        source.path.write_text(json.dumps({'sources': [source.source]}), encoding='utf-8')
+    declare(first_party_ids=['former_product', 'manga'])
+    with pytest.raises(StoreError, match='configuration'):
+        client.load_private_configs()  # A name LDS never had is still refused.
+    leave_the_marker_of_a_former_product()
+    (config,) = client.load_private_configs()
+    assert config.selected_ids == {PID, 'manga'} and config.official_ids == {'manga'}
+    declare(first_party_ids=['former_product'], plugin_ids=[])
+    assert client.load_private_configs() == []
+
+
+def test_an_operator_catalog_may_still_list_a_product_lds_no_longer_has(private_source):
+    source = private_source
+    primary = {**source.source, 'official_ids': ['former_product', 'manga']}
+    products = [package('1.0.0', pid)[0]['products'][0] for pid in ('former_product', 'manga')]
+    with pytest.raises(StoreError, match='configuration'):
+        client._read_config(primary, source.path.parent)
+    leave_the_marker_of_a_former_product()
+    config = client._read_config(primary, source.path.parent)
+    assert config.official_ids == {'manga'}
+    assert set(parse_catalog({'schema_version': 1, 'products': products}, config)) == {'manga'}

@@ -27,7 +27,7 @@ Open **Plugins → All** to choose the tools you need. Each card lists the requi
 | Edit or restore a picture | [Remove Background](bundled/remove_background/), [SeedVR2](bundled/seedvr2/), [Klein Improve](bundled/image_upscale/) | Studio Light, Face Swap, Image Adjust, Remove Background Studio, PiD 4K Upscale, Steppe Upscale, Qwen Watermark Cleaner |
 | Build a dataset from photos or videos | [Dataset Forge](bundled/qwen_dataset/), [Web scraping](bundled/scrape/) | Dataset Pilot, Video Frames, Art Sources, Telegram Archive |
 | Train, compare or merge models | [Cloud training](bundled/cloud_training/), [Canvas](bundled/canvas/), [Model tools](bundled/model_tools/), [Resource monitor](bundled/resource_monitor/) | LoRA Manager, Full Model Files, Cloud Session, Agent Connection |
-| [Animate a photo](docs/faq/photo-to-video.md) or [replace a video background](docs/faq/replace-video-background.md) | [Video lane](bundled/video/), [MoBack](bundled/moback/), [Live channels](bundled/live/) | Film Director, First-person POV, Video Studio, H3 Video Decoders, Video Crop, Video Upscale, Regenerate 2K, Video Workflow |
+| [Animate a photo](docs/faq/photo-to-video.md) or [replace a video background](docs/faq/replace-video-background.md) | [Video lane](bundled/video/), [MoBack](bundled/moback/) | Film Director, First-person POV, Video Studio, H3 Video Decoders, Video Crop, Video Upscale, Regenerate 2K, Video Workflow |
 | Share a dataset, a LoRA or a video | [Publish to Hugging Face](bundled/hf_publish/), [Publish to Civitai](bundled/civitai_publish/) | Civitai Studio, RedGIFs |
 
 ## Train a LoRA with AI Toolkit or Fizgig

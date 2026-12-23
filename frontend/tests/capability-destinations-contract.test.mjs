@@ -11,11 +11,10 @@ import { registerBundledDescriptor } from './support/bundledDescriptors.mjs'
 import apiEngines from '../../bundled/api_engines/frontend/index.js'
 import camera from '../../bundled/camera_angles/frontend/index.js'
 import video from '../../bundled/video/frontend/index.js'
-import live from '../../bundled/live/frontend/index.js'
 import scrape from '../../bundled/scrape/frontend/index.js'
 import civitai from '../../bundled/civitai_publish/frontend/index.js'
 
-const products = [apiEngines, camera, video, live, scrape, civitai]
+const products = [apiEngines, camera, video, scrape, civitai]
 test.beforeEach(() => {
   resetRegistry()
   for (const product of products) assert.equal(registerBundledDescriptor(product), true)
@@ -43,13 +42,12 @@ const CAPS_FULL = {
   ollama: { reachable: true, vision_model_ready: true },
   comfyui: { dir_valid: true, reachable: true, video_studio_ready: true,
     video_studio_options: { vfi: { available: true } } },
-  live: { ready: true, encoder: true }, video_encode: true,
+  video_encode: true,
   face_scoring: true, masks: true, watermark_inpaint: true,
   training_visible: true, studio_visible: true,
   civitai: { ok: true },
 }
-const CAPS_COMFY_OFF = { comfyui: { dir_valid: true, reachable: false },
-  live: { ready: false, encoder: true, missing: [] } }
+const CAPS_COMFY_OFF = { comfyui: { dir_valid: true, reachable: false } }
 
 const RIGS = [
   ['nothing configured', CAPS_EMPTY],
@@ -60,9 +58,9 @@ const RIGS = [
 test('every capability row carries a destination, in every rig', () => {
   for (const [name, caps] of RIGS) {
     const rows = deriveCapabilitySummary(caps)
-    // The fixed public fixture exposes 12 core capabilities and 14 product rows.
+    // The fixed public fixture exposes 12 core capabilities and 12 product rows.
     // Missing requirements stay counted; absent products are checked separately.
-    assert.equal(rows.length, 26, `${name}: expected core and active public product capabilities`)
+    assert.equal(rows.length, 24, `${name}: expected core and active public product capabilities`)
     for (const row of rows) {
       const dest = capabilityDestination(row)
       assert.ok(dest, `${name}: "${row.label}" has no destination`)
@@ -123,12 +121,12 @@ test('a pending row is not a missing one: own destination, own wording', () => {
   // Camera angles joins the pending set for the same reason Klein does: the
   // lane is asset-only, so with the weights on disk and only the process down
   // the honest state is "waiting for ComfyUI", never "install something".
-  // Smooth and Live wait with the 🎬 row: their verdict needs ComfyUI up
-  // (Smooth's packs are read from /object_info). DLSS has a worker of its
+  // Smooth waits with the 🎬 row: its verdict needs ComfyUI up (its packs
+  // are read from /object_info). DLSS has a worker of its
   // own and never waits on ComfyUI, so it is not in this list.
   assert.deepEqual(pending.map((r) => r.label),
     ['Klein (local)', '🖼️ Test Studio (images)', '📷 Camera angles (local)',
-      '🎬 Video Test Studio (beta)', '↗ Smooth (frame interpolation)', 'Live — local generation'],
+      '🎬 Video Test Studio (beta)', '↗ Smooth (frame interpolation)'],
     'ComfyUI down leaves Klein + Camera angles + the video rows + Test Studio pending')
   for (const row of pending) {
     assert.ok(row.note, `${row.label}: pending row must explain itself`)

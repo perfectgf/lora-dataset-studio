@@ -318,7 +318,7 @@ _BUNDLED_NODE_PACKS = {
     },
     # The MiniMax H3 block-attention switch (jacokon's FastH3 Live node,
     # Apache-2.0, carried in backend/comfy_nodes/lds_h3_attention with its
-    # LICENSE and NOTICE). Live and Video graft it for speed, and its list of
+    # LICENSE and NOTICE). Video grafts it for speed, and its list of
     # backends is ComfyUI's own answer to "can this Python import sageattention".
     'h3_attention_nodes': {
         'pack': 'MiniMax H3 block attention (after jacokon)',

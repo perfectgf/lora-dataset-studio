@@ -91,12 +91,11 @@ const CAPABILITY_STEP_ID = {
   // 39.5 GB, and it lives on the install step. The comfyui step would land on
   // nothing to press.
   '🎬 Video Test Studio (beta)': 'install',
-  // The Video lane's three doors: the DLSS 5 bridge card and the video
-  // install card (which lists the option node packs, Smooth's included) are
-  // both on the install screen; Live needs those weights first.
+  // The Video lane's doors: the DLSS 5 bridge card and the video install card
+  // (which lists the option node packs, Smooth's included) are both on the
+  // install screen.
   '✨ DLSS 5 neural rendering': 'install',
   '↗ Smooth (frame interpolation)': 'install',
-  '🔴 Live lane (beta)': 'install',
   'Captioning': 'ollama',
   'Auto-framing & head-crop': 'ollama',
   'Face-similarity scoring': 'quality',

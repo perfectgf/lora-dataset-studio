@@ -1,4 +1,4 @@
-"""Snapshots and owner-checked admission for the public Video and Live queue."""
+"""Snapshots and owner-checked admission for the public Video queue."""
 from dataclasses import dataclass
 import json
 
@@ -18,12 +18,10 @@ class QueueRecord:
 def _owner(metadata):
     if not isinstance(metadata, dict) or any(not isinstance(key, str) for key in metadata):
         return None
-    flags = (metadata.get('is_video_test') is True, metadata.get('is_live') is True)
-    if sum(flags) != 1 or any(key.startswith('is_') and key not in {'is_video_test', 'is_live'}
-                              for key in metadata):
+    if metadata.get('is_video_test') is not True or any(
+            key.startswith('is_') and key != 'is_video_test' for key in metadata):
         return None
-    owner, model = ('live', 'video_live') if flags[1] else ('video', 'video_lora_test')
-    return owner if metadata.get('model_name') == model else None
+    return 'video' if metadata.get('model_name') == 'video_lora_test' else None
 
 
 def _row(job_id):
@@ -79,7 +77,7 @@ class VideoQueue:
     def add_job(self, *, job_type, user_id, workflow_data, prompt, metadata, job_id=None, commit=True):
         owner = _owner(metadata)
         if job_type != 'image' or owner is None:
-            raise ValueError('Expected an owned Video or Live workflow.')
+            raise ValueError('Expected an owned Video workflow.')
         from app.job_queue import queue_manager
         with state_change_lock:
             if not is_available(owner):
@@ -112,18 +110,4 @@ def annotate_checkpoint_steps(rows, dataset_id, run_id, paths):
     return run_filter('video_lineage.checkpoints', rows, dataset_id, run_id, paths)
 
 
-def battle_session():
-    """Current cloud session of the independent Creature Battle product."""
-    from .lifecycle import is_available, state_change_lock
-    from importlib import import_module
-    from .plugin_services import ServiceUnavailable
-    with state_change_lock:
-        if not is_available('creature_battle'):
-            return None
-        api = import_module('lds_creature_battle.public_api_v1')
-        operation = getattr(api, 'battle_session', None)
-        if getattr(api, 'API_VERSION', None) != 1 or not callable(operation):
-            raise ServiceUnavailable('creature_battle', 'Update Creature Battle to use its cloud renderer.')
-        return operation()
-
-__all__ += ["require_comfyui_enqueue_ready", "annotate_checkpoint_steps", "battle_session"]
+__all__ += ["require_comfyui_enqueue_ready", "annotate_checkpoint_steps"]

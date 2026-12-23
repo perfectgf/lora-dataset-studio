@@ -12,6 +12,7 @@ from packaging.version import Version
 
 from ..compatibility import host_issues
 from ..manifest import ManifestNeedsNewerApp, parse_manifest
+from ..official import withdrawn
 from ..ownership import conflict
 from .client import NoCompatibleVersions, StoreError
 from .media_contract import parse_presentation
@@ -40,10 +41,11 @@ class Release:
 def parse_catalog(data, config):
     """The root configuration, not a publisher claim, authorizes historic IDs.
 
-    Any invalid entry still refuses the whole catalog, with one exception: a
+    Any invalid entry still refuses the whole catalog, with two exceptions. A
     release whose manifest uses vocabulary added after this app is left out on
-    its own. A members plugin declaring a new permission once made the entire
-    Patreon catalog unavailable on every older installation."""
+    its own: a members plugin declaring a new permission once made the entire
+    Patreon catalog unavailable on every older installation. A product LDS has
+    withdrawn is left out too, for the catalogs that still list it."""
     if not isinstance(data, dict) or data.get('schema_version') != 1:
         raise StoreError('The catalog format is not supported by this app.')
     products = data.get('products')
@@ -53,7 +55,7 @@ def parse_catalog(data, config):
     try:
         for product in products:
             plugin_id = product['id']
-            if config.scoped and not config.serves(plugin_id):
+            if (config.scoped and not config.serves(plugin_id)) or withdrawn(plugin_id):
                 continue
             # Every identity seen, not only the kept ones: a product whose
             # releases were all left out must still expose a duplicate of it.

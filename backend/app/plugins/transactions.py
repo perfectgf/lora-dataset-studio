@@ -102,8 +102,9 @@ def journals(root):
                 raise ValueError('invalid journal')
             ids = set()
             for item in value['items']:
-                _storage()._id(item['id'])
-                if (item['id'] in ids or item.get('action') not in {'install', 'update', 'remove', 'enable'}
+                # A journal is kept for history: it may name a product LDS no longer has.
+                if (not _storage().recorded_id(item['id']) or item['id'] in ids
+                        or item.get('action') not in {'install', 'update', 'remove', 'enable'}
                         or type(item.get('desired_enabled')) is not bool):
                     raise ValueError('invalid member')
                 ids.add(item['id'])
@@ -129,6 +130,21 @@ def pending(root):
                 for item in transaction['items']}, []
     except (OSError, ValueError) as exc:
         return {}, [{'id': 'plugins', 'error': str(exc)}]
+
+
+def leave_out_withdrawn(root, tx):
+    """LDS can be updated while a change to a product it no longer has is waiting.
+
+    That member is left out and the others still apply. A requested removal stays.
+    """
+    kept = [item for item in tx['items'] if item['action'] == 'remove' or _storage().known_id(item['id'])]
+    if len(kept) == len(tx['items']):
+        return
+    if kept:
+        tx['items'] = kept
+    else:
+        tx.update(phase='rolled_back', reason='LDS no longer has this plugin. Nothing was changed.')
+    _save(root, tx)
 
 
 def _digest(path):

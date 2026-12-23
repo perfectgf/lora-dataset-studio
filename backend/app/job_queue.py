@@ -123,6 +123,7 @@ def _job_owner_available(job):
         return True  # Existing workflow validation owns malformed core jobs.
     if not isinstance(metadata, dict):
         return False
+    # LDS no longer has 'live': a job it queued before the update has no owner and must not run.
     owners = {'is_live': 'live', 'is_video_test': 'video', 'is_bank_improve': 'image_upscale'}
     registry = active()
     if registry:

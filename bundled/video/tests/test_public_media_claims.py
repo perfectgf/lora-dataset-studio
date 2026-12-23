@@ -23,10 +23,7 @@ def manifest(pid):
 def test_video_claims_its_product_settings_and_leaves_shared_decoders_to_host():
     assert set(manifest('video')['owns']['config_sections']) == {
         'custom_shots', 'video_caption', 'video_bank'}
-    assert manifest('live')['owns']['config_sections'] == []
-    for pid in ('video', 'live'):
-        assert 'video_text' not in manifest(pid)['owns']['config_sections']
-        assert not {'live', 'neural_render', 'dlss'} & set(manifest(pid)['owns']['config_sections'])
+    assert not {'video_text', 'neural_render', 'dlss'} & set(manifest('video')['owns']['config_sections'])
 
 
 @pytest.mark.parametrize(('pid', 'expected'), [
@@ -40,17 +37,6 @@ def test_public_probes_are_declared_and_registered_by_their_product(host, pid, e
     assert expected <= set(manifest(pid)['owns']['probes'])
     assert expected <= {key for key, (owner, _fn) in loaded.probes.items() if owner == pid}
     assert 'video_text' not in loaded.probes
-
-
-def test_live_off_does_not_inspect_models_or_encoder(host, monkeypatch):
-    loaded = activate(host, {'live'})
-    from app import config
-    setup = importlib.import_module('lds_live.setup')
-    monkeypatch.setattr(setup, 'missing_weights', lambda: pytest.fail('OFF Live inspected H3 weights'))
-    monkeypatch.setattr(setup, 'encoder_ready', lambda: pytest.fail('OFF Live inspected the encoder'))
-    config.save_config({'plugins': {'enabled': {'live': False}}})
-    with host[0].app_context():
-        assert loaded.probes['live'][1]() == {}
 
 
 @pytest.mark.parametrize(('decode', 'detect', 'encode'), [
@@ -161,23 +147,6 @@ def test_civitai_off_never_resolves_credentials(host, monkeypatch):
     config.save_config({'plugins': {'enabled': {'civitai_publish': False}}})
     with host[0].app_context():
         assert loaded.probes['civitai'][1]() == {'ok': False, 'detail': 'plugin disabled'}
-
-
-def test_live_readiness_is_independent_of_video_plugin(host, monkeypatch):
-    loaded = activate(host, {'live'})
-    setup = importlib.import_module('lds_live.setup')
-    from lds_sdk import local_render
-    monkeypatch.setattr(setup, 'missing_weights', lambda: [])
-    monkeypatch.setattr(setup, 'encoder_ready', lambda: True)
-    monkeypatch.setattr(local_render, 'comfyui_reachable', lambda: True)
-    monkeypatch.setattr(setup.h3, 'studio_ready', lambda missing: not missing)
-    monkeypatch.setattr(setup.h3, 'option_availability', lambda: {'turbo': {'available': True}})
-    monkeypatch.setattr(setup.h3, 'sage_available', lambda: False)
-    with host[0].app_context():
-        result = loaded.probes['live'][1]()
-    assert loaded.records['video'].state == 'disabled'
-    assert result['ready'] and result['encoder'] and result['missing'] == []
-    assert result['options'] == {'turbo': {'available': True}}
 
 
 def test_shot_detection_install_is_owned_by_loaded_video_after_core_transfer(host, monkeypatch):
