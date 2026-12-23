@@ -1,13 +1,21 @@
 # Which LoRA trainer should I use? Do I need the command line?
-<!-- description: LDS trains LoRAs with ai-toolkit and writes its config for you, so runs start from the browser. Exported ZIPs also feed kohya_ss or OneTrainer. -->
+<!-- description: Train a LoRA in your browser with AI Toolkit or Fizgig in LoRA Dataset Studio. See which version includes both trainers and how to reuse training presets. -->
 
-LoRA Dataset Studio (LDS) trains with [ai-toolkit](https://github.com/ostris/ai-toolkit) and writes its training config for you: once ai-toolkit is installed and set in **Settings → Local tools**, which **Setup** can do for you in one click, you pick a recipe and start the run from the browser, with the queue and logs on the **Runs** page. Datasets also export as standard ZIPs of images with same-name `.txt` captions, so the same set can feed kohya_ss, OneTrainer or another trainer. The command line is needed only if you install ai-toolkit yourself: the one-click install needs an NVIDIA GPU and is not offered in Docker, and an existing install can be selected instead.
+**Train a LoRA from your photos and compare saved versions in your browser.** The GitHub download of LoRA Dataset Studio (LDS) supports [AI Toolkit](https://github.com/ostris/ai-toolkit). The [member update](../../README.md#latest-member-updates) integrates AI Toolkit and [Fizgig](https://github.com/shootthesound/Fizgig). You can install both on a supported NVIDIA PC, select one in your dataset’s **Training** tab and watch the previews in **Runs**. Each trainer has its own folder and environment.
+
+## Which trainer fits my dataset?
+
+Choose **AI Toolkit** for guided recipes based on the number of images, for FLUX.1 or for supported video LoRAs. Choose **Fizgig** to train an image LoRA in epochs with your local model files. On a model supported by both, use the same dataset and compare the results with a fixed prompt and seed. Local training needs no plugin.
+
+## Can I save my LoRA training settings?
+
+In AI Toolkit, save a named recipe under **My presets** and export or import it as JSON. For Fizgig, your browser remembers settings for each dataset and model. Members can also start with one of [60 published training presets](../../README.md#train-a-lora-with-ai-toolkit-or-fizgig), 25 for AI Toolkit and 35 for Fizgig.
 
 ![Runs page listing local and cloud training runs side by side](../screenshots/training/runs-hub.png)
 
 ## What LDS does with ai-toolkit
 
-ai-toolkit is the training engine. LDS runs it as a command-line process, from its own folder and its own Python environment (the one with PyTorch), and starts and stops it for you. The web interface that ships inside ai-toolkit is unrelated: LDS never launches it or reads it.
+AI Toolkit is the default trainer. LDS runs it as a command-line process, from its own folder and its own Python environment (the one with PyTorch), and starts and stops it for you. The web interface that ships inside ai-toolkit is unrelated: LDS never launches it or reads it.
 
 From the dataset's training panel, LDS:
 
@@ -34,9 +42,9 @@ For an architecture LDS does not support, or for experimental config keys, use a
 ## Limits
 
 - Local training needs an NVIDIA GPU with enough memory; see [how much VRAM a LoRA needs](lora-training-vram.md).
-- LDS drives ai-toolkit and no other trainer.
+- The trainer selector is available in the two-trainer update. You can export images and captions as a ZIP for kohya_ss or OneTrainer in either edition.
 - The Docker images and the RunPod image do not include local ai-toolkit training: connect an ai-toolkit on the host, or train in the cloud.
-- Without a suitable GPU, the [Cloud training](../../bundled/cloud_training/) plugin rents one per run on [vast.ai](https://cloud.vast.ai/?ref_id=683073) with your own API key, for Z-Image, Krea 2, FLUX.2 Klein and Qwen-Image 2.1. SDXL, FLUX.1 and Anima train locally only.
+- Without a suitable GPU, use [Cloud training](../../bundled/cloud_training/) to rent one on [vast.ai](https://cloud.vast.ai/?ref_id=683073) with your own API key. Model support varies by trainer. Cloud training with Fizgig requires an active membership.
 - If ai-toolkit uses conda, uv or the system Python and is not detected, fill the Python interpreter field; see [ai-toolkit isn't detected](../guide/troubleshooting.md#ai-toolkit-isnt-detected-conda--uv--no-venv).
 
 ## Related

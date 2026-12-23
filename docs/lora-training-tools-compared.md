@@ -1,18 +1,18 @@
 # LoRA Dataset Studio compared with kohya_ss, OneTrainer, AI Toolkit and FluxGym
 <!-- description: How LoRA Dataset Studio compares with kohya_ss, OneTrainer, AI Toolkit and FluxGym for LoRA training: models, captioning, checkpoint tests, installs. -->
 
-kohya_ss and OneTrainer fit people who want a dedicated trainer with many settings and model families, and FluxGym fits a FLUX.1 LoRA with the fewest choices on a 12 to 20 GB card. AI Toolkit has the longest model list of the four trainers, including Krea 2, Qwen-Image 2.1, FLUX.2 and video models, and it is the engine LoRA Dataset Studio (LDS) trains with. LDS adds the work around each run for seven image families, among them Krea 2, FLUX.1, FLUX.2 Klein and Qwen-Image 2.1: building, generating and captioning the dataset, launching guided runs and comparing checkpoints at a fixed seed through ComfyUI. Choose LDS when the dataset or the choice of checkpoint is the hard part, and a trainer on its own when you want full control of the training configuration or a model family LDS has no recipe for.
+kohya_ss and OneTrainer fit people who want a dedicated trainer with many settings and model families, and FluxGym fits a FLUX.1 LoRA with the fewest choices on a 12 to 20 GB card. AI Toolkit has the longest model list of the four trainers, including Krea 2, Qwen-Image 2.1, FLUX.2 and video models. The GitHub download of LoRA Dataset Studio (LDS) uses AI Toolkit. The member update [integrates AI Toolkit and Fizgig](faq/which-lora-trainer.md) so you can train the same dataset with either trainer. LDS adds the work around each run for seven image families, among them Krea 2, FLUX.1, FLUX.2 Klein and Qwen-Image 2.1: building, generating and captioning the dataset, launching guided runs and comparing checkpoints at a fixed seed through ComfyUI. Choose LDS when the dataset or the choice of checkpoint is the hard part, and a trainer on its own when you want full control of the training configuration or a model family LDS has no recipe for.
 
 ## At a glance
 
-Checked against each project's README in November 2026.
+The table compares the GitHub editions as documented in November 2026. The LDS trainer information was updated in December 2026.
 
 *Not documented* means the README does not say; the feature may still exist elsewhere in that project. LDS entries come from the LDS documentation.
 
-| | [LDS](../README.md) | [kohya_ss](https://github.com/bmaltais/kohya_ss) | [OneTrainer](https://github.com/Nerogar/OneTrainer) | [AI Toolkit](https://github.com/ostris/ai-toolkit) (the engine LDS uses) | [FluxGym](https://github.com/cocktailpeanut/fluxgym) |
+| | [LDS](../README.md) | [kohya_ss](https://github.com/bmaltais/kohya_ss) | [OneTrainer](https://github.com/Nerogar/OneTrainer) | [AI Toolkit](https://github.com/ostris/ai-toolkit) (the default LDS trainer) | [FluxGym](https://github.com/cocktailpeanut/fluxgym) |
 |---|---|---|---|---|---|
 | **What it is** | A studio for building datasets, captioning, running training and testing checkpoints, on top of AI Toolkit and ComfyUI | A GUI and CLI for training diffusion models with sd-scripts | A trainer for diffusion models, with a GUI and a CLI | A training suite for image, video and audio models, with a web UI or the CLI | A web UI for FLUX LoRA training on low VRAM, built on sd-scripts |
-| **Training engine** | AI Toolkit, installed separately, on your machine or on rented GPUs through the Cloud training plugin | sd-scripts; the GUI generates the CLI commands | Its own (`scripts/train.py`) | Itself (`run.py` with a YAML config) | sd-scripts (`sd3` branch) |
+| **Training engine** | AI Toolkit in the GitHub download. AI Toolkit and Fizgig in the member update | sd-scripts; the GUI generates the CLI commands | Its own (`scripts/train.py`) | Itself (`run.py` with a YAML config) | sd-scripts (`sd3` branch) |
 | **Interface** | Web app in one browser tab, served on your machine by default, with a guided flow from dataset to checkpoint | Gradio web UI and CLI | GUI window and CLI scripts | Web UI to start, stop and monitor jobs, with an optional access token; CLI | Gradio web UI; a hidden Advanced tab exposes every sd-scripts flag |
 | **Model families** | Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL, Anima; video LoRAs in beta | SD 1.5 and 2.x, SDXL, SD3, FLUX.1, Lumina Image 2.0, Anima, HunyuanImage-2.1 | FLUX.1, FLUX.2 Dev and Klein, Qwen Image, Z-Image, Chroma, Ernie Image, SD 1.5 to 3.5, SDXL, Würstchen-v2, Stable Cascade, PixArt, Sana, Hunyuan Video, inpainting models | Over 30 image models (among them Krea 2, FLUX.1, FLUX.2, Qwen-Image 2.1, Z-Image, SDXL, SD 1.5, Anima, Chroma, HiDream), edit models, Wan, LTX and MiniMax-H3 video, audio models | FLUX.1 dev, dev2pro and schnell; other bases can be added in `models.yaml` |
 | **Training types** | LoRA; a LoKr preset for Qwen-Image 2.1 characters; slider LoRAs (beta); full-model Krea 2 (experimental, cloud only) | LoRA, LoHa, LoKr, Dreambooth, fine-tuning, Textual Inversion, LECO | Full fine-tuning, LoRA, embeddings | LoRA and LoKr, with per-layer targeting; other methods not documented | FLUX LoRA |
@@ -45,7 +45,7 @@ Checked against each project's README in November 2026.
 - You start from one reference photo: LDS proposes the face, bust, body and back shots a character set needs, generates the missing ones locally with Klein or Krea 2 Edit, and face similarity helps you reject shots where the face drifts.
 - You start from a large folder: the Image Bank scores images, groups duplicates and people, and builds balanced shortlists to promote into a dataset.
 - You want captions in the style each family expects (prose for Krea 2, FLUX and Z-Image, booru tags for SDXL), with the trigger word added on export and per-trait rules for what the captions describe.
-- You would rather pick a recipe than write a config: LDS writes the AI Toolkit config for its seven image families, scales steps to the dataset, queues runs and continues from any saved epoch.
+- You would rather pick a recipe than write a config: LDS writes the AI Toolkit config for its seven image families, scales steps to the dataset, queues runs and can continue supported runs from a checkpoint.
 - You choose checkpoints by looking: Test Studio renders the checkpoints you pick at several strengths with the same seed and prompts, then lets you vote and rank them.
 
 Datasets export as standard ZIPs of images with same-name `.txt` captions, so a set built in LDS can feed kohya_ss, OneTrainer or another trainer, and captions written in another tool can be imported back.
@@ -66,7 +66,7 @@ Datasets export as standard ZIPs of images with same-name `.txt` captions, so a 
 
 ## Choose AI Toolkit directly if…
 
-AI Toolkit is the engine LDS drives, so this is a choice of interface, not of trainer.
+LDS can use the same AI Toolkit installation you already have. Running AI Toolkit directly gives you access to its full configuration.
 
 - You need a model LDS has no recipe for. Its README lists over 30 image models, edit models such as Qwen-Image-Edit and FLUX.1 Kontext, Wan, LTX and MiniMax-H3 video models, and audio models; the LDS feature reference itself recommends AI Toolkit directly for unsupported architectures and experimental configuration keys.
 - You want to edit the YAML config yourself, train only chosen layers or switch the network to LoKr.
@@ -86,7 +86,7 @@ Its README lists FLUX.1 bases only; the family table above shows which tools nam
 
 ## LDS limits
 
-- **Training needs AI Toolkit.** Local training uses a separate AI Toolkit install, set in **Settings → Local tools**; Qwen-Image 2.1 needs a recent toolkit with `qwen_image_2` support. LDS has recipes for seven image families, not for every model AI Toolkit supports.
+- **Trainer support depends on the edition.** The GitHub download connects to a separate AI Toolkit installation. The member update also supports Fizgig for image LoRAs. With AI Toolkit, Qwen-Image 2.1 needs a recent toolkit with `qwen_image_2` support. LDS has recipes for seven image families, not for every model AI Toolkit supports.
 - **Generation and testing need ComfyUI.** Generating dataset shots locally, Test Studio and Canvas generation need a reachable ComfyUI with matching models; Setup downloads the generation models. Training on official Hugging Face bases does not need ComfyUI, but SDXL training takes its base checkpoint from ComfyUI's model folders.
 - **VRAM.** Importing, sorting and manual captioning need no GPU. Auto-captioning takes about 8 GB of VRAM and local generation about 16 GB, on NVIDIA cards; training needs the amounts in the table above, and Qwen-Image 2.1 has not been measured in LDS. 16 GB of system RAM is recommended, and the app does not check it.
 - **Platform.** The full local stack targets Windows 10/11; Linux and macOS run the API-only mode, through `start.sh` or a manual venv. The Docker images and the RunPod image do not include AI Toolkit: the GPU Docker lanes use a host install or cloud training, and the no-GPU image and the RunPod pod have no local training.
