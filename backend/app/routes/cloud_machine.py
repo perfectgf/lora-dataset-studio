@@ -123,7 +123,8 @@ def profile():
 def _work_on_its_way():
     """While the saved work is on its way back here, the base it replaces takes no change."""
     if (request.method in ('GET', 'HEAD', 'OPTIONS') or not capabilities.cloud_machine()
-            or request.path.startswith(('/api/cloud-machine/', '/api/setup/', '/api/plugins/'))):
+            or (request.path.startswith(('/api/cloud-machine/', '/api/setup/', '/api/plugins/'))
+                and request.path != '/api/cloud-machine/dataset')):
         return None
     message = incoming.returning()
     return (jsonify({'ok': False, 'error': message, 'code': 'work_returning'}), 503) if message else None

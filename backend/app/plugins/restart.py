@@ -26,7 +26,7 @@ _ACTIVE_QUEUE = ('pending', 'processing', 'sent_to_comfy', 'cancel_requested', '
 # their own request look like the work they wait for.
 _SELF_GATED = ('/api/plugins/apply', '/api/update/patreon/apply', '/api/cloud-machine/work/commit')
 # A restart may cut these short: the computer that sends the files goes on where they stopped.
-_RESUMED = ('/api/cloud-machine/work/put',)
+_RESUMED = ('/api/cloud-machine/work/put', '/api/cloud-machine/pieces')
 
 
 class RestartBlocked(RuntimeError):

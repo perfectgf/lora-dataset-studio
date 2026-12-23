@@ -293,8 +293,9 @@ def test_nothing_changes_on_the_machine_while_the_work_comes_back(rentals):
     rent, save = rentals
     kept, two = save(_worked(rent)), rent('two')
     _send_back(two, kept, commit=False)
-    status, data = two.post_json('/api/dataset/create', {'name': 'too early'})
-    assert status == 503 and data['code'] == 'work_returning' and 'would be lost' in data['error']
+    for path in ('/api/dataset/create', '/api/cloud-machine/dataset'):
+        status, data = two.post_json(path, {'name': 'too early'})
+        assert status == 503 and data['code'] == 'work_returning' and 'would be lost' in data['error']
     assert two.get_json('/api/health')[0] == 200
     with two.inside():
         incoming._heard, before = 0, incoming._read()['at']
