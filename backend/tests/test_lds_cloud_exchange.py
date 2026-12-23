@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import threading
 import time
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -130,6 +131,37 @@ def test_a_dataset_of_a_replaced_or_damaged_save_is_refused_with_the_reason(stud
     assert exchange.saved(None)['problem'] == 'LDS could not read this save.'
 
 
+def _weights(weights, key='diffusion_model.layers.0.attention.to_q.lora_A.weight'):
+    """A file AI Toolkit saves for Z-Image."""
+    head = json.dumps({'__metadata__': {'ss_base_model_version': 'zimage'}, key: {'dtype': 'U8', 'shape': [len(weights)],
+                                                                                 'data_offsets': [0, len(weights)]}}).encode()
+    return len(head).to_bytes(8, 'little') + head + weights
+
+
+def test_a_training_no_one_put_in_comfyui_there_goes_into_the_folder_of_its_family(studio, client, tmp_path):
+    first, second = _weights(b'first' * 9), _weights(b'other' * 9)             # one recipe trained twice: one name, one size
+    output = Path(cfg.aitoolkit_path('output'))
+    for path, content in {'a/lora_bob/lora_bob_000000250.safetensors': b'x', 'a/lora_bob/lora_bob.safetensors': first,
+                          'b/lora_bob/lora_bob.safetensors': second,
+                          'c/whole/whole.safetensors': _weights(b'model', 'diffusion_model.layers.0.attention.to_q.weight')}.items():
+        (output / path).parent.mkdir(parents=True, exist_ok=True)
+        (output / path).write_bytes(content)
+    save = _saved(tmp_path)
+
+    def add(path):
+        body = {'save': save['id'], 'root': 'output', 'path': path}
+        return client.post('/api/lds-cloud/work/lora', json=body).get_json()
+    offered = {item['path']: (item['here'], item['can_add']) for item in exchange.saved(None)['loras']}
+    assert offered == {'a/lora_bob/lora_bob.safetensors': (False, True), 'b/lora_bob/lora_bob.safetensors': (False, True),
+                       'c/whole/whole.safetensors': (False, False)}
+    assert add('a/lora_bob/lora_bob.safetensors')['name'] == 'lora_bob.safetensors'
+    assert {item['path']: item['here'] for item in exchange.saved(None)['loras']}['b/lora_bob/lora_bob.safetensors'] is False
+    assert add('b/lora_bob/lora_bob.safetensors')['name'] == add('b/lora_bob/lora_bob.safetensors')['name'] == 'lora_bob_2.safetensors'
+    assert [(studio / 'z image' / name).read_bytes() for name in ('lora_bob.safetensors', 'lora_bob_2.safetensors')] == [first, second]
+    assert [item['here'] for item in exchange.saved(None)['loras']] == [True, True, False]
+    assert 'which folder' in add('c/whole/whole.safetensors')['error']
+
+
 def test_a_lora_goes_into_comfyui_or_is_downloaded(studio, client, tmp_path):
     _worked(studio)
     save = _saved(tmp_path)
@@ -139,8 +171,8 @@ def test_a_lora_goes_into_comfyui_or_is_downloaded(studio, client, tmp_path):
     assert (placed['path'], placed['here'], placed['can_add']) == ('krea/lora_alice_000001000_rl1.safetensors', False, True)
     assert (unplaced['name'], unplaced['can_add']) == ('lora_x_000001500.safetensors', False)       # only its last save
     (studio / 'krea/lora_alice_000001000.safetensors').write_bytes(b'another one of that name')
-    said = client.post('/api/lds-cloud/work/lora', json={'save': save['id'], 'path': placed['path']}).get_json()
-    assert said['name'] == 'lora_alice_000001000 2.safetensors'
+    said = client.post('/api/lds-cloud/work/lora', json={'save': save['id'], 'root': 'loras', 'path': placed['path']}).get_json()
+    assert said['name'] == 'lora_alice_000001000_2.safetensors'
     assert (studio / 'krea' / said['name']).read_bytes() == b'weights'
     (studio / 'krea/lora_alice_000001000.safetensors').write_bytes(b'weights')
     assert exchange.saved(None)['loras'][0]['here']

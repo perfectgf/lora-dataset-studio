@@ -147,7 +147,7 @@ function FromMachine({ sync, saved, ready, onMove }) {
   const show = () => run(async () => { await read('', true); setOpen(true); await onMove() })
   const add = (id) => run(async () => { await postJson(`${BASE}/work/add`, { save: work.id, id }); await onMove() })
   const addLora = (item) => run(async () => {
-    const { name } = await postJson(`${BASE}/work/lora`, { save: work.id, path: item.path })
+    const { name } = await postJson(`${BASE}/work/lora`, { save: work.id, root: item.root, path: item.path })
     toast.success(`${name} is in your ComfyUI.`)
     await read(work.id)
   })

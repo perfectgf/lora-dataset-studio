@@ -91,7 +91,7 @@ def add_dataset():
 @bp.post('/lora')
 def add_lora():
     data = _body()
-    return _answer(lambda: jsonify({'ok': True, 'name': exchange.add_lora(str(data.get('save')), data.get('path'))}))
+    return _answer(lambda: jsonify({'ok': True, 'name': exchange.add_lora(str(data.get('save')), data.get('root'), data.get('path'))}))
 
 
 @bp.get('/lora')

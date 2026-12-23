@@ -9,6 +9,8 @@ A dataset comes back as a backup does. Another LDS, in its own process, opens a 
 base beside its files and writes a full backup of that dataset (``extract``), which this one restores.
 """
 import contextlib
+import functools
+import hashlib
 import json
 import logging
 import os
@@ -295,33 +297,62 @@ def _here(pictures):
 def _loras(files):
     """The LoRAs of ComfyUI on the machine, then the last save of each training that was not put there."""
     weights = [item for item in files if item['path'].lower().endswith('.safetensors')]
-    placed, known = {item['sha256'] for item in weights if item['root'] == 'loras'}, _comfyui_loras()
-    out = [{'root': 'loras', 'path': item['path'], 'name': item['path'].rsplit('/', 1)[-1], 'bytes': item['size'],
-            'here': known is not None and (_lora_place(item['path']), item['size']) in known, 'can_add': known is not None}
-           for item in weights if item['root'] == 'loras']
-    last = {}
+    in_comfyui, root, last = [item for item in weights if item['root'] == 'loras'], workset.loras_root(), {}
     for item in weights:
         if item['root'] == 'output':
             folder, step = item['path'].rpartition('/')[0], _STEP.search(item['path'])
             rank = int(step.group(1)) if step else sys.maxsize       # AI Toolkit's final file has no number
             if folder not in last or rank > last[folder][0]:
                 last[folder] = (rank, item)
-    out += [{'root': 'output', 'path': item['path'], 'name': item['path'].rsplit('/', 1)[-1], 'bytes': item['size'],
-             'here': False, 'can_add': False} for _rank, item in last.values() if item['sha256'] not in placed]
+    placed, here = {item['sha256'] for item in in_comfyui}, _comfyui_loras(root, {item['size'] for item in weights})
+    out = [{'root': item['root'], 'path': item['path'], 'name': item['path'].rsplit('/', 1)[-1], 'bytes': item['size'],
+            'here': _mark(vault.object_path(item['sha256'])) in here, 'can_add': bool(root and _place(item))}
+           for item in (*in_comfyui, *(item for _rank, item in last.values() if item['sha256'] not in placed))]
     return sorted(out, key=lambda lora: lora['name'].lower())
 
 
 def _lora_place(path):
-    """Where a LoRA of the machine goes below this ComfyUI's folder. The run its name gives is one of the machine."""
+    """The name a LoRA of the machine gets here. The run it names is one of the machine."""
     return '/'.join(_plain(part) for part in _RUN_TAG.sub('', path).split('/'))
 
 
-def _comfyui_loras():
-    """{(place, size)} of the LoRAs of this computer's ComfyUI, or None when LDS does not know its folder."""
-    root = workset.loras_root()
-    if not root:
+def _place(item):
+    """Where a LoRA goes below this ComfyUI's folder: as on the machine, or in the folder of its family when no
+    one put it in ComfyUI there. None when LDS cannot tell."""
+    if item['root'] == 'loras':
+        return _lora_place(item['path'])
+    from .. import lora_training as lt
+    path, folder = str(vault.object_path(item['sha256'])), None
+    with contextlib.suppress(ValueError):
+        if any('lora' in key or 'lokr' in key for key in lt._read_safetensors_header(path)[1]):      # not a whole model
+            folder = lt._FAMILY_SUBDIR.get(lt.detect_lora_arch(path))
+    return folder and f"{folder}/{_lora_place(item['path'].rsplit('/', 1)[-1])}"
+
+
+def _comfyui_loras(root, sizes):
+    """What tells the LoRAs of this computer's ComfyUI from others, for the ones of those sizes."""
+    return {_mark(real) for path, real, info in (workset._walk(root) if root else ())
+            if info.st_size in sizes and path.lower().endswith('.safetensors')} - {None}
+
+
+def _mark(path):
+    """What tells a LoRA from another: its size and pieces of its weights. Two trainings of one dataset often
+    give files of one name and one size."""
+    try:
+        info = os.stat(path)
+        return info.st_size, _pieces(str(path), info.st_size, info.st_mtime_ns)
+    except OSError:
         return None
-    return {(_lora_place(path), info.st_size) for path, _real, info in workset._walk(root) if path.lower().endswith('.safetensors')}
+
+
+@functools.lru_cache(maxsize=4096)
+def _pieces(path, size, _changed):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as file:
+        for part in (1, 2, 3):
+            file.seek(max(0, size * part // 3 - (1 << 16)))
+            digest.update(file.read(1 << 16))
+    return digest.digest()
 
 
 # ── one LoRA ────────────────────────────────────────────────────────────────
@@ -338,23 +369,25 @@ def lora_file(save_id, root, path):
     return vault.object_path(_file(save_id, root, path)['sha256']), _lora_place(path).rsplit('/', 1)[-1]
 
 
-def add_lora(save_id, path):
-    """Copy a LoRA of the machine into this computer's ComfyUI, in the same folder."""
+def add_lora(save_id, root, path):
+    """Copy a LoRA of the machine into this computer's ComfyUI, in the folder it had there or the one of its family."""
     from .. import full_backup
-    item, root = _file(save_id, 'loras', path), workset.loras_root()
-    if not root:
+    item, folder = _file(save_id, root, path), workset.loras_root()
+    if not folder:
         raise Refused('LDS does not know your ComfyUI folder yet: set it in Settings, or download the LoRA.')
-    dest = Path(root, *_lora_place(path).split('/'))
-    number = 2
-    while dest.exists() and dest.stat().st_size != item['size']:      # another LoRA of that name stays
-        dest = dest.with_name(re.sub(r'( \d+)?\.safetensors$', f' {number}.safetensors', dest.name, flags=re.I))
+    place, source, number = _place(item), vault.object_path(item['sha256']), 2
+    if not place:
+        raise Refused('LDS cannot tell which folder of ComfyUI this file goes to. Download it.')
+    first = dest = Path(folder, *place.split('/'))
+    while dest.exists() and _mark(dest) != _mark(source):      # another LoRA of that name stays
+        dest = first.with_name(f'{first.stem}_{number}.safetensors')
         number += 1
     if not dest.exists():
-        full_backup.ensure_free_space([(root, item['size'])], 'add this LoRA')
+        full_backup.ensure_free_space([(folder, item['size'])], 'add this LoRA')
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + '.part')
         try:
-            shutil.copyfile(vault.object_path(item['sha256']), part)
+            shutil.copyfile(source, part)
             os.replace(part, dest)
         finally:
             part.unlink(missing_ok=True)
