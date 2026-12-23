@@ -180,15 +180,16 @@ def wake():
 def save_now():
     """The person looks at what is saved here: save the machine's last work first, unless it was just done."""
     key, record, now = _vast_key(), machine.load(folder()), time.time()
-    if (key and record and record.get('id') and not record.get('restore_failed') and _may_save(record)
+    if (key and record and record.get('id') and not record.get('restore_failed') and opened(record)
             and not any(busy(name) for name in LEAVING) and now - ((status()['backup'] or {}).get('looked') or 0) > LOOK_AGAIN):
         if spawn('backup', periodic_backup, key, record, showing={'done': 0, 'total': 0, 'looked': now}):
             _last['backup'] = now
 
 
-def _may_save(record):
-    """A machine still being prepared has nothing of the person before their saved work is back on it."""
-    return not record.get('prepare') or bool(record.get('prepared') or (record.get('returning') or {}).get('placed'))
+def opened(record):
+    """Whether the person can work on this machine: their saved work is back on it and LDS will not restart
+    there any more. What only installs or downloads can still be on its way."""
+    return not record.get('prepare') or bool(record.get('prepared') or record.get('opened'))
 
 
 def send_now():
@@ -287,7 +288,7 @@ def tick():
     if back.get('placed') and not back.get('whole') and now - _last['return'] >= PREPARE_RETRY:
         _last['return'] = now
         spawn('return', bring_rest, key, record)
-    if _may_save(record) and now - _last['backup'] >= BACKUP_EVERY:
+    if opened(record) and now - _last['backup'] >= BACKUP_EVERY:
         _last['backup'] = now
         spawn('backup', periodic_backup, key, record)
     if now - _last['datasets'] >= PREPARE_RETRY and exchange.due(record):
@@ -1049,9 +1050,13 @@ class _Preparation:
             self.active.pop(step['id'], None)
             if problem:
                 self.failed.append({name: step[name] for name in ('id', 'label', 'kind', 'key')} | {'message': problem})
+            before = self._opens()
             self.done.add(step['id'])
-            machine.note(folder(), self.record['id'], prepared_steps=sorted(self.done), failed_steps=self.failed, **fields)
-            _set('prepare', active=list(self.active.values()), failed=list(self.failed), done=self._count(), opens=self._opens())
+            opens = self._opens()
+            machine.note(folder(), self.record['id'], prepared_steps=sorted(self.done), failed_steps=self.failed, opened=opens, **fields)
+            _set('prepare', active=list(self.active.values()), failed=list(self.failed), done=self._count(), opens=opens)
+        if opens and not before:
+            wake()                                            # the datasets that wait for this machine go now
 
     # one step
 
@@ -1146,6 +1151,7 @@ class _Preparation:
     def go(self, link):
         lost = (channel.ChannelError, vast.VastError, Halt)
         todo = [step for step in self.steps if step['id'] not in self.done]
+        machine.note(folder(), self.record['id'], opened=self._opens())
         _set('prepare', machine=self.record['id'], state='running', total=len(self.steps), done=self._count(), active=[],
              notes=self.notes, failed=list(self.failed), message='', opens=self._opens())
         if todo:
@@ -1189,7 +1195,7 @@ def retry(record):
     if busy('prepare'):
         return
     failed = {item.get('id') for item in record.get('failed_steps') or []}
-    fields = {'prepared': False, 'failed_steps': [],
+    fields = {'prepared': False, 'opened': False, 'failed_steps': [],
               'prepared_steps': [step for step in record.get('prepared_steps') or [] if step not in failed]}
     if (record.get('returning') or {}).get('error'):
         fields['returning'] = {'id': record['returning']['id']}

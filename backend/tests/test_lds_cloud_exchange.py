@@ -205,7 +205,7 @@ def test_the_datasets_the_person_picks_go_to_the_machine_once(studio, client, mo
     assert not exchange.due(RECORD)
     assert client.post('/api/lds-cloud/work/send', json={'ids': [ds.id]}).status_code == 200
     assert exchange.due(RECORD) and not exchange.due({**RECORD, 'prepared': False})
-    assert exchange.due({**RECORD, 'prepared': False, 'prepared_steps': ['apply']})       # its restart is done
+    assert exchange.due({**RECORD, 'prepared': False, 'opened': True})                    # it still installs
     link.lose = True                                       # imported there, but the answer never came
     exchange.send_waiting('k', RECORD)
     assert worker.status('7')['datasets']['state'] == 'paused' and exchange.waiting() == [{'id': ds.id, 'name': 'Alice', 'error': ''}]

@@ -143,7 +143,7 @@ def _next():
 
 def due(record):
     """Whether a dataset waits and the machine can take it: the restart on the person's base is behind it."""
-    return bool(record.get('prepared') or 'apply' in (record.get('prepared_steps') or [])) and _next() is not None
+    return worker.opened(record) and _next() is not None
 
 
 def send_waiting(key, record):

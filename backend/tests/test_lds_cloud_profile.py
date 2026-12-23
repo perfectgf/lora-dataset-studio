@@ -15,7 +15,7 @@ import pytest
 from app import config as cfg
 from app.routes import lds_cloud as routes
 from app.services import civitai_link
-from app.services.lds_cloud import channel, journal, machine, models, profile, vast, worker
+from app.services.lds_cloud import channel, exchange, journal, machine, models, profile, vast, worker
 
 SHA = 'ab' * 32
 
@@ -495,6 +495,27 @@ def test_the_preparation_runs_in_order_and_resumes_nothing_twice(computer, monke
     fake.calls.clear()
     worker.prepare('k', record)                                  # nothing is done twice
     assert [c for c in fake.calls if c[0] in ('POST', 'UPLOAD')] == []
+
+
+@pytest.mark.parametrize('restarts', [False, True])
+def test_a_machine_takes_the_datasets_that_wait_while_it_still_installs(computer, monkeypatch, restarts):
+    """A first machine often has no restart to wait for: neither plugins nor saved work come back on it."""
+    if restarts:
+        _saved_profile()
+    else:
+        profile.save(worker.folder(), {**profile._empty(), 'setup': {'face_scoring': {'action': 'face_scoring'}}})
+    monkeypatch.setattr(exchange, '_next', lambda: {'id': 1})
+    took = {}
+
+    class Machine(FakeMachine):
+        def post_json(self, path, body=None, timeout=None):
+            took.setdefault(path, exchange.due(machine.load(worker.folder())))
+            return super().post_json(path, body, timeout)
+    fake = Machine()
+    monkeypatch.setattr(worker, 'connect', lambda key, record, force=False: fake)
+    worker.prepare('k', computer)
+    assert took['/api/cloud-machine/settings'] is False and took['/api/setup/install/face_scoring'] is True
+    assert took.get('/api/plugins/apply', False) is False
 
 
 def test_the_preparation_restarts_comfyui_at_the_plugins_restart_and_at_its_end_only(computer, monkeypatch):
