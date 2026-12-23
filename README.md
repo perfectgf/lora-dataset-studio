@@ -8,7 +8,7 @@
 
 Dataset Forge is one of the [17 public plugins](#plugins). [Member plugins](#member-plugins) include Creative Library and tools to relight a portrait, turn your footage into a first-person video, upscale a clip or make a short film from a script.
 
-[**Install**](#setup--install) · [7-minute LoRA demo](#character-lora-demo) · [20-second character swap](https://www.patreon.com/Loraperfectgf/posts/lds-character-to-178550269) · [Explore 81 tools](#what-it-does) · [GPU requirements](#minimum-requirements) · [Docs](docs/README.md) · [Discord](https://discord.gg/RYmF7qMfdh)
+[**Install**](#setup--install) · [7-minute LoRA demo](#character-lora-demo) · [Patreon tutorials](#patreon-tutorials) · [Explore 81 tools](#what-it-does) · [GPU requirements](#minimum-requirements) · [Docs](docs/README.md) · [Discord](https://discord.gg/RYmF7qMfdh)
 
 <table>
   <tr>
@@ -204,6 +204,37 @@ Turn long videos into training clips: cut, measure, clean and caption the shots 
 - **See which shots may be generated**: flags clips whose motion looks generated. A hint, not a verdict.
 
 Dependencies vary by feature. Bank search ranks matches; it does not guarantee exclusions. Undo covers specific actions, and **Delete rejected** can remove source files after confirmation. Video and slider workflows are experimental. See the [feature reference](docs/guide/features.md), [requirements](docs/guide/requirements.md) and [known limitations](docs/guide/known-limitations.md) for the detailed behavior.
+
+## Patreon tutorials
+
+Follow the **“I integrated”** series to build a dataset from your footage, train a LoRA or edit your own photos and videos. Some tutorials use [member features](#latest-member-updates) or [member plugins](#member-plugins).
+
+### Datasets and LoRA training
+
+- [Generate new camera angles from one photo](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179048915)
+- [Extract sharp frames from your videos for a training dataset](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179049305)
+- [Find near-duplicates and decide which photos to keep](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178817286)
+- [Choose a training preset for your model from 60 options](https://www.patreon.com/Loraperfectgf/posts/i-integrated-60-178817138)
+- [Choose a LoRA checkpoint from previews in Fizgig or AI Toolkit](https://www.patreon.com/Loraperfectgf/posts/i-integrated-two-178741770)
+- [Restore your datasets and LoRAs on another machine with LDS Cloud](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179049421)
+
+### Photos and characters
+
+- [Pose and frame your character in 3D before generating a portrait](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179049379)
+- [Place several LoRA characters in one scene](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179049152)
+- [Try five lighting setups on the same portrait with Studio Light](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178816551)
+- [Edit just one part of a photo with masked inpainting](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178816933)
+- [Refine a MOSS image at higher resolution in a second pass](https://www.patreon.com/Loraperfectgf/posts/i-integrated-two-179029303)
+
+### Video and filmmaking
+
+- [Turn your story into a short film and redo a single shot](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179123344)
+- [Plan scenes on a storyboard and check continuity across cuts](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178817201)
+- [Replace a character in a 20-second clip using one portrait](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178550269)
+- [Turn your footage into a first-person video](https://www.patreon.com/Loraperfectgf/posts/i-integrated-pov-178817398)
+- [Add or replace an object in a moving shot](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178817334)
+- [Replace your video background without drawing a mask](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178608838)
+- [Preview a one-second sample before upscaling your video to twice its width and height](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179049341)
 
 ## Screenshots
 
