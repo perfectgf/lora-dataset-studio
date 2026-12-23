@@ -58,7 +58,60 @@ People shown in the demo and screenshots are AI-generated.
 
 ## What it does
 
-[Images](#create-and-edit-images-from-your-own-photos) · [Datasets](#build-a-dataset-from-one-photo) · [Image Bank](#sort-a-big-folder-with-the-image-bank) · [Training](#train-without-writing-a-config) · [Video](#turn-a-photo-or-a-story-into-a-video) · [Export](#keep-control-of-your-files)
+The whole studio at a glance. Lines marked `member` need a [membership](#latest-member-updates). Everything else is free for noncommercial use, and the [plugin list](#plugins) has a few more add-ons.
+
+**📷 Datasets**
+
+- **Generate variations** builds a dataset from one photo with new angles, expressions and outfits, on your computer or through Gemini, ChatGPT or OpenRouter.
+- **Image Bank** sorts a big folder. Search by description, group faces and spot duplicates, blurry shots and missing views.
+- **Captions** follow the model you train, as sentences or tags. Compare them on one photo, then edit the whole set in batches.
+- **Cleanup** crops, scores face similarity, finds similar images and removes watermarks or burned-in text.
+- **Web scraping** imports pictures and clips from Reddit, Pexels or a gallery page.
+- **Body** `member` generates 14 body shots from one front photo, even if the face is out of frame.
+- **Dataset Pilot** `member` builds one face dataset per person from your references and resumes after a stop.
+- **Video Frames, Art Sources and Telegram Archive** `member` collect images from your videos, art sites and Telegram chats.
+
+**🧠 LoRA training & cloud**
+
+- **AI Toolkit** trains characters, styles, concepts and sliders from your browser for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima.
+- **Cloud training** rents a GPU, follows the run and brings your LoRAs home. It can also train a full Krea 2 model.
+- **LDS Cloud** runs the whole studio on a rented GPU and brings your work back.
+- **Checkpoint tests** compare saved versions with the same prompt and seed, at several strengths.
+- **Canvas** puts all your runs on one board to compare and blend them. **Model tools** merges LoRAs into a checkpoint.
+- **Fizgig, 60 presets and more models** `member` give you a second trainer, ready-made settings, and LoRAs for Ideogram 4.6, MOSS-Image and MiniMax H3-Image.
+- **LoRA Manager** `member` combines LoRAs from different datasets, imports yours and bakes them into a checkpoint.
+
+**🎨 Images & Studio**
+
+- **Test Studio** generates with your LoRAs or a base model alone. Reuse prompts from Civitai’s top images and run several in one batch.
+- **Ideogram 4.6** writes readable text in an image, repaints one area, extends the frame or draws variants.
+- **Camera angles** shows your photo from another viewpoint. **360° Panorama** turns photos or a description into a place you can look around in.
+- **Remove Background** cuts out your subject. **SeedVR2** and **Klein Improve** restore and upscale a picture.
+- **Creative Library and Prompt Writer** `member` build a prompt from illustrated outfits, poses and scenes, or from a few words.
+- **Photo shoot and Multi-subject** `member` let you pose a character in 3D, or put two to eight in one picture, each with its own LoRA.
+- **MiniMax H3-Image** `member` creates or edits a picture, or combines up to 16 references.
+- **Studio Light, Image Adjust, Face Swap and Steppe** `member` relight a picture, correct its colors, change the face or enlarge it up to four times.
+
+**🎬 Film & video**
+
+- **Video lane** turns a photo or a prompt into a clip of up to 15 seconds. Extend it or smooth the motion.
+- **MoBack** changes the background and lighting of your clip without a mask.
+- **Video datasets (beta)** cut footage into captioned clips to train a video LoRA, which is still experimental.
+- **Character Swap** `member` replaces a character in your video, or just the head, using one portrait.
+- **Film Director (beta)** `member` turns a story and cast photos into a storyboard, then a film with sound. Redo one shot without touching the others.
+- **First-person POV (beta)** `member` shows your footage through your subject’s eyes.
+- **Video Studio, Video Crop and Video Upscale** `member` trim, join and reframe clips, add titles and music, and double the resolution.
+
+**🛠️ Everyday tools**
+
+- **Gallery** keeps every image with the prompt and settings that made it.
+- **Backup and export** save a dataset with its captions and runs, make a training ZIP or copy a LoRA to ComfyUI.
+- **Publishing** sends a dataset to Hugging Face, or a model and its example images to Civitai.
+- **Phone access** opens LDS on your phone or tablet through a protected connection.
+- **Agent Connection** `member` lets Claude Code, Codex or another AI assistant build datasets, train and create images for you.
+- **Civitai Studio and RedGIFs** `member` prepare a complete model page or post a finished clip.
+
+Details and screenshots: [Images](#create-and-edit-images-from-your-own-photos) · [Datasets](#build-a-dataset-from-one-photo) · [Image Bank](#sort-a-big-folder-with-the-image-bank) · [Training](#train-without-writing-a-config) · [Video](#turn-a-photo-or-a-story-into-a-video) · [Export](#keep-control-of-your-files)
 
 ### Create and edit images from your own photos
 
