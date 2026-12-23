@@ -1,23 +1,15 @@
-## LoRA Dataset Studio V2
+## Train and create with your own photos on a rented GPU
 
-**V2 is the maintained LDS release.** Existing ZIP installations can upgrade from **Settings → Maintenance → Update & restart**, keeping datasets, media and history. Git installations still on the former `main` branch must first [switch to `v2`](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md). Optional features are plugins: open **Plugins → Store** after updating, install the ones you use and review their settings before the first run.
+No NVIDIA card, or not enough memory for the model you want? Open **LDS Cloud**: LDS rents an RTX 4090 or 5090 on vast.ai with your own account, installs itself there and opens in your browser. Pick datasets on your computer and LDS copies them to the machine. The LoRAs, datasets and images you make there come back to your computer.
 
-### Install the core, then choose your plugins
+On a new installation, Setup first asks where LDS runs: choose **In the cloud**. After an update, open **LDS Cloud** from the side menu. A machine costs about $0.50 per hour, billed by vast.ai. LDS copies your settings and service API keys to it, except your vast.ai key. Before your first rental, read [what is saved, what Destroy erases and when billing stops](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.11.16.7/docs/guide/vast.md#stop-or-destroy).
 
-Download **`LoRA-Dataset-Studio-windows.zip`** below, extract it into a new folder and double-click **`start.bat`**. The launcher prepares a compatible Python environment. Complete the core Setup, then open **Plugins → Store** to install the features you want. Each plugin has its own settings and preparation steps, including required ComfyUI custom nodes. Importing and organising datasets does not require a plugin.
+You can also extend or reframe a picture with Ideogram 4.6, draw variants of it, or use your own reference images in text to image.
 
-**Free public plugins are available through the Store.** Each plugin describes its features and preparation requirements. Paid API engines and rented GPUs still charge separately when you choose to use them.
+### Update or install
 
-The core and these public plugins are available at no charge, with their source published under the project's PolyForm Noncommercial license. New LDS versions reach [Patreon](https://www.patreon.com/c/Loraperfectgf) members (**LDS Member**) first, then everyone, and some plugins are members-only; the version you have stays free and keeps working. Usage statistics are optional and off by default; the app asks before sharing, and you can change your choice in **Settings → Maintenance**.
+- In LDS, open **Settings → Maintenance** and choose **Update & restart** when your current jobs finish.
+- For a new installation, download **LoRA-Dataset-Studio-windows.zip**, extract it into a new folder and run **start.bat**. See the [installation guide](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.11.16.7/README.md#setup--install).
+- If your Git installation still tracks the former `main` branch, [switch to `v2`](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md) before updating.
 
-### Two ways to install and update
-
-**ZIP installations:** **Update & restart** installs the next published release, preserving your data and local configuration. The ZIP below contains the core; plugins are installed and updated separately through the Store.
-
-**Git installations:** `v2` is the default and maintained branch. **Update & restart** follows the commits of your checkout's configured branch. The former `main` branch is now the frozen `v1` branch; it receives no further updates. Follow the [migration instructions](https://github.com/perfectgf/lora-dataset-studio/blob/v2026.09.23/docs/guide/migrate-to-v2.md) if your checkout still tracks `main`.
-
-```text
-git clone https://github.com/perfectgf/lora-dataset-studio.git
-cd lora-dataset-studio
-start.bat
-```
+Usage statistics remain optional and off by default.
