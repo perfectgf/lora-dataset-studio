@@ -6,7 +6,7 @@
 - Relative links between the listed pages become links between site pages; links to other repository files point to GitHub.
 - `pages.json` holds the navigation, the page titles and descriptions shown in search results, the software description used for structured data, and the facts listed in `llms.txt`.
 - A Markdown page can carry its own search description in a `<!-- description: ... -->` comment under its title.
-- The build also writes `sitemap.xml`, `llms.txt` and `404.html`.
+- The build writes the same canonical URLs to `sitemap.xml` with modification dates and to `sitemap.txt` with one URL per line. Either file can be submitted to Search Console. The build also writes `llms.txt` and `404.html`.
 
 Preview locally:
 

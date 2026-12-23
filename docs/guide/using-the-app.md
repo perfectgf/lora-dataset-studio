@@ -357,7 +357,7 @@ A pixel counts as changed when its blurred mean color moves by at least the
 blends the changed areas into the original over that many pixels, and
 **shade match** adjusts the edit's colors to the original around the change.
 Switch Snapback off to keep the whole new render. To change one area only,
-paint a mask: see [Inpaint with Ideogram 4.6](#inpaint-with-ideogram-4-6).
+paint a mask: see [Inpaint with Ideogram 4.6](#inpaint-with-ideogram-46).
 
 ## Inpaint with Ideogram 4.6
 

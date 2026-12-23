@@ -24,7 +24,7 @@
     {"label": "Download", "link": "download", "primary": true}
   ],
   "software": {
-    "description": "Create and edit images, train LoRAs and generate videos in one local AI studio. Build datasets from your photos or footage and compare checkpoints side by side.",
+    "description": "Create and edit images, train LoRAs and generate videos from your photos in LoRA Dataset Studio by perfectgf. Work locally in your browser.",
     "category": "MultimediaApplication",
     "operating_system": "Windows 10, Windows 11 (full local stack); Linux and macOS (start.sh, API-only use); Docker",
     "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/",
@@ -34,7 +34,7 @@
       "docs/screenshots/studio/studio-grid.png"
     ]
   },
-  "llms_summary": "LoRA Dataset Studio (LDS) is a local AI studio for image generation and editing, LoRA training and video creation. In your browser, turn a photo into new camera angles, a training dataset or a video. You can also restore images, remove backgrounds, caption photos, train character, style and concept LoRAs, and compare checkpoints side by side. The GitHub download supports AI Toolkit. The member update integrates both AI Toolkit and Fizgig.",
+  "llms_summary": "LoRA Dataset Studio (LDS) by perfectgf is a local AI studio for image generation and editing, LoRA training and video creation. In your browser, turn a photo into new camera angles, a training dataset or a video. You can also restore images, remove backgrounds, caption photos, train character, style and concept LoRAs, and compare checkpoints side by side. The GitHub download supports AI Toolkit. The member update integrates AI Toolkit and Fizgig so you can train on the same photos and compare saved checkpoints.",
   "llms_facts": [
     "License: PolyForm Noncommercial 1.0.0. Noncommercial use is free; commercial use requires separate permission from the licensor. LDS is not MIT-licensed.",
     "Source code, issues and downloads: https://github.com/perfectgf/lora-dataset-studio (Windows ZIP, Git checkout, Docker, Pinokio).",
@@ -42,6 +42,8 @@
     "Image creation, video generation, upscaling, background removal, dataset tools and LoRA training are separate tools that each work on their own; optional ones install as plugins from the in-app Store.",
     "Local generation uses ComfyUI with ready-made workflows. Image models include Krea 2 Edit, FLUX.2 Klein and Qwen-Image 2.1. Video lane generates MiniMax H3 clips from text or an image. Importing, sorting and manual captioning need no GPU or API key.",
     "LDS can train LoRAs for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima. Model support varies by trainer. Members can start with 60 training presets, 25 for AI Toolkit and 35 for Fizgig. https://perfectgf.github.io/lora-dataset-studio/faq/which-lora-trainer.html",
+    "Turn a photo into a video with MiniMax H3 in Video lane. Use MoBack to replace the background of your own clip without drawing a mask. Both plugins are available in the GitHub edition.",
+    "Members can turn a script and cast photos into a short film with Film Director or replace a character in a video using one portrait with Character Swap in Creative Library. https://perfectgf.github.io/lora-dataset-studio/#video-and-filmmaking",
     "The plugin list groups 17 public plugins and 29 additional member plugins by task. https://perfectgf.github.io/lora-dataset-studio/#plugins",
     "The public edition is free and keeps working without a membership. New features and member plugins are for Patreon members; bug fixes also reach the public edition.",
     "LDS is not affiliated with loradataset.com."
@@ -55,13 +57,13 @@
           "path": "index.html",
           "nav_label": "Overview",
           "title": "LoRA Dataset Studio | AI image editing, LoRA training and video",
-          "description": "Create and edit images, train LoRAs from your photos and make videos in one local AI studio. Compare AI Toolkit and Fizgig, presets and saved checkpoints."
+          "description": "Edit images, train LoRAs from your photos and make videos locally with LoRA Dataset Studio by perfectgf. Compare AI Toolkit and Fizgig on the same dataset."
         },
         {
           "source": "docs/README.md",
           "nav_label": "Documentation index",
           "title": "Documentation · LoRA Dataset Studio",
-          "description": "Every LoRA Dataset Studio guide in one place: installation, requirements, the LoRA workflow, dataset quality, settings, troubleshooting and the FAQ."
+          "description": "Turn one portrait into new views, train with AI Toolkit or Fizgig, make a video from a photo or edit a clip. Find installation and troubleshooting guides."
         },
         {
           "source": "docs/guide/getting-started.md",
@@ -90,22 +92,24 @@
       ]
     },
     {
-      "title": "LoRA training FAQ",
+      "title": "LoRA training, images and video",
       "parent": "docs/faq/README.md",
       "pages": [
-        {"source": "docs/faq/README.md", "nav_label": "All questions"},
+        {"source": "docs/faq/README.md", "nav_label": "All questions", "title": "LoRA Dataset Studio FAQ | Training, images and video"},
         {"source": "docs/faq/character-lora-from-one-photo.md", "nav_label": "Character LoRA from one photo"},
         {"source": "docs/faq/how-many-images-to-train-a-lora.md", "nav_label": "How many images"},
         {"source": "docs/faq/lora-captions-tags-or-natural-language.md", "nav_label": "Captions and trigger words"},
         {"source": "docs/faq/which-base-model-for-a-lora.md", "nav_label": "Which base model"},
         {"source": "docs/faq/lora-steps-rank-learning-rate.md", "nav_label": "Steps, rank, learning rate"},
-        {"source": "docs/faq/which-lora-trainer.md", "nav_label": "Which trainer"},
+        {"source": "docs/faq/which-lora-trainer.md", "nav_label": "AI Toolkit and Fizgig", "title": "Train a LoRA with AI Toolkit and Fizgig | LoRA Dataset Studio"},
         {"source": "docs/faq/lora-training-vram.md", "nav_label": "VRAM needed"},
         {"source": "docs/faq/pick-the-best-lora-checkpoint.md", "nav_label": "Best checkpoint"},
         {"source": "docs/faq/style-and-concept-loras.md", "nav_label": "Style and concept LoRAs"},
         {"source": "docs/faq/video-lora-training.md", "nav_label": "Video LoRAs"},
         {"source": "docs/faq/do-i-need-comfyui.md", "nav_label": "Do I need ComfyUI?"},
-        {"source": "docs/faq/upscale-and-restore-images-locally.md", "nav_label": "Upscale and restore"}
+        {"source": "docs/faq/upscale-and-restore-images-locally.md", "nav_label": "Upscale and restore"},
+        {"source": "docs/faq/photo-to-video.md", "nav_label": "Photo to video with H3", "title": "Turn a photo into a video locally with MiniMax H3 | LDS"},
+        {"source": "docs/faq/replace-video-background.md", "nav_label": "Replace a video background", "title": "Replace a video background without drawing a mask | MoBack in LDS"}
       ]
     },
     {
@@ -136,7 +140,7 @@
           "title": "LoRA Dataset Studio feature reference and limits",
           "description": "Detailed capabilities, examples and limits of LoRA Dataset Studio and its public plugins, including the experimental video and slider workflows."
         },
-        {"source": "docs/lora-training-tools-compared.md", "nav_label": "Tools compared"},
+        {"source": "docs/lora-training-tools-compared.md", "nav_label": "Tools compared", "title": "LoRA training and auto-captioning | kohya_ss alternatives"},
         {
           "source": "docs/guide/docker.md",
           "nav_label": "Docker",

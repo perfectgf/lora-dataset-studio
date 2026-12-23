@@ -1,19 +1,23 @@
 # Documentation
 
-[Project overview](../README.md) · [Public plugins](../README.md#plugins)
+[LoRA Dataset Studio by perfectgf](../README.md) · [Plugins](../README.md#plugins)
 
 ## Start here
 
 | Guide | Use it when |
 |---|---|
 | [Getting started](guide/getting-started.md) | You have just launched the app and want the shortest path to a first dataset |
+| [Create new views of your subject](faq/character-lora-from-one-photo.md) | You have one portrait and need a consistent set of images from different angles |
+| [Train with AI Toolkit or Fizgig](faq/which-lora-trainer.md) | You want to reuse presets and compare two training runs on the same photos |
+| [Animate a still photo](faq/photo-to-video.md) | You want to turn an image into a short video with MiniMax H3 on your PC |
+| [Replace a video background](faq/replace-video-background.md) | You want to change a scene and its lighting with MoBack without drawing a mask |
 | [End-to-end workflow](guide/workflow.md) | You want the full source → curate → caption → clean → train → test → export walkthrough |
 | [Using the app](guide/using-the-app.md) | You need task-level instructions for a specific workspace, Image Bank, Canvas or Studio action |
 | [LoRA training guide](LORA_TRAINING_GUIDE.md) | You want the whole method in order, from the first image to the checkpoint you keep, with a symptom-by-symptom troubleshooting section and the LDS feature for each step |
 | [Dataset quality guide](DATASET_GUIDE.md) | You want guidance on image counts, variety, captions, masks and training-ready data |
 | [LoRA training FAQ](faq/README.md) | You have one question: how many images, which captions, which base model, which settings, how much VRAM, which checkpoint |
 | [Feature reference](guide/features.md) | Detailed capabilities, screenshots and the limits of each workflow |
-| [LoRA training tools compared](lora-training-tools-compared.md) | You are choosing between LDS, kohya_ss, OneTrainer, AI Toolkit and FluxGym |
+| [LoRA training tools compared](lora-training-tools-compared.md) | You want to compare LDS, kohya_ss, OneTrainer, AI Toolkit and FluxGym for auto-captioning and training |
 
 ## Install and configure
 

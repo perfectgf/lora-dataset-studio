@@ -1,15 +1,25 @@
-# Which LoRA trainer should I use? Do I need the command line?
-<!-- description: Train a LoRA in your browser with AI Toolkit or Fizgig in LoRA Dataset Studio. See which version includes both trainers and how to reuse training presets. -->
+# Train a LoRA on the same photos with AI Toolkit and Fizgig
+<!-- description: Train on the same photos with AI Toolkit and Fizgig in LoRA Dataset Studio. Reuse training presets and compare LoRA checkpoints at a fixed seed. -->
 
-**Train a LoRA from your photos and compare saved versions in your browser.** The GitHub download of LoRA Dataset Studio (LDS) supports [AI Toolkit](https://github.com/ostris/ai-toolkit). The [member update](../../README.md#latest-member-updates) integrates AI Toolkit and [Fizgig](https://github.com/shootthesound/Fizgig). You can install both on a supported NVIDIA PC, select one in your dataset’s **Training** tab and watch the previews in **Runs**. Each trainer has its own folder and environment.
+**With the LoRA Dataset Studio (LDS) [member update](../../README.md#latest-member-updates), you can train a LoRA on your own photos with [AI Toolkit](https://github.com/ostris/ai-toolkit) and [Fizgig](https://github.com/shootthesound/Fizgig), then compare the results in your browser.** You can switch trainers between runs without exporting your dataset or typing commands. The GitHub download supports AI Toolkit only.
 
 ## Which trainer fits my dataset?
 
-Choose **AI Toolkit** for guided recipes based on the number of images, for FLUX.1 or for supported video LoRAs. Choose **Fizgig** to train an image LoRA in epochs with your local model files. On a model supported by both, use the same dataset and compare the results with a fixed prompt and seed. Local training needs no plugin.
+Choose **AI Toolkit** for guided recipes that adjust the step count to your dataset size, for FLUX.1 or for supported video LoRAs. Choose **Fizgig** to train an image LoRA with local model files and set the number of epochs, or passes through the dataset. Check the exact model variant before comparing trainers. Both support Krea 2 Raw. For Krea 2 Turbo, use AI Toolkit.
+
+## How do I compare two runs on my own photos?
+
+1. In the member update, open **Setup → Train a LoRA locally** on a supported NVIDIA PC. Install or connect both trainers in separate folders. Local training needs no plugin.
+2. For a character LoRA, choose **Krea 2 Raw** and [caption your portraits](lora-captions-tags-or-natural-language.md) once. In the dataset’s **Training** tab, choose AI Toolkit and start the first run.
+3. When it finishes, switch to Fizgig. Keep the same photos, captions and base model. Choose settings for Fizgig and start the second run.
+4. Review the previews in **Runs**. With ComfyUI connected, [compare saved checkpoints in Test Studio](pick-the-best-lora-checkpoint.md) at the same strength, prompt and seed. Try an outfit or setting missing from your portraits. Which version keeps the face recognizable while following the new prompt?
+
+[See both trainers on the same dataset in the Patreon walkthrough](https://www.patreon.com/Loraperfectgf/posts/i-integrated-two-178741770).
 
 ## Can I save my LoRA training settings?
 
-In AI Toolkit, save a named recipe under **My presets** and export or import it as JSON. For Fizgig, your browser remembers settings for each dataset and model. Members can also start with one of [60 published training presets](../../README.md#train-a-lora-with-ai-toolkit-or-fizgig), 25 for AI Toolkit and 35 for Fizgig.
+- **Your own settings.** For AI Toolkit, save a named recipe under **My presets** and export or import it as JSON. For Fizgig, your browser remembers the settings for each dataset and model. You can enter local training settings manually without a published preset.
+- **Published presets.** Members can choose from [60 training presets](../../README.md#train-a-lora-with-ai-toolkit-or-fizgig), 25 for AI Toolkit and 35 for Fizgig. Filter by trainer and model, then review and adjust the settings before you start. [See how to choose a preset on Patreon](https://www.patreon.com/Loraperfectgf/posts/i-integrated-60-178817138).
 
 ![Runs page listing local and cloud training runs side by side](../screenshots/training/runs-hub.png)
 
@@ -49,6 +59,7 @@ For an architecture LDS does not support, or for experimental config keys, use a
 
 ## Related
 
+- [Compare LDS with kohya_ss, OneTrainer, AI Toolkit and FluxGym](../lora-training-tools-compared.md)
 - [What steps, rank and learning rate should I use?](lora-steps-rank-learning-rate.md)
 - [How much VRAM do I need to train a LoRA?](lora-training-vram.md)
 - [Train, guided and advanced (workflow guide)](../guide/workflow.md#6-train--guided-advanced-when-you-need-it)

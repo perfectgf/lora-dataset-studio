@@ -27,7 +27,7 @@ Open **Plugins → All** to choose the tools you need. Each card lists the requi
 | Edit or restore a picture | [Remove Background](bundled/remove_background/), [SeedVR2](bundled/seedvr2/), [Klein Improve](bundled/image_upscale/) | Studio Light, Face Swap, Image Adjust, Remove Background Studio, PiD 4K Upscale, Steppe Upscale, Qwen Watermark Cleaner |
 | Build a dataset from photos or videos | [Dataset Forge](bundled/qwen_dataset/), [Web scraping](bundled/scrape/) | Dataset Pilot, Video Frames, Art Sources, Telegram Archive |
 | Train, compare or merge models | [Cloud training](bundled/cloud_training/), [Canvas](bundled/canvas/), [Model tools](bundled/model_tools/), [Resource monitor](bundled/resource_monitor/) | LoRA Manager, Full Model Files, Cloud Session, Agent Connection |
-| Generate and edit videos | [Video lane](bundled/video/), [MoBack](bundled/moback/), [Live channels](bundled/live/) | Film Director, First-person POV, Video Studio, H3 Video Decoders, Video Crop, Video Upscale, Regenerate 2K, Video Workflow |
+| [Animate a photo](docs/faq/photo-to-video.md) or [replace a video background](docs/faq/replace-video-background.md) | [Video lane](bundled/video/), [MoBack](bundled/moback/), [Live channels](bundled/live/) | Film Director, First-person POV, Video Studio, H3 Video Decoders, Video Crop, Video Upscale, Regenerate 2K, Video Workflow |
 | Share a dataset, a LoRA or a video | [Publish to Hugging Face](bundled/hf_publish/), [Publish to Civitai](bundled/civitai_publish/) | Civitai Studio, RedGIFs |
 
 ## Train a LoRA with AI Toolkit or Fizgig
@@ -43,7 +43,7 @@ The GitHub download supports [AI Toolkit](https://github.com/ostris/ai-toolkit).
 | AI Toolkit | 25 | Train in steps. Save your recipe under **My presets** and export or import it as a JSON file. |
 | Fizgig | 35 | Train in epochs. Your browser remembers the settings for each dataset and model. |
 
-[See the training tutorials](#datasets-and-lora-training) · [Compare checkpoints side by side](#pick-the-best-checkpoint-with-evidence) · [Train on a rented GPU](#train-and-generate-in-the-cloud)
+[Compare AI Toolkit and Fizgig on your photos](docs/faq/which-lora-trainer.md) · [Training tutorials](#datasets-and-lora-training) · [Compare checkpoints side by side](#pick-the-best-checkpoint-with-evidence) · [Train on a rented GPU](#train-and-generate-in-the-cloud)
 
 ## Character LoRA demo
 
@@ -109,7 +109,9 @@ Choose a [trainer and preset](#train-a-lora-with-ai-toolkit-or-fizgig), review t
 
 ### Turn a photo or a story into a video
 
-**Animate a still image.** Generate a MiniMax H3 clip up to 15 seconds long with Video lane. Extend it or smooth the motion. If you already have footage, use MoBack to change the background without drawing a mask or replace an object using keyframes.
+**[Turn your photo into a video](docs/faq/photo-to-video.md).** Set a portrait as the first frame and describe a movement. Video lane generates a MiniMax H3 clip up to 15 seconds long. You can extend the clip or smooth the motion.
+
+**[Replace a video background without drawing a mask](docs/faq/replace-video-background.md).** Open your clip in MoBack, describe the new setting or add a background photo, then compare the result with your original.
 
 **Make a short film from your story and character photos.** With Film Director, assign your cast, review the storyboard and render scenes with sound. Redo one shot without touching the others. Trim clips, add titles and music, then export the finished film with Video Studio. Both are [member plugins](#member-plugins). Choose a local writer to keep your script on your computer.
 
@@ -222,6 +224,8 @@ Check each plugin’s card before installing. Some features are experimental. Ex
 
 ## Documentation
 
+Official links for **LoRA Dataset Studio (LDS) by perfectgf** · [GitHub repository](https://github.com/perfectgf/lora-dataset-studio) · [Guides and tutorials](https://perfectgf.github.io/lora-dataset-studio/)
+
 - [Getting started](docs/guide/getting-started.md) and [end-to-end workflow](docs/guide/workflow.md)
 - [Task instructions](docs/guide/using-the-app.md), [dataset quality](docs/DATASET_GUIDE.md) and the full [LoRA training guide](docs/LORA_TRAINING_GUIDE.md)
 - [Settings, models and paths](docs/guide/settings-reference.md), [external tools and API keys](docs/guide/installation.md#external-tools)
@@ -252,7 +256,7 @@ Start with a [preset for your trainer and model](#train-a-lora-with-ai-toolkit-o
 
 ### [Which LoRA trainer should I use? Do I need the command line?](docs/faq/which-lora-trainer.md)
 
-Train from your browser with AI Toolkit in the GitHub version or choose between AI Toolkit and Fizgig in the member update. On an NVIDIA PC with that update, **Setup → Train a LoRA locally** lets you install either or both in separate folders. Choose a trainer that supports your model, then compare the results on the same photos.
+Train from your browser with AI Toolkit in the GitHub version or choose between AI Toolkit and Fizgig in the member update. On an NVIDIA PC with that update, **Setup → Train a LoRA locally** lets you install either or both in separate folders. Choose a compatible model, reuse your training settings and compare saved checkpoints on the same photos. Members can start with one of 60 published presets.
 
 ### [How much VRAM do I need to train a LoRA?](docs/faq/lora-training-vram.md)
 
@@ -277,6 +281,22 @@ LDS runs the workflows for you. Connect an existing ComfyUI installation or set 
 ### Can I generate images and videos without training a LoRA?
 
 Yes. Use a reference photo to [generate new images](#create-and-edit-images-from-your-own-photos) with Krea 2 Edit, FLUX.2 Klein or Qwen-Image 2.1. You can also [turn an image into a video](#turn-a-photo-or-a-story-into-a-video) with MiniMax H3 or edit a clip you already have.
+
+### [How do I turn a photo into a video locally?](docs/faq/photo-to-video.md)
+
+In LoRA Dataset Studio, open **Test Studio → Video** with the free Video lane plugin. Add your photo as the first frame and describe the motion. MiniMax H3 runs through your local ComfyUI. A second photo can guide the last frame.
+
+### [Can I replace the background of my video without drawing a mask?](docs/faq/replace-video-background.md)
+
+Yes. The free MoBack plugin lets you change the background and lighting of a shot using a description or your own photos. Compare the edited section with your source before saving it.
+
+### Can I make a short film from my script and character photos?
+
+Yes. In the [Film Director member plugin](#member-plugins), assign a reference photo to each character and review the storyboard before rendering the scenes. If one shot breaks continuity, render just that shot again. See the [filmmaking tutorials](#video-and-filmmaking).
+
+### Can I replace a character in my own video using one photo?
+
+Open Character Swap in [Creative Library](#member-plugins), add your clip and a reference portrait, then choose whether to replace the head or the whole character. See the [Character Swap walkthrough](#video-and-filmmaking).
 
 ### [How do I upscale or restore images locally?](docs/faq/upscale-and-restore-images-locally.md)
 

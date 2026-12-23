@@ -1,7 +1,15 @@
-# LoRA Dataset Studio compared with kohya_ss, OneTrainer, AI Toolkit and FluxGym
-<!-- description: How LoRA Dataset Studio compares with kohya_ss, OneTrainer, AI Toolkit and FluxGym for LoRA training: models, captioning, checkpoint tests, installs. -->
+# Compare kohya_ss and alternatives for captioning your photos and training a LoRA
+<!-- description: Compare LoRA Dataset Studio, kohya_ss, OneTrainer, AI Toolkit and FluxGym for auto-captioning your photos, training a LoRA and testing checkpoints. -->
 
-kohya_ss and OneTrainer fit people who want a dedicated trainer with many settings and model families, and FluxGym fits a FLUX.1 LoRA with the fewest choices on a 12 to 20 GB card. AI Toolkit has the longest model list of the four trainers, including Krea 2, Qwen-Image 2.1, FLUX.2 and video models. The GitHub download of LoRA Dataset Studio (LDS) uses AI Toolkit. The member update [integrates AI Toolkit and Fizgig](faq/which-lora-trainer.md) so you can train the same dataset with either trainer. LDS adds the work around each run for seven image families, among them Krea 2, FLUX.1, FLUX.2 Klein and Qwen-Image 2.1: building, generating and captioning the dataset, launching guided runs and comparing checkpoints at a fixed seed through ComfyUI. Choose LDS when the dataset or the choice of checkpoint is the hard part, and a trainer on its own when you want full control of the training configuration or a model family LDS has no recipe for.
+With **LoRA Dataset Studio (LDS)** you can automatically caption your own photos, train a LoRA and compare saved checkpoints in one local interface. The GitHub download uses AI Toolkit. The member update lets you [train on the same photos with AI Toolkit and Fizgig](faq/which-lora-trainer.md), choose presets for each trainer and compare the results.
+
+## Which kohya_ss alternative offers auto-captioning?
+
+**LoRA Dataset Studio** can caption a folder with JoyCaption through AI Toolkit or a local vision model served by Ollama or LM Studio. In **Caption Lab**, compare up to four captioning configurations on one photo before applying your choice to the rest. [Choose prose or tags for your model](faq/lora-captions-tags-or-natural-language.md). For example, use sentences for Krea 2 portraits and booru tags for an SDXL character.
+
+If you already train in **kohya_ss**, you can keep your training setup. Use **Export ZIP** in LDS and extract the images with their matching `.txt` captions. For a trainer with BLIP, BLIP2 or WD-1.4 built in, consider **OneTrainer**. The kohya_ss README also mentions its WD14 tagger.
+
+Choose **AI Toolkit** directly for access to its full training configuration, or **FluxGym** for a guided FLUX.1 run on a 12 to 20 GB GPU.
 
 ## At a glance
 
@@ -11,7 +19,7 @@ The table compares the GitHub editions as documented in November 2026. The LDS t
 
 | | [LDS](../README.md) | [kohya_ss](https://github.com/bmaltais/kohya_ss) | [OneTrainer](https://github.com/Nerogar/OneTrainer) | [AI Toolkit](https://github.com/ostris/ai-toolkit) (the default LDS trainer) | [FluxGym](https://github.com/cocktailpeanut/fluxgym) |
 |---|---|---|---|---|---|
-| **What it is** | A studio for building datasets, captioning, running training and testing checkpoints, on top of AI Toolkit and ComfyUI | A GUI and CLI for training diffusion models with sd-scripts | A trainer for diffusion models, with a GUI and a CLI | A training suite for image, video and audio models, with a web UI or the CLI | A web UI for FLUX LoRA training on low VRAM, built on sd-scripts |
+| **What it is** | A local studio for creating and editing images, training and testing LoRAs, and working with video | A GUI and CLI for training diffusion models with sd-scripts | A trainer for diffusion models, with a GUI and a CLI | A training suite for image, video and audio models, with a web UI or the CLI | A web UI for FLUX LoRA training on low VRAM, built on sd-scripts |
 | **Training engine** | AI Toolkit in the GitHub download. AI Toolkit and Fizgig in the member update | sd-scripts; the GUI generates the CLI commands | Its own (`scripts/train.py`) | Itself (`run.py` with a YAML config) | sd-scripts (`sd3` branch) |
 | **Interface** | Web app in one browser tab, served on your machine by default, with a guided flow from dataset to checkpoint | Gradio web UI and CLI | GUI window and CLI scripts | Web UI to start, stop and monitor jobs, with an optional access token; CLI | Gradio web UI; a hidden Advanced tab exposes every sd-scripts flag |
 | **Model families** | Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL, Anima; video LoRAs in beta | SD 1.5 and 2.x, SDXL, SD3, FLUX.1, Lumina Image 2.0, Anima, HunyuanImage-2.1 | FLUX.1, FLUX.2 Dev and Klein, Qwen Image, Z-Image, Chroma, Ernie Image, SD 1.5 to 3.5, SDXL, Würstchen-v2, Stable Cascade, PixArt, Sana, Hunyuan Video, inpainting models | Over 30 image models (among them Krea 2, FLUX.1, FLUX.2, Qwen-Image 2.1, Z-Image, SDXL, SD 1.5, Anima, Chroma, HiDream), edit models, Wan, LTX and MiniMax-H3 video, audio models | FLUX.1 dev, dev2pro and schnell; other bases can be added in `models.yaml` |
@@ -45,7 +53,7 @@ The table compares the GitHub editions as documented in November 2026. The LDS t
 - You start from one reference photo: LDS proposes the face, bust, body and back shots a character set needs, generates the missing ones locally with Klein or Krea 2 Edit, and face similarity helps you reject shots where the face drifts.
 - You start from a large folder: the Image Bank scores images, groups duplicates and people, and builds balanced shortlists to promote into a dataset.
 - You want captions in the style each family expects (prose for Krea 2, FLUX and Z-Image, booru tags for SDXL), with the trigger word added on export and per-trait rules for what the captions describe.
-- You would rather pick a recipe than write a config: LDS writes the AI Toolkit config for its seven image families, scales steps to the dataset, queues runs and can continue supported runs from a checkpoint.
+- You want to reuse training settings. Save a personal AI Toolkit recipe in **My presets** or use Fizgig’s per-dataset settings in the member update. Members can also [choose published presets by trainer and model](faq/which-lora-trainer.md#can-i-save-my-lora-training-settings).
 - You choose checkpoints by looking: Test Studio renders the checkpoints you pick at several strengths with the same seed and prompts, then lets you vote and rank them.
 
 Datasets export as standard ZIPs of images with same-name `.txt` captions, so a set built in LDS can feed kohya_ss, OneTrainer or another trainer, and captions written in another tool can be imported back.
@@ -91,7 +99,7 @@ Its README lists FLUX.1 bases only; the family table above shows which tools nam
 - **VRAM.** Importing, sorting and manual captioning need no GPU. Auto-captioning takes about 8 GB of VRAM and local generation about 16 GB, on NVIDIA cards; training needs the amounts in the table above, and Qwen-Image 2.1 has not been measured in LDS. 16 GB of system RAM is recommended, and the app does not check it.
 - **Platform.** The full local stack targets Windows 10/11; Linux and macOS run the API-only mode, through `start.sh` or a manual venv. The Docker images and the RunPod image do not include AI Toolkit: the GPU Docker lanes use a host install or cloud training, and the no-GPU image and the RunPod pod have no local training.
 - **Experimental parts.** Video LoRA training is beta, and only Wan 2.2 14B has completed a run so far; slider LoRAs are beta; full-model Krea 2 training is experimental, cloud-only and needs 80 GB of VRAM. Cloud training support varies by family, and FLUX.1 and Anima train locally only.
-- **License and releases.** PolyForm Noncommercial 1.0.0: commercial use needs separate permission from the licensor. New versions reach Patreon members first, then everyone; exclusive plugins stay members-only, and the installed version keeps working.
+- **License and releases.** LDS uses PolyForm Noncommercial 1.0.0. Commercial use needs separate permission from the licensor. Check the [GitHub download and member update](../README.md#latest-member-updates) for the features available in each edition.
 
 The [known limitations](guide/known-limitations.md) page lists the current boundaries in detail.
 
@@ -99,5 +107,5 @@ The [known limitations](guide/known-limitations.md) page lists the current bound
 
 - [Requirements: hardware, VRAM and dependencies by feature](guide/requirements.md)
 - [Pick your model family first](DATASET_GUIDE.md#1-pick-your-model-family-first)
-- [Which LoRA trainer should I use?](faq/which-lora-trainer.md)
+- [Train on the same photos with AI Toolkit and Fizgig](faq/which-lora-trainer.md)
 - [How to pick the best LoRA checkpoint](faq/pick-the-best-lora-checkpoint.md)

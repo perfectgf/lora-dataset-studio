@@ -4,7 +4,7 @@
 GitHub's Markdown API renders every page, so the site shows what github.com
 shows. This script adds what a website needs around that content: titles and
 descriptions, navigation, links rewritten to the site, structured data, a
-sitemap and llms.txt. Standard library only.
+set of XML and text sitemaps and llms.txt. Standard library only.
 
     python scripts/build_docs_site.py --out _site
     python -m http.server --directory _site 8800
@@ -638,6 +638,9 @@ class Site:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / source, target)
         (self.out / 'sitemap.xml').write_text(self.sitemap(pages), encoding='utf-8', newline='\n')
+        # A plain-text fallback for crawlers that cannot fetch the XML sitemap.
+        urls = ''.join(f'{self.canonical(page)}\n' for page in pages)
+        (self.out / 'sitemap.txt').write_text(urls, encoding='utf-8', newline='\n')
         (self.out / 'llms.txt').write_text(self.llms_txt(), encoding='utf-8', newline='\n')
 
 
