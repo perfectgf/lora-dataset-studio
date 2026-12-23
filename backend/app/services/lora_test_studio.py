@@ -54,6 +54,10 @@ logger = logging.getLogger(__name__)
 # strength sweep ever made it.
 CANVAS_IMAGE_IMPROVE = 'canvas_image_improve'
 
+# Where a cell names its LoRA file, a picture a plugin made on its own carries this instead
+# (`lds_sdk.images.GalleryImages.add_finished_render`): it belongs to the Gallery, and no LoRA made it.
+PLUGIN_RENDER = 'plugin-render/'
+
 
 def _is_cell():
     """The predicate `_cells()` applies, for the queries that cannot START from it.
@@ -64,7 +68,8 @@ def _is_cell():
     once here and both spellings share it — two hand-written copies of
     `derivation_kind IS NULL` is how the two would eventually disagree.
     """
-    return LoraTestImage.derivation_kind.is_(None)
+    return (LoraTestImage.derivation_kind.is_(None)
+            & LoraTestImage.checkpoint.notlike(f'{PLUGIN_RENDER}%'))
 
 
 def _cells():

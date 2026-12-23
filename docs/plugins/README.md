@@ -63,3 +63,8 @@ the complete statement against the plugin's tables. Use the named media SDKs,
 such as `GalleryImages(user_id)` and `GalleryExports(user_id)`, to read host
 gallery records and confined file paths instead of passing host models to the
 plugin's session.
+
+A plugin that makes a picture on its own lists it in the Gallery with
+`GalleryImages(user_id).add_finished_render(png, collection=…, title=…, key=…)`.
+Older LDS versions do not have it: look it up with `getattr` and keep the
+picture in the plugin's own page when it is absent.

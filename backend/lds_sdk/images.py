@@ -76,6 +76,71 @@ class GalleryImages:
         db.session.commit()
         return _snapshot(row)
 
+    def add_finished_render(self, picture_path, *, collection, title, key, prompt='', seed=None,
+                            model=None, aspect=None, created=None):
+        """A finished PNG a plugin made on its own, listed in the Gallery like any render.
+
+        For a picture that starts from no Gallery picture and that no Studio run made. It is
+        kept in a normal, visible dataset: the first picture of a ``collection`` (a short
+        identifier, such as the plugin's id) creates that dataset under ``title``, and the
+        identifier finds it again, so the user may rename it. ``key`` names the picture for the
+        plugin: asking again with the same key adds nothing. ``created`` is when it was made, in
+        epoch seconds. The host copies the PNG with its metadata and leaves the caller's file as
+        it is. ValueError for a name that is not one, or a file that is not a PNG.
+        """
+        import contextlib
+        from datetime import datetime, timezone
+        import re
+        import shutil
+        import tempfile
+        from app.models import FaceDataset, LoraTestImage
+        from app.services.lora_test_studio import PLUGIN_RENDER
+        if not isinstance(collection, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,31}', collection):
+            raise ValueError('collection must be a short lowercase identifier.')
+        if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', key):
+            raise ValueError('key must be a short identifier.')
+        title = ' '.join(str(title or '').split())[:100]
+        if not title:
+            raise ValueError('title must name the dataset that keeps the pictures.')
+        picture_path = os.fspath(picture_path)
+        if not os.path.isfile(picture_path):
+            raise ValueError('The picture to add does not exist.')
+        with open(picture_path, 'rb') as handle:
+            if handle.read(8) != b'\x89PNG\r\n\x1a\n':
+                raise ValueError('The picture to add must be a PNG.')
+        db, datasets = _host()
+        trigger, name = f'plugin_{collection}', f'{collection}_{key}.png'
+        home = FaceDataset.query.filter_by(user_id=self.user_id, trigger_word=trigger).first()
+        if home is None:
+            home = datasets.create_dataset(self.user_id, title, trigger)
+        known = LoraTestImage.query.filter_by(dataset_id=home.id, filename=name).first()
+        if known is not None:
+            return _snapshot(known)
+        folder = datasets._dataset_dir(home.id)
+        target = os.path.join(folder, name)
+        fd, part = tempfile.mkstemp(dir=folder, prefix='.add-', suffix='.png')
+        os.close(fd)
+        try:
+            shutil.copyfile(picture_path, part)
+            os.replace(part, target)
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(part)
+        made = {} if created is None else {
+            'created_at': datetime.fromtimestamp(created, timezone.utc).replace(tzinfo=None)}
+        try:
+            row = LoraTestImage(
+                dataset_id=home.id, checkpoint=f'{PLUGIN_RENDER}{collection}', strength=0.0, status='done',
+                filename=name, seed=seed, prompt=str(prompt or '') or None, z_model=model, aspect=aspect, **made)
+            db.session.add(row)
+            db.session.commit()
+        except BaseException:
+            db.session.rollback()
+            with contextlib.suppress(OSError):
+                os.remove(target)
+            raise
+        return _snapshot(row)
+
     def attach_job(self, image_id, job_id, *, camera_pose=None):
         db, _ = _host()
         row = self._row(image_id)
