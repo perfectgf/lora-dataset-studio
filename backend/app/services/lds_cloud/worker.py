@@ -360,9 +360,10 @@ def _gated_allowed(url):
 
 
 def resolve_gated(link):
-    """Answer each gated Hugging Face file waiting on the machine: the temporary link, read here
-    with the token that never leaves this computer, only for the files LDS itself installs
-    (_gated_allowed). Returns how many were answered."""
+    """Answer each Hugging Face file waiting on the machine with its temporary link. The files LDS itself
+    installs (_gated_allowed) are read here with the token that never leaves this computer; any other one
+    without it, so only when it is public: Hugging Face limits the requests of an address, and the machine
+    shares its own. Returns how many were answered."""
     status_code, data = link.get_json('/api/cloud-machine/hf-queue')
     if status_code != 200 or not isinstance(data, dict):
         return 0
@@ -374,9 +375,10 @@ def resolve_gated(link):
         url = job.get('url')
         try:
             if not _gated_allowed(url):
-                log.warning('LDS Cloud: refused a Hugging Face file the machine asked for: LDS does not install it')
-                raise hf_link.HfError(GATED_REFUSED, 403)
-            if hf_link.is_listing(url):        # the commit and files of a gated base, then each file
+                if hf_link.is_listing(url):
+                    raise hf_link.HfError(GATED_REFUSED, 403)
+                body = {'id': job['id'], **hf_link.resolve(url, None, public=True)}
+            elif hf_link.is_listing(url):      # the commit and files of a gated base, then each file
                 body = {'id': job['id'], **hf_link.listing(url, token)}
             else:
                 body = {'id': job['id'], **hf_link.resolve(url, token, inline=job.get('inline') is True)}

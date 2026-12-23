@@ -2382,6 +2382,54 @@ def _cloud_gated_url(action, spec, url, provider, headers):
     return cloud_hf.signed(url)['url'], {'Accept-Encoding': 'identity'}
 
 
+TOO_MANY = 429
+WAITS = 2                          # a host that says "too many requests" is asked again this many times
+
+
+def _asked_to_wait(headers):
+    """The seconds a host asks for with "too many requests": Retry-After, or Hugging Face's
+    ``RateLimit: "resolvers";r=0;t=127`` (it counts the requests of an address five minutes at a time)."""
+    found = (re.fullmatch(r'\s*(\d{1,6})\s*', headers.get('Retry-After') or '')
+             or re.search(r';\s*t=(\d{1,6})', headers.get('RateLimit') or ''))
+    return min(max(int(found.group(1)) + 1, 5), 300) if found else 60
+
+
+def _host_name(provider):
+    return 'The LDS download server' if provider == 'none' else _AUTH_RECOVERY.get(provider, _AUTH_RECOVERY['hf'])[0]
+
+
+def _ask_for_model(action, url, provider, headers):
+    """(the host's answer, still open, the address and the headers that gave it). When too many requests
+    came from this address: on a machine LDS Cloud rented, which shares its own with other people, the
+    LDS on the person's computer asks for the link instead (services/lds_cloud/hf.py); elsewhere, or when
+    it cannot, LDS waits as long as the host says."""
+    ask_computer, waits = provider == 'hf' and capabilities.cloud_machine(), WAITS
+    while True:
+        answer = requests.get(url, stream=True, timeout=network_timeout((10, 120)), headers=headers, allow_redirects=True)
+        if answer.status_code != TOO_MANY or not (ask_computer or waits):
+            return answer, url, headers
+        answer.close()
+        if ask_computer:
+            from .services.lds_cloud import hf as cloud_hf
+            ask_computer = False
+            _append(action, 'Hugging Face gets too many requests from the address of this machine: asking LDS on your '
+                            'computer for a download link')
+            try:
+                url, headers = cloud_hf.signed(url, wait=90)['url'], {'Accept-Encoding': 'identity'}
+                continue
+            except RuntimeError as exc:
+                _append(action, str(exc))
+        waits, pause = waits - 1, _asked_to_wait(answer.headers)
+        _append(action, f'{_host_name(provider)} gets too many requests from this address. LDS asks again in {pause} seconds.')
+        time.sleep(pause)
+
+
+def _log_too_many(action, provider):
+    key = '' if provider == 'none' else (f', or add your {_AUTH_RECOVERY.get(provider, _AUTH_RECOVERY["hf"])[2]} in '
+                                         'Settings -> API keys: your account has its own limit')
+    _append(action, f'{_host_name(provider)} gets too many requests from this address. Try again in a few minutes{key}.')
+
+
 # Where the user creates a credential, per provider, for the 401/403 recovery
 # steps. Same shape as the Hugging Face path that already existed.
 _AUTH_RECOVERY = {
@@ -3667,11 +3715,14 @@ def _fetch_companions(action, spec, companions) -> int:
             _append(action, f"downloading {comp['url']}")
             _append(action, f'-> {dest}')
             url, sent = _cloud_gated_url(action, {**spec, **comp}, comp['url'], provider, headers)
-            with requests.get(url, stream=True, timeout=network_timeout((10, 120)),
-                              headers=sent, allow_redirects=True) as resp:
+            resp, url, sent = _ask_for_model(action, url, provider, sent)
+            with resp:
                 if resp.status_code in (401, 403):
                     _log_denied(action, resp.status_code,
                                 comp.get('license_url') or spec.get('license_url'), provider)
+                    return 1
+                if resp.status_code == TOO_MANY:
+                    _log_too_many(action, provider)
                     return 1
                 if resp.status_code >= 400:
                     _append(action, f'HTTP {resp.status_code} on {os.path.basename(dest)}')
@@ -3777,8 +3828,11 @@ def _run_primary_download(action) -> int:
     _append(action, f'-> {dest}')
     part = dest + '.part'
     try:
-        with requests.get(url, stream=True, timeout=network_timeout((10, 120)),
-                          headers=headers, allow_redirects=True) as resp:
+        resp, url, headers = _ask_for_model(action, url, provider, headers)
+        with resp:
+            if resp.status_code == TOO_MANY:
+                _log_too_many(action, provider)
+                return 1
             if resp.status_code in (401, 403):
                 if spec.get('gated') or spec.get('license_url'):
                     # Normally public; a 401/403 here means the host is denying

@@ -94,16 +94,17 @@ def listing(url, token=None):
     return {'commit': commit, 'files': files}
 
 
-def resolve(url, token, inline=False):
+def resolve(url, token, inline=False, public=False):
     """{'url', 'expires_at', 'commit', 'sha256', 'bytes'}: the temporary link of the file. The
     redirect is never followed and the answer never carries the token. With ``inline``, a small
     file Hugging Face keeps in git (served only with the token, no link) comes as its content:
-    {'content' (base64), 'sha256', 'bytes'}."""
+    {'content' (base64), 'sha256', 'bytes'}. ``public``: asked without any token, for a file Hugging
+    Face gives to everyone."""
     ref = parse(url)
-    if not token:
+    if not token and not public:
         raise HfError(NO_TOKEN, 403)
     try:
-        response = _http('GET', url, headers={'Authorization': 'Bearer ' + token}, allow_redirects=False,
+        response = _http('GET', url, headers={} if public else {'Authorization': 'Bearer ' + token}, allow_redirects=False,
                          stream=True, timeout=TIMEOUT)
     except requests.RequestException:
         raise HfError('Hugging Face did not answer. Try again in a moment.', 502) from None
@@ -120,7 +121,7 @@ def resolve(url, token, inline=False):
         target = urllib.parse.urljoin(url, location)
         found = urllib.parse.urlsplit(target)
         host = (found.hostname or '').lower()
-        if host == HOST or found.scheme != 'https' or token in target:
+        if host == HOST or found.scheme != 'https' or (token and token in target):
             raise HfError('Hugging Face answered with a link LDS does not pass on.', 502)
         commit = str(headers.get('x-repo-commit') or '').lower()
         sha = str(headers.get('x-linked-etag') or '').strip('"').lower()
@@ -129,6 +130,8 @@ def resolve(url, token, inline=False):
                 'commit': commit if re.fullmatch(r'[0-9a-f]{40}', commit) else None,
                 'sha256': sha if re.fullmatch(r'[0-9a-f]{64}', sha) else None,
                 'bytes': int(size) if size.isdigit() else None}
+    if public and status in (401, 403):
+        raise HfError('Hugging Face does not give this file to everyone.', 403)
     if status == 401:
         raise HfError('Hugging Face refused your token. Check it in LDS on your computer (Settings → API keys).', 403)
     if status == 403:

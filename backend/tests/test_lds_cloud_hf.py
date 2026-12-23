@@ -372,11 +372,12 @@ def test_the_computer_answers_each_waiting_file_with_its_own_token(monkeypatch):
     assert machine.posted[1] == ('/api/cloud-machine/hf-resolve', {'id': 'h1', 'error': hf_link.NO_TOKEN})
 
 
-def test_the_computer_answers_only_for_the_gated_files_lds_installs(monkeypatch):
+def test_the_token_of_the_computer_only_serves_the_gated_files_lds_installs(monkeypatch):
     """Whoever controls the rented machine can queue any URL. With its token, the computer would
     then hand out a link to, or the content of, any file that token can read, private repositories
-    included. It answers only for what LDS asks: a gated training base's listing, the files AI
-    Toolkit reads from it (any revision) and, exactly, a gated core Setup download or companion."""
+    included. It serves only what LDS asks: a gated training base's listing, the files AI Toolkit
+    reads from it (any revision) and, exactly, a gated core Setup download or companion. Any other
+    file is asked for without a token, like anyone can."""
     from app import setup_installer
     hub = 'https://huggingface.co/'
     gated = {'url': hub + 'org/gated-model/resolve/main/model.safetensors', 'gated': True,
@@ -387,8 +388,8 @@ def test_the_computer_answers_only_for_the_gated_files_lds_installs(monkeypatch)
                hub + f'krea/Krea-2-Turbo/resolve/{COMMIT}/turbo.safetensors',
                hub + f'black-forest-labs/FLUX.1-dev/resolve/{COMMIT}/transformer/model-00001-of-00003.safetensors',
                gated['url'], gated['companions'][0]['url']]
-    refused = [hub + 'api/models/someone/private-repo/revision/main',
-               hub + 'someone/private-repo/resolve/main/weights.safetensors',
+    refused = [hub + 'api/models/someone/private-repo/revision/main']
+    others = [hub + 'someone/private-repo/resolve/main/weights.safetensors',
                hub + 'krea/Krea-2-Turbo/resolve/main/notes.md',
                hub + 'black-forest-labs/FLUX.1-dev/resolve/main/transformer_other/x.safetensors',
                hub + 'org/gated-model/resolve/v2/model.safetensors',
@@ -396,15 +397,21 @@ def test_the_computer_answers_only_for_the_gated_files_lds_installs(monkeypatch)
     asked = []
     monkeypatch.setattr(cfg, 'secret', lambda name: {'HF_TOKEN': 'hf-secret'}.get(name))
     monkeypatch.setattr(hf_link, 'listing', lambda url, token: asked.append(url) or {'commit': COMMIT, 'files': []})
-    monkeypatch.setattr(hf_link, 'resolve', lambda url, token, inline=False: asked.append(url) or {'url': CDN})
+
+    def http(_method, url, headers, **_kwargs):
+        asked.append(url if headers.get('Authorization') else ('without a token', url))
+        return Reply(302, {'location': CDN}) if headers.get('Authorization') or 'org/open' in url else Reply(401)
+    monkeypatch.setattr(hf_link, '_http', http)
 
     class Queue(Machine):
         def get_json(self, path, timeout=None):
             return 200, {'ok': True, 'jobs': [{'id': f'j{i}', 'url': url, 'inline': True}
-                                              for i, url in enumerate(allowed + refused)]}
+                                              for i, url in enumerate(allowed + refused + others)]}
 
     machine = Queue()
-    assert worker.resolve_gated(machine) == len(allowed + refused)
-    assert asked == allowed
-    errors = {body['id'] for _path, body in machine.posted if body.get('error') == worker.GATED_REFUSED}
-    assert errors == {f'j{i}' for i in range(len(allowed), len(allowed + refused))}
+    assert worker.resolve_gated(machine) == len(allowed + refused + others)
+    assert asked == allowed + [('without a token', url) for url in others]
+    answers = [body for _path, body in machine.posted]
+    assert [body.get('error') for body in answers[len(allowed):-1]] == [worker.GATED_REFUSED] + [
+        'Hugging Face does not give this file to everyone.'] * 4
+    assert answers[-1]['url'] == CDN and 'error' not in answers[-1]        # org/open: anyone can download it

@@ -427,6 +427,44 @@ def test_studio_model_download_lands_in_the_configured_discovery_root(app, tmp_p
         assert not base.joinpath('models', *spec['dest']).exists()
 
 
+@pytest.mark.parametrize('host, rented, computer, waited, said', [
+    (['429', 'file'], False, None, [128], 'done'),                                       # as long as Hugging Face says
+    (['429', '429', '429'], False, None, [128, 128], 'add your HF_TOKEN in Settings'),     # readable, not "HTTP 429"
+    (['429', 'file'], True, 'link', [], 'done'),                                         # the computer's own address
+    (['429', '429', 'file'], True, 'refuses', [128, 128], 'done'),
+])
+def test_too_many_requests_from_one_address(app, tmp_path, monkeypatch, host, rented, computer, waited, said):
+    import struct
+    from app import capabilities, config, setup_installer
+    from app.services.lds_cloud import hf
+    header = b'{"weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}'
+    asked, slept, replies = [], [], list(host)
+
+    def get(url, headers=None, **_kwargs):
+        asked.append(url)
+        reply = _FakeGet(payload=struct.pack('<Q', len(header)) + header + b'\0' * 4) if replies.pop(0) == 'file' else _FakeGet(status=429)
+        reply.headers.update({} if reply.status_code == 200 else {'RateLimit': '"resolvers";r=0;t=127'})
+        reply.close = lambda: None
+        return reply
+
+    def signed(_url, wait=None):
+        if computer == 'refuses':
+            raise RuntimeError('LDS on the computer that rented this machine did not answer in time.')
+        return {'url': 'https://cdn.example/signed'}
+    monkeypatch.setattr(setup_installer.requests, 'get', get)
+    monkeypatch.setattr(setup_installer.time, 'sleep', slept.append)
+    monkeypatch.setattr(capabilities, 'cloud_machine', lambda: rented)
+    monkeypatch.setattr(hf, 'signed', signed)
+    action = 'studio_qwenimage21_vae'
+    with app.app_context():
+        config.save_config({'comfyui': {'base_dir': str(_make_comfyui(tmp_path))}})
+        setup_installer._runs[action] = setup_installer._new_run()
+        code = setup_installer._run_model_download(action)
+        log = list(setup_installer._runs[action]['log'])
+    assert slept == waited and said in log[-1] and code == (0 if 'file' in host else 1)
+    assert (asked[-1] == 'https://cdn.example/signed') is (computer == 'link')
+
+
 def test_studio_model_download_reuses_existing_extra_root_with_models_override(app, tmp_path, monkeypatch):
     import struct
     from app import config, setup_installer
