@@ -39,7 +39,7 @@ class Machine:
     def __init__(self, client, folder):
         self.client, self.folder = client, folder
         self.data, self.loras, self.toolkit = folder / 'lds-data', folder / 'ComfyUI/models/loras', folder / 'ai-toolkit'
-        self.sent, self.received, self.cut = [], 0, None
+        self.sent, self.received, self.cut, self.away = [], 0, None, 0
         for path in (self.data, self.loras):
             path.mkdir(parents=True)
         with self.inside():
@@ -89,6 +89,9 @@ class Machine:
 
     def send(self, path, parts, progress=None, timeout=None):
         body = b''.join(parts)
+        if self.away and path.endswith('/put'):
+            self.away -= 1
+            return 502, None                              # its proxy, while LDS restarts there
         if self.cut and path.endswith('/put'):
             body, self.cut = body[:self.cut], None
             with self.inside():
@@ -242,7 +245,7 @@ def test_a_cut_line_is_taken_up_where_it_stopped(rentals, monkeypatch):
     assert one.received < len(big) + frames.BLOCK + 30_000               # not from the start again
     monkeypatch.setattr(courier, 'BATCH', frames.BLOCK + 1000)           # a file larger than one request
     two = rent('two')
-    two.cut = frames.BLOCK // 2
+    two.cut, two.away = frames.BLOCK // 2, 1
     _send_back(two, kept)
     assert (two.data / 'datasets/1/big.png').read_bytes() == big
 

@@ -1,10 +1,12 @@
-"""Gated Hugging Face files on a machine LDS Cloud rented, with no Hugging Face token there.
+"""Hugging Face files the LDS on the person's computer asks for, on a machine LDS Cloud rented.
 
 A gated file is asked for here (``signed``). The LDS on the person's computer, which polls this
 machine, resolves it with its own token without following the redirect (hf_link) and hands back
 only the temporary link, valid for an hour, or the content of a small file Hugging Face keeps in
 git. Setup downloads a gated file through it (``setup_installer._cloud_gated_url``), and a gated
-training base lands in the Hugging Face cache AI Toolkit reads (``require_training_base``).
+training base lands in the Hugging Face cache AI Toolkit reads (``require_training_base``). Setup
+also asks for the link of a public file, read there without a token, when Hugging Face gets too
+many requests from the machine's address (``setup_installer._ask_for_model``).
 
 The gated repositories LDS uses (checked 2026-12-12 on the Hub's own ``gated`` flag) are training
 bases only: Krea 2 Raw and Turbo and FLUX.2 Klein 9B, one file each for AI Toolkit, and FLUX.1-dev,
@@ -117,7 +119,7 @@ def failed(job_id, message):
 
 
 def signed(url, wait=WAIT, inline=False):
-    """The computer's answer for a gated file or listing (see ``resolved``). Raises RuntimeError
+    """The computer's answer for a file or a listing (see ``resolved``). Raises RuntimeError
     with a message for the person when it refused or did not answer in time."""
     job = request(url, inline=inline)
     answered = job['event'].wait(wait)

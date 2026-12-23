@@ -36,8 +36,15 @@ def _said(data, fallback):
     return str((data or {}).get('error') or fallback) if isinstance(data, dict) else fallback
 
 
+def _heard_from(status):
+    """While LDS restarts there, the machine's proxy answers for it: nobody refused anything."""
+    if status in (502, 503, 504):
+        raise channel.ChannelError('The machine is not answering.')
+
+
 def _ask(link, path, body=None, fallback='The machine did not accept this request.', timeout=None):
     status, data = link.get_json(API + path, timeout=timeout) if body is None else link.post_json(API + path, body, timeout=timeout)
+    _heard_from(status)
     if status != 200 or not isinstance(data, dict) or not data.get('ok'):
         raise Failed(_said(data, fallback))
     return data
@@ -261,6 +268,7 @@ class Return:
                          separators=(',', ':')).encode('ascii')
         blocks = (raw[at:at + frames.BLOCK] for at in range(0, len(raw), frames.BLOCK))
         status, data = link.send(API + 'begin', [*frames.pack({'z': True}, blocks, dict), frames.END])
+        _heard_from(status)
         if status == 404:
             raise Failed('The LDS on this machine is older and cannot take your saved work. Update it there '
                          '(Settings → Updates), then try again.')
@@ -339,6 +347,7 @@ class Return:
                 request = running.pop(future)
                 try:
                     status, data = future.result()
+                    _heard_from(status)
                 except channel.ChannelError as exc:
                     wrong = wrong or exc
                     continue
@@ -399,6 +408,7 @@ class Return:
         """Ask the machine to restart on the person's base. Returns 'busy' while something runs there,
         'restarting', or 'placed' when it already did."""
         status, data = link.post_json(API + 'commit', {'lost': sorted(self.lost)})
+        _heard_from(status)
         if status == 409 and isinstance(data, dict) and data.get('code') == 'busy':
             return 'busy'
         if status != 200 or not isinstance(data, dict) or not data.get('ok'):
