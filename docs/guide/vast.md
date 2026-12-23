@@ -18,7 +18,7 @@ The vast.ai links in this guide are referral links: vast.ai pays the project 3 %
 
 ## Start from LDS
 
-Open LDS on your computer, any computer that runs it, with or without a GPU (see [Installation](installation.md)). On first launch, Setup asks **Where will LDS run?**: choose **In the cloud**. Later, open **LDS Cloud** from the side menu. The page walks you through five steps, one at a time:
+Open LDS on your computer, any computer that runs it, with or without a GPU (see [Installation](installation.md)). On first launch, Setup asks **Where will LDS run?**: choose **In the cloud**. Later, open **LDS Cloud** from the side menu. The Windows download includes it since version 2026.11.16.7: if you do not see it, update LDS first in **Settings → Maintenance → Updates**. The page walks you through five steps, one at a time:
 
 1. **What you get**: the studio on an RTX 4090 or 5090, what it costs and where your work lives.
 2. **Your vast.ai account**: **Create my vast.ai account** opens [vast.ai](https://cloud.vast.ai/?ref_id=683073). Add credit there, at least $5 by card or crypto, from [Billing](https://cloud.vast.ai/billing/?ref_id=683073).

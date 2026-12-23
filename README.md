@@ -2,7 +2,7 @@
 
 **Create and edit images, train your own LoRAs and make videos from your photos in one local AI studio.**
 
-Build a training dataset from one portrait, remove the background from a photo or turn a still image into a video. Work in your browser with built-in tools and [17 public plugins](#plugins).
+Build a training dataset from one portrait, remove the background from a photo or turn a still image into a video. Work in your browser with built-in tools and [16 public plugins](#plugins).
 
 - **Try different looks with your LoRA.** Pick three outfits and two poses in [Creative Library](#member-plugins) to generate all six combinations in one batch.
 - **Train a LoRA from your photos.** Generate missing views, caption the images and train with [AI Toolkit or Fizgig](#train-a-lora-with-ai-toolkit-or-fizgig). Compare saved versions side by side.
@@ -13,7 +13,7 @@ Build a training dataset from one portrait, remove the background from a photo o
 <table>
   <tr>
     <td width="50%" align="center" valign="top"><a href="docs/screenshots/02-workspace.png"><img src="docs/screenshots/02-workspace.png" alt="Training images of the same character from different angles" width="100%"></a><br><sub>Build a dataset from one portrait</sub></td>
-    <td width="50%" align="center" valign="top"><a href="docs/screenshots/video/dlss5-compare.png"><img src="docs/screenshots/video/dlss5-compare.png" alt="A robot in the original video and the DLSS 5 render, paused at the same frame" width="100%"></a><br><sub>Compare your original clip with the new render</sub></td>
+    <td width="50%" align="center" valign="top"><a href="docs/screenshots/release/remove-background-editor.png"><img src="docs/screenshots/release/remove-background-editor.png" alt="A person cut out of a photo in the Remove Background editor, on a transparent background" width="100%"></a><br><sub>Remove the background from a photo</sub></td>
   </tr>
 </table>
 
@@ -21,7 +21,7 @@ Build a training dataset from one portrait, remove the background from a photo o
 
 Open **Plugins → All** to choose the tools you need. Each card lists the requirements. You can install several plugins in one go.
 
-| I want to… | [17 public plugins](https://github.com/perfectgf/lora-dataset-studio-public-plugins) | [29 additional member plugins](#member-plugins) |
+| I want to… | [16 public plugins](https://github.com/perfectgf/lora-dataset-studio-public-plugins) | [29 additional member plugins](#member-plugins) |
 |---|---|---|
 | Generate images from my photos | [Camera angles](bundled/camera_angles/), [360° Panorama](bundled/panorama_360/), [API image engines](bundled/api_engines/) | Creative Library, Multi-subject, Angle Variations, Prompt Writer |
 | Edit or restore a picture | [Remove Background](bundled/remove_background/), [SeedVR2](bundled/seedvr2/), [Klein Improve](bundled/image_upscale/) | Studio Light, Face Swap, Image Adjust, Remove Background Studio, PiD 4K Upscale, Steppe Upscale, Qwen Watermark Cleaner |
@@ -182,7 +182,7 @@ Back up a dataset with its captions and run history, export a training ZIP or co
 
 <table>
   <tr>
-    <td width="50%" align="center" valign="top"><a href="docs/screenshots/studio/improved-beside-source.png"><img src="docs/screenshots/studio/improved-beside-source.png" alt="The original image beside the enhanced version in LDS Studio" width="100%"></a><br><sub>Check a restored image against the original</sub></td>
+    <td width="50%" align="center" valign="top"><a href="docs/screenshots/curate/improve-compare.png"><img src="docs/screenshots/curate/improve-compare.png" alt="The same portrait before and after Klein Improve, side by side at the same scale" width="100%"></a><br><sub>Check an improved photo against the original</sub></td>
     <td width="50%" align="center" valign="top"><a href="docs/screenshots/canvas/canvas-board.png"><img src="docs/screenshots/canvas/canvas-board.png" alt="Training runs and saved LoRA checkpoints arranged on a Canvas board" width="100%"></a><br><sub>Compare and blend your LoRAs on Canvas</sub></td>
   </tr>
 </table>
@@ -209,6 +209,7 @@ In the **“I integrated”** series, I show you how to use these tools with you
 - [Change the lighting in an existing portrait](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178816551)
 - [Edit just one part of a photo with masked inpainting](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-178816933)
 - [Refine a MOSS image at higher resolution in a second pass](https://www.patreon.com/Loraperfectgf/posts/i-integrated-two-179029303)
+- [Describe a place or add photos of it, and look all around it](https://www.patreon.com/Loraperfectgf/posts/i-integrated-lds-179133338)
 
 ### Video and filmmaking
 
@@ -240,7 +241,7 @@ In the **“I integrated”** series, I show you how to use these tools with you
 
 **Train on a rented GPU** with [Cloud training](bundled/cloud_training/). Follow the run and bring the saved LoRAs back to your computer. Available models depend on the trainer. Cloud training with Fizgig requires an active membership.
 
-**Run the whole studio on a rented GPU** with [LDS Cloud](docs/guide/vast.md). Send datasets from your computer and bring your work back. LDS copies your configured service keys to the rented machine. Your [vast.ai](https://cloud.vast.ai/?ref_id=683073) key stays on your computer.
+**Run the whole studio on a rented GPU** with [LDS Cloud](docs/guide/vast.md). Send datasets from your computer and bring your work back. LDS copies your configured service keys to the rented machine. Your [vast.ai](https://cloud.vast.ai/?ref_id=683073) key stays on your computer. The Windows download includes LDS Cloud since version 2026.11.16.7. If it is missing from your menu, update LDS first in **Settings → Maintenance → Updates**.
 
 Check [what the backup includes](docs/guide/vast.md#your-work-and-your-cloud-profile) before removing a machine. Older versions can omit videos and image banks. Download models you merged or added by hand. **Stop** keeps storage charges running. **Destroy** erases the disk and ends the rental.
 

@@ -30,7 +30,7 @@
     "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/",
     "screenshots": [
       "docs/screenshots/02-workspace.png",
-      "docs/screenshots/video/dlss5-compare.png",
+      "docs/screenshots/release/remove-background-editor.png",
       "docs/screenshots/studio/studio-grid.png"
     ]
   },
@@ -44,7 +44,7 @@
     "LDS can train LoRAs for Krea 2, FLUX.1, FLUX.2 Klein, Qwen-Image 2.1, Z-Image, SDXL and Anima. Model support varies by trainer. Members can start with 60 training presets, 25 for AI Toolkit and 35 for Fizgig. https://perfectgf.github.io/lora-dataset-studio/faq/which-lora-trainer.html",
     "Turn a photo into a video with MiniMax H3 in Video lane. Use MoBack to replace the background of your own clip without drawing a mask. Both plugins are available in the GitHub edition.",
     "Members can turn a script and cast photos into a short film with Film Director or replace a character in a video using one portrait with Character Swap in Creative Library. https://perfectgf.github.io/lora-dataset-studio/#video-and-filmmaking",
-    "The plugin list groups 17 public plugins and 29 additional member plugins by task. https://perfectgf.github.io/lora-dataset-studio/#plugins",
+    "The plugin list groups 16 public plugins and 29 additional member plugins by task. https://perfectgf.github.io/lora-dataset-studio/#plugins",
     "The public edition is free and keeps working without a membership. New features and member plugins are for Patreon members; bug fixes also reach the public edition.",
     "LDS is not affiliated with loradataset.com."
   ],
