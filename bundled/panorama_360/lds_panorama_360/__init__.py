@@ -6,7 +6,8 @@ Iris-360 on the user's own ComfyUI. What the plugin registers:
 * its workspace routes, and the panoramas it keeps in its own folder;
 * the three model files Setup prepares in one click; the graph runs on native
   ComfyUI nodes;
-* the completion of its own GPU jobs, one per panorama.
+* the completion of its own GPU jobs, one per panorama;
+* a pass after each start that lists in the LDS Gallery the panoramas it does not have yet.
 """
 __version__ = '1.0.0'
 
@@ -25,3 +26,4 @@ def register(ctx):
     ctx.register_job_handler(engine.JOB_KIND, studio.completed, presentation={
         'title': '360° panorama', 'surface': '360° Panorama', 'engine': 'Iris-360', 'cancel_scope': 'job',
     })
+    ctx.register_worker('gallery', studio.catch_up)

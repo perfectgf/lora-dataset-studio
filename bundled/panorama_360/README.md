@@ -31,4 +31,5 @@ Removing the plugin leaves this file there.
    into the left one.
 
 Each panorama is one job of LDS's own GPU queue. Panoramas stay in the plugin's data folder; removing one sends it
-to the LDS trash.
+to the LDS trash. The LDS Gallery gets its own copy of each finished one, in a dataset named *360° Panorama*; an LDS
+that is too old for that keeps them on the plugin's page only.

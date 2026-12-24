@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from types import SimpleNamespace
 
 import pytest
 from flask import Flask
@@ -62,6 +63,19 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setattr(studio.comfy, 'cancel_plugin_job', stop)
     monkeypatch.setattr(studio.time, 'sleep', lambda _seconds: None)
     monkeypatch.setattr(studio, 'send_to_trash', lambda path, context='': shutil.rmtree(path))
+    shown = []
+
+    class Gallery:
+        """What the plugin hands to the LDS Gallery."""
+
+        def __init__(self, user_id):
+            self.user_id = user_id
+
+        def add_finished_render(self, path, **facts):
+            with Image.open(path) as image:
+                shown.append({'user': self.user_id, 'size': image.size, **facts})
+            return SimpleNamespace(id=len(shown))
+    monkeypatch.setattr(studio, 'GalleryImages', Gallery)
 
     def answer(ident, canvas=None, *, tell=True, reason=None, status='failed'):
         """The queue finished a job; ``tell`` is False when LDS was closed at that moment."""
@@ -74,7 +88,7 @@ def product(tmp_path, monkeypatch):
                 registry.job_handlers['is_panorama_360'][1](
                     ident, name, failed=not canvas, reason=reason, metadata=jobs[ident]['metadata'])
     client = app.test_client()
-    client.version = '0.27.0'
+    client.version, client.shown = '0.27.0', shown
     client.jobs, client.answer, client.output, client.input, client.report = jobs, answer, output, input_dir, report
     return client
 
@@ -124,6 +138,35 @@ def test_a_described_place_becomes_a_closed_panorama(product):
     for kind, size in (('view', (3200, 1600)), ('thumb', (480, 240))):
         with Image.open(io.BytesIO(product.get(f'{URL}/{made["id"]}/{kind}').data)) as picture:
             assert picture.format == 'WEBP' and picture.size == size
+
+
+def test_a_finished_panorama_enters_the_gallery_once(product):
+    made = ask(product, prompt='a quiet lake', seed='7')
+    assert product.shown == []
+    product.answer(made['id'], decoded())
+    assert product.shown == [{
+        'user': 'test-user', 'size': (3200, 1600), 'collection': 'panorama_360', 'title': '360° Panorama',
+        'key': made['id'], 'prompt': 'a quiet lake', 'seed': 7, 'model': 'Iris-360', 'aspect': '2:1',
+        'created': made['created']}]
+    product.get(f'{URL}/{made["id"]}')
+    studio.catch_up(product.application)
+    assert len(product.shown) == 1, 'one deleted from the Gallery does not come back'
+
+
+def test_panoramas_the_gallery_missed_are_added_after_the_next_start(product, monkeypatch):
+    def full(*_args, **_facts):
+        raise OSError('No space left on device')
+    gallery, idents = studio.GalleryImages, []
+    # An LDS from before the Gallery took them, then a Gallery that cannot take one now.
+    for answer in (SimpleNamespace(), SimpleNamespace(add_finished_render=full)):
+        monkeypatch.setattr(studio, 'GalleryImages', lambda _user, answer=answer: answer)
+        idents.append(ask(product, prompt='a quiet lake')['id'])
+        product.answer(idents[-1], decoded())
+        assert product.get(f'{URL}/{idents[-1]}').json['panorama']['status'] == 'done'
+    ask(product, prompt='still being made')
+    monkeypatch.setattr(studio, 'GalleryImages', gallery)
+    studio.catch_up(product.application)
+    assert [picture['key'] for picture in product.shown] == idents, 'the oldest first, and only finished ones'
 
 
 def test_ends_decoded_in_two_tones_meet_in_one():

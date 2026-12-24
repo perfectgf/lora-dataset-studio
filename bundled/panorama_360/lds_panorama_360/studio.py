@@ -1,6 +1,7 @@
 """The panoramas: what was asked, the finished picture, and the job making one.
 
-Everything lives in the plugin's own folder. A panorama is one GPU job under the
+Everything lives in the plugin's own folder, and the LDS Gallery gets its own copy of
+each finished panorama. A panorama is one GPU job under the
 same identifier. Its record is written before the job is queued, and looking at a
 panorama again reconciles a job the app was closed on.
 """
@@ -19,7 +20,8 @@ import uuid
 from flask import current_app
 from PIL import Image
 
-from lds_sdk import comfy
+from lds_sdk import comfy, config
+from lds_sdk.images import GalleryImages
 from lds_sdk.media import redact_tokens, redact_user_paths
 from lds_sdk.storage import send_to_trash
 
@@ -37,6 +39,8 @@ FILES = {'file': 'panorama.png', 'view': 'view.webp', 'thumb': 'thumb.webp'}
 # Never held while waiting for another lock: the queue's own thread enters here
 # with its own lock already taken.
 LOCK = threading.RLock()
+# One panorama at a time enters the Gallery. LOCK may be taken inside it, never the other way round.
+SHOWING = threading.Lock()
 
 
 class Gone(LookupError):
@@ -181,12 +185,48 @@ def _ended(user_id, ident, filename, failed, reason):
             return
         _keep(_folder(user_id, ident), path)
         _update(user_id, ident, status='done')
+        _show(user_id, ident)
     except Exception as exc:
         logger.exception('panorama_360: panorama %s could not be finished', ident)
         _update(user_id, ident, status='failed', error=_say(exc, 'The panorama could not be finished.'))
     finally:
         if path is not None:
             engine.discard(path)
+
+
+def _show(user_id, ident):
+    """List a finished panorama in the LDS Gallery, once: one deleted there does not come back.
+
+    Nothing that goes wrong here can cost a panorama that is done: the next start tries again.
+    """
+    add = getattr(GalleryImages(user_id), 'add_finished_render', None)
+    if add is None:
+        return   # an older LDS has no place for it: the first start after its update adds it
+    try:
+        with SHOWING:
+            record = _read(user_id, ident)
+            if record['status'] != 'done' or record.get('gallery'):
+                return
+            shown = add(picture(user_id, ident, 'file'), collection=engine.PLUGIN, title='360° Panorama', key=ident,
+                        prompt=record['prompt'], seed=record['seed'], model='Iris-360', aspect='2:1',
+                        created=record['created'])
+            with LOCK:
+                record = _read(user_id, ident)
+                record['gallery'] = shown.id
+                _save(user_id, record)
+    except Gone:
+        return   # removed meanwhile
+    except Exception:
+        logger.exception('panorama_360: panorama %s is not in the Gallery yet', ident)
+
+
+def catch_up(app):
+    """After LDS starts: the finished panoramas its Gallery does not have yet, the oldest first."""
+    with app.app_context():
+        user_id = config.local_user()
+        for record in reversed(listing(user_id)):
+            if record['status'] == 'done' and not record.get('gallery'):
+                _show(user_id, record['id'])
 
 
 def completed(job_id, filename, failed=False, reason=None, metadata=None):

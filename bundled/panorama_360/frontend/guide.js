@@ -19,7 +19,9 @@ Open **360° Panorama** from the navigation. Describe a place, add up to four ph
 
 Drag the panorama to look around. Use the wheel or two fingers to zoom. From the keyboard, use the arrow keys, **+** and **-**.
 
-**Download** saves the full 3200 × 1600 picture. The file says that it is a full sphere, so 360° viewers open it as one. Panoramas stay on this page until you remove them; a removed one goes to the LDS trash.` },
+**Download** saves the full 3200 × 1600 picture. The file says that it is a full sphere, so 360° viewers open it as one. Panoramas stay on this page until you remove them; a removed one goes to the LDS trash.
+
+With an up-to-date LDS, each finished panorama is also in the **Gallery**, in a dataset named *360° Panorama*. That is a second copy: removing one leaves the other.` },
     { chapter: CHAPTER, anchor: 'models', markdown: `## Models
 
 Everything runs in your own ComfyUI, version 0.27 or newer, on nodes that ship with it; nothing is uploaded and no custom node is installed. If you do not have ComfyUI yet, **Setup** helps you install it. An NVIDIA card with 16 GB is recommended. The missing files are installed from the page or from **Plugins → 360° Panorama → Settings**, and files that are already there are reused.
