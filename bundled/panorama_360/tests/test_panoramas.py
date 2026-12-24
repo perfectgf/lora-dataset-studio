@@ -178,6 +178,46 @@ def test_ends_decoded_in_two_tones_meet_in_one():
     assert panorama.getpixel((640, 800)) == (96, 60, 200) and panorama.getpixel((2500, 800)) == (104, 60, 190), 'far away, nothing moves'
 
 
+def test_a_finished_panorama_turns_in_a_gif_made_once(product, monkeypatch):
+    made = ask(product, prompt='a quiet lake')
+    url = f'{URL}/{made["id"]}/gif'
+    assert product.post(url).status_code == 404, 'there is nothing to turn yet'
+    product.answer(made['id'], decoded())
+    assert product.get(url).status_code == 404, 'it is made when it is asked for'
+    drawn = []
+    monkeypatch.setattr(pictures, 'turn', lambda panorama: drawn.append(panorama.size) or b'GIF89a')
+    assert product.post(url).json == product.post(url).json == {'ok': True} and drawn == [(3200, 1600)]
+    kept = product.get(url)
+    assert (kept.data, kept.mimetype) == (b'GIF89a', 'image/gif') and '.gif' in kept.headers['Content-Disposition']
+
+
+def test_a_turn_starts_ahead_goes_right_and_comes_back():
+    ahead, right, behind, left = (200, 30, 30), (30, 160, 30), (30, 30, 200), (190, 180, 30)
+    place = Image.new('RGB', (3200, 1600), behind)
+    for start, colour in ((400, left), (1200, ahead), (2000, right)):
+        place.paste(colour, (start, 0, start + 800, 1600))
+    place.paste((240, 240, 240), (0, 0, 3200, 800))   # the sky, down to the horizon
+    with Image.open(io.BytesIO(pictures.turn(place))) as gif:
+        assert (gif.n_frames, gif.size, gif.info['loop']) == (100, (640, 360), 0)
+        seen = []
+        for number in range(100):
+            gif.seek(number)
+            assert gif.info['duration'] == 90
+            if number % 25 == 0:
+                view = gif.convert('RGB')
+                seen.append(view.getpixel((320, 200)))
+                assert min(view.getpixel((320, 160))) > 220, 'the horizon stays level, at half the height'
+    assert all(abs(value - wanted) < 12 for pixel, colour in zip(seen, (ahead, right, behind, left))
+               for value, wanted in zip(pixel, colour)), seen
+
+
+def test_even_the_busiest_place_stays_light():
+    noise = Image.merge('RGB', [Image.effect_noise((3200, 1600), 200) for _ in range(3)])
+    data = pictures.turn(noise)
+    with Image.open(io.BytesIO(data)) as gif:
+        assert len(data) <= 10_000_000 and gif.n_frames == 100 and gif.width >= 320
+
+
 def test_photos_are_framed_for_the_model_in_their_order(product):
     made = ask(product, prompt='', people='1', photos=[photo((4000, 3000), (200, 0, 0)), photo((900, 1600), (0, 0, 200))])
     job = product.jobs[made['id']]

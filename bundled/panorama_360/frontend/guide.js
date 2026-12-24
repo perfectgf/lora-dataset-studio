@@ -10,7 +10,7 @@ Open **360° Panorama** from the navigation. Describe a place, add up to four ph
 
 **Describe the place** in the order you would look at it: what it is, then what is ahead, to the right, behind, to the left, overhead and underfoot. One sentence for each, with its materials, colours and light, gives the best result.
 
-**Photos** become part of the panorama. The first one is straight ahead, and the model places the others where they belong. Press **Put ahead** on another photo to change that. With photos, describe what they do not show. On a 16 GB card, the makers of Iris-360 advise three photos at most.
+**Photos** become part of the panorama. The first one is straight ahead, and the model places the others where they belong. Press **Put ahead** on another photo to change that. With photos, describe what they do not show. To start from a picture of the **Gallery**, open it there and press **360° Panorama**. On a 16 GB card, the makers of Iris-360 advise three photos at most.
 
 **No people** tells the model that the place is empty. Untick it when your description has people in it.
 
@@ -21,7 +21,9 @@ Drag the panorama to look around. Use the wheel or two fingers to zoom. From the
 
 **Download** saves the full 3200 × 1600 picture. The file says that it is a full sphere, so 360° viewers open it as one. Panoramas stay on this page until you remove them; a removed one goes to the LDS trash.
 
-With an up-to-date LDS, each finished panorama is also in the **Gallery**, in a dataset named *360° Panorama*. That is a second copy: removing one leaves the other.` },
+**Download GIF** saves one full turn, in a loop, for the places where a 360° viewer is not an option. It stays under 10 MB, so you can send it almost anywhere. The first time takes a few seconds.
+
+With an up-to-date LDS, each finished panorama is also in the **Gallery**, in a dataset named *360° Panorama*. Open it there and press **Look around**. That is a second copy: removing one leaves the other.` },
     { chapter: CHAPTER, anchor: 'models', markdown: `## Models
 
 Everything runs in your own ComfyUI, version 0.27 or newer, on nodes that ship with it; nothing is uploaded and no custom node is installed. If you do not have ComfyUI yet, **Setup** helps you install it. An NVIDIA card with 16 GB is recommended. The missing files are installed from the page or from **Plugins → 360° Panorama → Settings**, and files that are already there are reused.

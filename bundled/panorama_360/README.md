@@ -4,7 +4,10 @@ Turn a description, up to four photos or both into a 360° panorama you can look
 
 Describe a place, or add photos of it: the first one is straight ahead and the model places the others. The result
 is a 3200 × 1600 equirectangular picture whose left and right edges meet. Look around in it on the page, and
-download a file that 360° viewers open as a full sphere.
+download a file that 360° viewers open as a full sphere, or one full turn as a looping GIF under 10 MB.
+
+In the LDS Gallery, **360° Panorama** under a picture makes it the first photo of a new panorama. Under a panorama,
+**Look around** opens it there.
 
 ## Models
 

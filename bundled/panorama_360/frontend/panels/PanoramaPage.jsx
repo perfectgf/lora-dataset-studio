@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { progressLabel } from '@lds/plugin-sdk/ui'
-import { cancelPanorama, createPanorama, fileUrl, isRunning, readPanorama, readPanoramas, readStatus, removePanorama,
-  thumbUrl, viewUrl } from '../lib/api.js'
+import { cancelPanorama, createPanorama, fileUrl, gifUrl, isRunning, makeGif, readPanorama, readPanoramas, readStatus,
+  removePanorama, thumbUrl, viewUrl } from '../lib/api.js'
+import { photoFile } from '../lib/gallery.js'
 import Composer, { MAX_PHOTOS } from './Composer.jsx'
 import Viewer from './Viewer.jsx'
 
@@ -11,6 +12,12 @@ const PER_PAGE = 24
 const nameOf = panorama => panorama.prompt || (panorama.photos > 1 ? `${panorama.photos} photos` : 'one photo')
 // ComfyUI hands the card its first steps all at once: a rate under a second is not one yet.
 const stepsOf = progress => progressLabel(progress?.seconds_per_step < 1 ? { value: progress.value, total: progress.total } : progress)
+const save = url => {
+  const link = document.createElement('a')
+  link.href = url
+  link.download = ''
+  link.click()
+}
 const stateOf = panorama => panorama.status === 'queued' ? 'Waiting for the GPU…'
   : panorama.status === 'running' ? `Generating… ${stepsOf(panorama.progress) || ''}`
     : panorama.status === 'cancelled' ? 'Cancelled' : 'Failed'
@@ -23,7 +30,9 @@ export default function PanoramaPage() {
   const [page, setPage] = useState(0)
   const [busy, setBusy] = useState(false)
   const [stopping, setStopping] = useState('')
+  const [turning, setTurning] = useState('')
   const [error, setError] = useState('')
+  const sent = useLocation().state?.photo   // the Gallery picture its button was pressed on
   const current = panoramas.find(item => item.id === selected) || null
   const pages = Math.max(1, Math.ceil(panoramas.length / PER_PAGE))
   const active = panoramas.filter(isRunning).map(item => item.id).join(',')
@@ -38,6 +47,13 @@ export default function PanoramaPage() {
       .catch(problem => { if (alive) setError(problem.message || 'Your panoramas could not be loaded.') })
     return () => { alive = false }
   }, [refresh])
+  useEffect(() => {
+    if (!sent) return undefined
+    let alive = true
+    photoFile(sent).then(file => { if (alive) setPhotos([file]) })
+      .catch(() => { if (alive) setError('This Gallery picture could not be opened.') })
+    return () => { alive = false }
+  }, [sent])
   useEffect(() => { if (page > pages - 1) setPage(pages - 1) }, [page, pages])
   useEffect(() => {
     if (!active) return undefined
@@ -80,6 +96,10 @@ export default function PanoramaPage() {
     setStopping(item.id)   // the card ends the step it is on first: a few seconds
     attempt(cancelPanorama(item).then(replace), 'This panorama could not be cancelled.').finally(() => setStopping(''))
   }
+  const saveGif = item => {
+    setTurning(item.id)
+    attempt(makeGif(item).then(() => save(gifUrl(item))), 'The GIF could not be made.').finally(() => setTurning(''))
+  }
   const remove = item => attempt(removePanorama(item).then(() => {
     const left = panoramas.filter(other => other.id !== item.id)
     setPanoramas(left)
@@ -112,8 +132,13 @@ export default function PanoramaPage() {
           {current.prompt && <span className="line-clamp-3" title={current.prompt}>{current.prompt}</span>}
           <span className="text-xs text-content-subtle">Seed {current.seed}{current.photos > 0 && ` · ${current.photos} photo${current.photos > 1 ? 's' : ''}`}</span>
         </p>
-        {current.status === 'done' && <a href={fileUrl(current)} download
-          className="inline-flex min-h-10 items-center rounded-lg border border-border px-4 py-2 text-sm text-content no-underline hover:border-border-strong">Download</a>}
+        {current.status === 'done' && <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={!!turning} onClick={() => saveGif(current)} title="One full turn, in a loop"
+            className="min-h-10 rounded-lg border border-border px-4 py-2 text-sm text-content hover:border-border-strong disabled:opacity-50">
+            {turning === current.id ? 'Making the GIF…' : 'Download GIF'}</button>
+          <a href={fileUrl(current)} download
+            className="inline-flex min-h-10 items-center rounded-lg border border-border px-4 py-2 text-sm text-content no-underline hover:border-border-strong">Download</a>
+        </div>}
       </div>
     </section>}
     {panoramas.length > 0 && <section aria-label="Your panoramas" className="space-y-2">

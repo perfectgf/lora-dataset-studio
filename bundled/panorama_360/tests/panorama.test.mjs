@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { START, aim, drag, press, zoom } from '../frontend/lib/sphere.js'
+import { isPanorama, photoOf } from '../frontend/lib/gallery.js'
 import { comfyTrouble, missingSlots, modelRows, setupRows } from '../frontend/lib/readiness.js'
 import descriptor from '../frontend/index.js'
 
@@ -34,6 +35,15 @@ test('only what is missing is asked for', () => {
   const rows = modelRows({ comfyui: { dir_valid: true }, panorama_360: { models: { vae: true } } })
   assert.deepEqual(rows.map(row => row.present), [false, false, true])
   assert.equal(setupRows({ panorama_360: { ok: true } })[0].ok, true)
+})
+
+test('a Gallery picture starts a panorama, and one of our panoramas opens', () => {
+  const made = { url: `/api/dataset/4/img/panorama_360_${'0a'.repeat(16)}.png` }
+  assert.equal(isPanorama(made), true)
+  for (const img of [null, {}, { url: '/api/dataset/4/img/lake.png' }, { url: '/api/dataset/4/img/panorama_360_lake.png' }]) {
+    assert.equal(isPanorama(img), false)
+  }
+  assert.deepEqual(photoOf({ id: 9, url: '/api/dataset/4/img/lake.png' }), { url: '/api/dataset/4/img/lake.png', name: 'lake.png' })
 })
 
 test('the descriptor and the manifest name the same things', () => {

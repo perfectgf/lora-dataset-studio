@@ -74,15 +74,25 @@ def remove(ident):
         return _refused(exc)
 
 
-@bp.get('/panoramas/<ident>/<any(view, thumb, file):kind>')
+@bp.post('/panoramas/<ident>/gif')
+def turn(ident):
+    """Draw the GIF of a full turn if it is not there yet. It is then read like the other files."""
+    try:
+        studio.turn(config.local_user(), ident)
+        return jsonify(ok=True)
+    except Exception as exc:
+        return _refused(exc)
+
+
+@bp.get('/panoramas/<ident>/<any(view, thumb, file, gif):kind>')
 def picture(ident, kind):
-    """The panorama itself: a light copy to look around in, a thumbnail, or the full file to keep."""
+    """The panorama itself: a light copy to look around in, a thumbnail, or a file to keep, still or turning."""
     try:
         path = studio.picture(config.local_user(), ident, kind)
     except Exception as exc:
         return _refused(exc)
-    response = send_file(path, mimetype='image/png' if kind == 'file' else 'image/webp',
-                         download_name=f'panorama-360-{ident[:8]}{path.suffix}', as_attachment=kind == 'file')
+    response = send_file(path, mimetype={'file': 'image/png', 'gif': 'image/gif'}.get(kind, 'image/webp'),
+                         download_name=f'panorama-360-{ident[:8]}{path.suffix}', as_attachment=kind in ('file', 'gif'))
     # A finished panorama never changes, so the browser may keep what it was given.
     response.headers['Cache-Control'] = 'private, max-age=86400'
     return response

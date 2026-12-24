@@ -1,4 +1,4 @@
-"""Pictures on their way in and out: photos framed for the model, the canvas closed into a ring."""
+"""Pictures on their way in and out: photos framed for the model, the canvas closed into a ring, the ring turning."""
 from __future__ import annotations
 
 from array import array
@@ -16,6 +16,10 @@ MIN_SIDE = 64
 MAX_RATIO = 8
 # Evening the tone across the seam: pixels compared on each side of it, heights compared, pixels the change fades over.
 _NEAR, _HEIGHTS, _REACH = 128, 25, 640
+# One full turn as a GIF: its frames, the milliseconds each one stays, and a weight chats and forums take.
+TURN_FRAMES, TURN_DELAY, TURN_BYTES = 100, 90, 10_000_000
+_VIEW = 70   # degrees from bottom to top, like the view the page opens with
+_NARROW, _TRIED, _WIDE = 320, 480, 640   # pixels across, in 16:9
 
 # Tells 360° viewers that the file is a full sphere.
 _SPHERE = (
@@ -115,3 +119,68 @@ def save_panorama(panorama, path):
     notes = PngInfo()
     notes.add_itxt('XML:com.adobe.xmp', _SPHERE)
     panorama.save(path, 'PNG', pnginfo=notes, compress_level=4)
+
+
+def _window(width, height):
+    """How a level view of this size reads the panorama: the columns it sees on each side, and where its cells lie."""
+    focal = height / 2 / math.tan(math.radians(_VIEW) / 2)
+    side = math.ceil(math.atan(width / 2 / focal) / math.tau * recipe.WIDTH) + 2
+
+    def spot(x, y):
+        x, y = x - width / 2, y - height / 2
+        return (side + math.atan2(x, focal) / math.tau * recipe.WIDTH,
+                (math.atan2(y, math.hypot(x, focal)) / math.pi + .5) * recipe.HEIGHT)
+    columns, rows = ([round(length * n / cells) for n in range(cells + 1)] for length, cells in ((width, 40), (height, 24)))
+    return side, [((left, top, right, bottom), (*spot(left, top), *spot(left, bottom), *spot(right, bottom), *spot(right, top)))
+                  for top, bottom in zip(rows, rows[1:]) for left, right in zip(columns, columns[1:])]
+
+
+def _views(panorama, width, numbers):
+    """The frames of the turn that carry these numbers. The first one looks straight ahead.
+
+    Turning on a level only slides along the panorama, so one grid serves every frame. Each frame is
+    drawn twice as large, then halved, which keeps its edges smooth.
+    """
+    size = 2 * width, 2 * (width * 9 // 16)
+    side, cells = _window(*size)
+    ring = Image.new('RGB', (recipe.WIDTH + 2 * side, recipe.HEIGHT))
+    for left in (side - recipe.WIDTH, side, side + recipe.WIDTH):
+        ring.paste(panorama, (left, 0))
+    for number in numbers:
+        ahead = (recipe.WIDTH // 2 + recipe.WIDTH * number // TURN_FRAMES) % recipe.WIDTH
+        seen = ring.crop((ahead, 0, ahead + 2 * side, recipe.HEIGHT))
+        yield seen.transform(size, Image.MESH, cells, Image.BILINEAR).reduce(2)
+
+
+def _gif(frames):
+    first, *others = frames
+    data = io.BytesIO()
+    first.save(data, 'GIF', save_all=True, append_images=others, duration=TURN_DELAY, loop=0)
+    return data.getvalue()
+
+
+def _fitting(width, weight):
+    """The width that brings a GIF this wide and this heavy under the limit: its weight follows its surface."""
+    return min(_WIDE, max(_NARROW, int(width * math.sqrt(TURN_BYTES / weight)) // 16 * 16))
+
+
+def turn(panorama):
+    """One full turn of the panorama as a looping GIF, as wide as ``TURN_BYTES`` allows.
+
+    A busy place weighs twice as much as a clear sky at the same size, so a few frames are tried
+    first. One palette serves the whole turn: a palette per frame would make the colours flicker.
+    It is chosen on one pixel out of nine, which looks the same and is ten times faster.
+    """
+    panorama = panorama.convert('RGB')
+    tried = list(_views(panorama, _TRIED, range(0, TURN_FRAMES, 10)))
+    sample = [view.resize((view.width // 3, view.height // 3), Image.NEAREST) for view in tried]
+    sheet = Image.new('RGB', (sample[0].width, sample[0].height * len(sample)))
+    for row, view in enumerate(sample):
+        sheet.paste(view, (0, view.height * row))
+    palette = sheet.quantize(256, Image.Quantize.MEDIANCUT, kmeans=2)
+    width = _fitting(_TRIED, len(_gif([view.quantize(palette=palette) for view in tried])) * TURN_FRAMES / len(tried))
+    while True:
+        data = _gif([view.quantize(palette=palette) for view in _views(panorama, width, range(TURN_FRAMES))])
+        if len(data) <= TURN_BYTES or width == _NARROW:
+            return data
+        width = min(width - 16, _fitting(width, len(data)))

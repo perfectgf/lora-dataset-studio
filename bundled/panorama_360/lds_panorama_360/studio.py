@@ -35,12 +35,14 @@ MAX_SEED = 2 ** 53 - 1   # the largest whole number a browser reads back unchang
 THUMB = (480, 240)
 ACTIVE = ('queued', 'running')
 STOP_WAIT = 20   # seconds the card is given to end the step it is on
-FILES = {'file': 'panorama.png', 'view': 'view.webp', 'thumb': 'thumb.webp'}
+FILES = {'file': 'panorama.png', 'view': 'view.webp', 'thumb': 'thumb.webp', 'gif': 'turn.gif'}
 # Never held while waiting for another lock: the queue's own thread enters here
 # with its own lock already taken.
 LOCK = threading.RLock()
 # One panorama at a time enters the Gallery. LOCK may be taken inside it, never the other way round.
 SHOWING = threading.Lock()
+# One GIF at a time is drawn: a few seconds of the processor.
+TURNING = threading.Lock()
 
 
 class Gone(LookupError):
@@ -282,6 +284,19 @@ def picture(user_id, ident, kind):
     if path.is_symlink() or not path.is_file():
         raise Gone('This panorama has no picture.')
     return path
+
+
+def turn(user_id, ident):
+    """The panorama turning once all the way round, as a GIF. Drawn when it is first asked for, then kept with it."""
+    with TURNING:
+        source = picture(user_id, ident, 'file')
+        target = source.with_name(FILES['gif'])
+        if not target.is_file():
+            part = target.with_suffix('.part')
+            with Image.open(source) as panorama:
+                part.write_bytes(pictures.turn(panorama))
+            os.replace(part, target)
+    return target
 
 
 def cancel(user_id, ident):

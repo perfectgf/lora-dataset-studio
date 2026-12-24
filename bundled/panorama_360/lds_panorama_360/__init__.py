@@ -9,7 +9,7 @@ Iris-360 on the user's own ComfyUI. What the plugin registers:
 * the completion of its own GPU jobs, one per panorama;
 * a pass after each start that lists in the LDS Gallery the panoramas it does not have yet.
 """
-__version__ = '1.0.0'
+__version__ = '1.1.0'
 
 
 def register(ctx):
