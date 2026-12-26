@@ -159,16 +159,6 @@ def _blank_path(conf: dict, path) -> None:
         node[path[-1]] = ''
 
 
-def _drop_path(conf: dict, path) -> None:
-    node = conf
-    for key in path[:-1]:
-        if not isinstance(node, dict):
-            return
-        node = node.get(key)
-    if isinstance(node, dict):
-        node.pop(path[-1], None)
-
-
 def export_safe_config() -> dict:
     """The full merged config with every config-borne credential blanked. Secrets
     proper (SECRET_KEYS) are in .env and never appear here in the first place."""
@@ -178,18 +168,103 @@ def export_safe_config() -> dict:
     return conf
 
 
+def _known_engine(value):
+    from ..engines.registry import ids
+    return isinstance(value, str) and (
+        value in cfg.LEGACY_KNOWN_ENGINES or value in cfg.DEFAULTS['engines']['enabled'] or value in ids())
+
+
+def _between(low, high):
+    # Exact types exclude JSON booleans. Bounds also reject NaN and infinities.
+    return lambda v: type(v) in (int, float) and low <= v <= high
+
+
+def _integer(low, high):
+    return lambda v: type(v) is int and low <= v <= high
+
+
+def _flag(value):
+    return isinstance(value, bool)
+
+
+def _prompt(value):
+    return isinstance(value, str) and len(value) <= 65536
+
+
+# An archive is untrusted even when it came from an older LDS release. Review
+# each portable leaf here. A new setting (including one in an existing section)
+# must never grant a backup control of the receiving installation by default.
+_FRACTION = _between(0, 1)
+_RESTORE_PREFERENCES = {
+    'server': {'require_token': lambda v: v is True},
+    'engines': {'default': _known_engine},
+    'training': {'default_family': lambda v: v in svc.TRAIN_TYPES},
+    'dataset_import': {'encoding': lambda v: isinstance(v, str) and v in svc._IMPORT_ENCODINGS,
+                       'max_side': _integer(0, svc.IMPORT_MAX_SIDE_CEILING)},
+    'face_mask': {'expand': _between(0, 10), 'min_weight': _FRACTION},
+    'face_scoring': {'green': _FRACTION, 'orange': _FRACTION},
+    'bank': {'sharpness_min': _between(0, 100000), 'noise_max': _between(0, 255),
+             'uniformity_min': _between(0, 255), 'dup_distance': _integer(0, 64),
+             'min_side': _integer(0, 65536), 'face_threshold': _FRACTION,
+             'aesthetic_min': _between(0, 10), 'nsfw_max': _FRACTION, 'style_threshold': _FRACTION,
+             'semantic_dup_threshold': _FRACTION, 'detail_min': _FRACTION, 'bars_max': _FRACTION},
+    'bank_semantic': {'siglip2_semantic_dup_threshold': _FRACTION},
+    'watermark': {'allow_crop': _flag},
+    'watermark_detect': {'threshold': _FRACTION, 'locate': _flag},
+    'watermark_clean': {'klein_prompt': _prompt, 'klein_max_mp': _between(0.1, 16),
+                        'klein_output': lambda v: v in ('original', 'render')},
+    'text_scan': {'score_min': _FRACTION},
+    'shot_detect': {'threshold': _FRACTION, 'min_shot_frames': _integer(1, 10000)},
+    'variations': {'output_megapixels': _between(0.5, 2)},
+    'klein': {'generation_steps': _integer(1, 50), 'consistency_strength': _FRACTION,
+              'small_image_prompt': _prompt, 'improve_steps': _integer(1, 50),
+              'improve_megapixels': _between(0.5, 8), 'improve_consistency_strength': _FRACTION},
+    'krea': {'steps': _integer(1, 50), 'grounding_px': _integer(512, 1536), 'ref_boost': _between(0, 10)},
+    'improve': {'colour_match': _FRACTION, 'sharpen': _FRACTION, 'grain': _FRACTION,
+                'grain_saturation': _FRACTION},
+    'identity_prompts': {'klein_improve_enabled': _flag},
+}
+
+
 def _sanitize_incoming_config(conf) -> dict:
-    """Make an archive's config safe to merge into the live one on restore:
-    keep only known DEFAULTS sections (drop anything unexpected/secret-named) and
-    DROP the sensitive paths entirely — so a non-destructive merge can never
-    overwrite an access token the user already set on the new machine."""
+    """Rebuild portable preferences. Never pass an archive section to save_config."""
+    from .face_variations import PER_SUBJECT_PROMPT_KINDS, SUBJECT_TYPES, sanitize_custom_shots
+
     if not isinstance(conf, dict):
         return {}
-    conf = copy.deepcopy(conf)
-    for path in _SENSITIVE_CONFIG_PATHS:
-        _drop_path(conf, path)
-    return {k: v for k, v in conf.items()
-            if k in cfg.DEFAULTS and isinstance(v, dict)}
+    restored = {}
+    for section, rules in _RESTORE_PREFERENCES.items():
+        node = conf.get(section)
+        if not isinstance(node, dict):
+            continue
+        kept = {key: node[key] for key, valid in rules.items() if key in node and valid(node[key])}
+        if kept:
+            restored[section] = kept
+
+    # These user-authored catalogs have a nested schema of their own.
+    prompts = conf.get('identity_prompts')
+    if isinstance(prompts, dict):
+        flat = (*PER_SUBJECT_PROMPT_KINDS, 'klein_improve', 'markings_lock', 'outfit_vary',
+                'expression_neutral', 'outfit_palette')
+        for key in flat:
+            if _prompt(prompts.get(key)):
+                restored.setdefault('identity_prompts', {})[key] = prompts[key]
+        subjects = prompts.get('by_subject')
+        if isinstance(subjects, dict):
+            for subject in SUBJECT_TYPES:
+                node = subjects.get(subject)
+                if subject == 'human' or not isinstance(node, dict):
+                    continue
+                kept = {k: node[k] for k in PER_SUBJECT_PROMPT_KINDS if _prompt(node.get(k))}
+                if kept:
+                    restored.setdefault('identity_prompts', {}).setdefault('by_subject', {})[subject] = kept
+
+    shots = conf.get('custom_shots')
+    if isinstance(shots, dict):
+        catalogs = sanitize_custom_shots({k: shots[k] for k in SUBJECT_TYPES if k in shots})
+        if catalogs:
+            restored['custom_shots'] = catalogs
+    return restored
 
 
 # ---------------------------------------------------------------------------
@@ -279,17 +354,6 @@ def ensure_free_space(needs, action: str) -> None:
             raise DiskSpaceError(
                 f'Not enough free disk space{where} to {action}: '
                 f'{_size_label(needed)} needed, {_size_label(free)} free.')
-
-
-def _datasets_root_after(incoming_config) -> str:
-    """Where restored datasets land once the archive's settings are merged: the
-    restore saves them first, and they may carry another datasets folder."""
-    paths = (incoming_config or {}).get('paths')
-    if isinstance(paths, dict) and 'dataset_images_root' in paths:
-        value = paths.get('dataset_images_root')
-        if isinstance(value, str):
-            return value or str(cfg.data_dir() / 'datasets')
-    return str(cfg.dataset_images_root())
 
 
 def check_restore_disk_space(entry_infos: dict, datasets_root: str) -> None:
@@ -844,10 +908,9 @@ def check_cloud_backup(path, result=None):
 def restore_full_backup(user_id, master_path, *,
                         progress: ProgressCb = None, settings: bool = True, only=None) -> dict:
     """Rebuild config + datasets from a master archive (``master_path``: its path,
-    or the open uploaded file the restore route hands over). Config merges
-    non-destructively (secrets are never present, so nothing entered on the new
-    machine is overwritten). Each dataset is imported as a NEW dataset (import
-    never merges/overwrites); a name that collides with an existing one gets a
+    or the open uploaded file the restore route hands over). Only portable
+    preferences merge into the local config. Credentials and machine settings
+    stay local. Each dataset is imported as a NEW dataset. A name collision gets a
     suffix. Training provenance (runs) is recreated against the new dataset ids so
     the library shows "Trained" again and the Runs hub keeps its history; the
     trained LoRA files ride along only if the backup carried them AND ComfyUI is
@@ -901,7 +964,7 @@ def restore_full_backup(user_id, master_path, *,
             sanitized = _sanitize_incoming_config(incoming)
         # Same reason: a drive that cannot hold the datasets is refused here, with
         # the figures, before the settings change or anything is unpacked.
-        check_restore_disk_space(entry_infos, _datasets_root_after(sanitized))
+        check_restore_disk_space(entry_infos, str(cfg.dataset_images_root()))
         config_restored = False
         if sanitized:
             cfg.save_config(sanitized)

@@ -602,9 +602,8 @@ card (remove it and add it again) and press **Keep** once more.
 
 ## Back up everything
 
-The **💾 Back up everything** button on the Datasets library packs your whole
-setup into a single file so you can move to a new machine — or recover from one
-— without losing anything.
+Use **💾 Back up everything** in the Datasets library to move your datasets,
+training history and portable preferences to another machine in a single file.
 
 - **What's inside**: every dataset (all images, captions, statuses, face and
   watermark states, references), its **training history** (which runs produced
@@ -622,10 +621,14 @@ setup into a single file so you can move to a new machine — or recover from on
 - **How it runs**: in the background. A library can be gigabytes, so you get a
   live "X / N datasets" progress bar and can keep working. When it's done, use
   **⬇ Download** to save the archive, or **📂 Open folder** to find it on disk.
-- **Restoring**: hand the master archive to the same **📦 Import backup** button.
-  It restores your settings (without overwriting keys you've already entered),
-  rebuilds each dataset **and its training history** — so it lands back under
-  **Trained** instead of "Not trained yet", with its runs in the Runs hub.
+- **Portable preferences** include your default engine, training family, custom
+  shots, prompts and watermark thresholds. Restore keeps the receiving machine's
+  folders, model files, Python interpreters, service addresses, API keys, enabled
+  plugins, cloud settings and update source. A backup can turn on the access
+  token requirement but cannot turn it off or replace the token.
+- **Restoring** starts with **📦 Import backup**. Choose a trusted archive.
+  LDS rebuilds each dataset **and its training history**, so trained datasets
+  appear under **Trained** with their runs in the Runs hub.
   Bundled LoRA files are re-deployed to ComfyUI when it's configured on the new
   machine; if it isn't, they're reported as skipped and the **Trained** status
   still stands (the run is what marks it trained, not the file on disk). Nothing

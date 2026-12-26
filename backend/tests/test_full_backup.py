@@ -280,6 +280,7 @@ def test_restore_config_merge_is_non_destructive(app, tmp_path, monkeypatch):
 
         conf = cfg.load_config()
         assert conf['engines']['default'] == 'nanobanana'       # merged from archive
+        assert conf['server']['require_token'] is True          # a default False cannot weaken it
         assert conf['server']['access_token'] == 'KEEPME'       # NOT overwritten
         assert cfg.secret('OPENAI_API_KEY') == 'sk-already-here'  # .env untouched
 
@@ -667,13 +668,12 @@ def test_include_loras_bundles_and_restores_the_file(app, tmp_path):
                                            f'lora_{new.trigger_word}.safetensors'))
 
 
-def test_missing_comfyui_skips_lora_without_losing_trained(app, tmp_path, monkeypatch):
+def test_missing_comfyui_skips_lora_without_losing_trained(app, tmp_path):
     """A LoRA-bearing backup restored on a machine with ComfyUI unconfigured:
     the file is reported skipped, but the run (and thus 'Trained') survives."""
     from app.config import LOCAL_USER
     from app.services import face_dataset_service as svc
     from app.services import full_backup as fb
-    from app.services import lora_training as lt
     from app import config as cfg
 
     loras_root = tmp_path / 'comfy_loras'
@@ -685,16 +685,13 @@ def test_missing_comfyui_skips_lora_without_losing_trained(app, tmp_path, monkey
         out = str(tmp_path / 'master.zip')
         fb.build_full_backup(LOCAL_USER, out, include_loras=True)
 
-        # New machine: ComfyUI NOT configured + no datasets. (The backup's config
-        # would otherwise re-point loras_dir, so force the deploy dir to raise.)
+        # A restore must use the destination's actual ComfyUI configuration.
         for ds in list(svc.list_datasets(LOCAL_USER)):
             svc.delete_dataset(LOCAL_USER, ds.id)
-
-        def _unconfigured(*a, **k):
-            raise RuntimeError('ComfyUI is not configured')
-        monkeypatch.setattr(lt, 'lora_deploy_dir', _unconfigured)
+        cfg.save_config({'comfyui': {'loras_dir': ''}})
 
         report = fb.restore_full_backup(LOCAL_USER, out)
+        assert cfg.get('comfyui.loras_dir') == ''
         assert report['runs_restored'] == 1               # Trained status preserved
         assert report['loras_restored'] == 0
         assert len(report['loras_skipped']) == 1
@@ -744,6 +741,82 @@ def test_export_safe_config_blanks_token_and_sanitize_drops_it(app):
         assert 'access_token' not in sanitized['server']
         assert sanitized['server']['require_token'] is True
         assert 'unknown_section' not in sanitized   # only known DEFAULTS sections survive
+
+
+@pytest.mark.parametrize('value', [False, 0, 1, 'true', 'false', None, [], {}])
+def test_backup_config_cannot_disable_or_coerce_authentication(value):
+    from app.services import full_backup as fb
+
+    assert fb._sanitize_incoming_config({'server': {'require_token': value}}) == {}
+
+
+def test_backup_config_only_restores_reviewed_preferences():
+    from app.services import full_backup as fb
+
+    shot = {'id': 'mine', 'label': 'My custom shot', 'framing': 'face', 'prompt': 'portrait'}
+    incoming = {
+        'server': {'host': 'other', 'port': 1, 'require_token': True, 'access_token': 'other'},
+        'engines': {'default': 'klein', 'enabled': ['other'], 'chatgpt_auth': 'api'},
+        'training': {'default_family': 'sdxl', 'future_setting': 'other'},
+        'klein': {'generation_steps': 9, 'unet': 'other', 'improve_steps': -1},
+        'dataset_import': {'encoding': 'lossless', 'max_side': 2048},
+        'watermark': {'python': 'other', 'device': 'other', 'allow_crop': False},
+        'watermark_detect': {'threshold': 0.8, 'models_root': 'other', 'locate': 1},
+        'identity_prompts': {'face_single': 'photo', 'by_subject': {
+            'animal': {'face_single': 'pet', 'unknown': 'other'}, 'unknown': {'face_single': 'x'}}},
+        'custom_shots': {'human': [dict(shot, unknown='other')], 'unknown': [shot]},
+        'bank': {'face_threshold': [1], 'sharpness_min': float('inf')},
+        'face_mask': 'other',
+        'unknown_section': {'key': 'other'},
+    }
+    assert fb._sanitize_incoming_config(incoming) == {
+        'server': {'require_token': True},
+        'engines': {'default': 'klein'},
+        'training': {'default_family': 'sdxl'},
+        'klein': {'generation_steps': 9},
+        'dataset_import': {'encoding': 'lossless', 'max_side': 2048},
+        'watermark': {'allow_crop': False},
+        'watermark_detect': {'threshold': 0.8},
+        'identity_prompts': {'face_single': 'photo', 'by_subject': {'animal': {'face_single': 'pet'}}},
+        'custom_shots': {'human': [dict(shot, imported=True)]},
+    }
+
+
+def test_restore_keeps_machine_settings_and_checks_local_disk(app, tmp_path, monkeypatch):
+    from app import config as cfg
+    from app.services import full_backup as fb
+
+    other = str(tmp_path / 'other')
+    local = str(tmp_path / 'local')
+    settings = {
+        'server': {'require_token': False, 'access_token': 'other', 'host': 'other', 'port': 1},
+        'paths': {'dataset_images_root': other, 'checkpoints_dir': other},
+        'comfyui': {'api_url': 'other', 'loras_dir': other},
+        'aitoolkit': {'dir': other, 'python': other},
+        'masks': {'python': other}, 'face_scoring': {'python': other, 'models_root': other},
+        'lmstudio': {'url': 'other'}, 'ollama': {'url': 'other'},
+        'plugins': {'enabled': {'other': True}}, 'updates': {'repo': 'other'},
+        'cloud': {'onstart': 'other', 'image': 'other', 'monthly_budget_usd': 0},
+        'image_input': {'max_pixels': 10}, 'klein': {'unet': other},
+        'dataset_import': {'encoding': {'other': True}, 'max_side': True},
+        'training': {'default_family': 'unknown'}, 'engines': {'default': 'unknown'},
+    }
+    archive = tmp_path / 'settings.zip'
+    with zipfile.ZipFile(archive, 'w') as z:
+        z.writestr('manifest.json', json.dumps({'format': fb.FULL_BACKUP_FORMAT,
+                   'version': fb.FULL_BACKUP_VERSION, 'datasets': [], 'loras': []}))
+        z.writestr('config.json', json.dumps(settings))
+
+    with app.app_context():
+        cfg.save_config({'paths': {'dataset_images_root': local}, 'server': {'require_token': True}})
+        before = cfg._config_path().read_bytes()
+        checked = []
+        monkeypatch.setattr(fb, 'check_restore_disk_space', lambda entries, root: checked.append(root))
+        report = fb.restore_full_backup(cfg.LOCAL_USER, str(archive))
+        assert report['config_restored'] is False
+        assert checked == [local]
+        assert cfg._config_path().read_bytes() == before
+        assert not os.path.exists(other)
 
 
 # ---------------------------------------------------------------------------
