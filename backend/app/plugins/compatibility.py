@@ -10,12 +10,12 @@ from .package_contract import compatibility_issues
 from .ownership import conflict
 
 # The SDK records exact host_dependencies from the build core's requirements.
-# Allow known older pins on the current security updates only. A package built
-# against a new pin still refuses an older core through its own constraint.
-# Canonical name -> {previous exact version: the release this core installs}.
+# Keep each tested successor, including the version still installed if an
+# update fails. Packages built against a newer pin still require that pin.
+# Canonical name -> {previous exact version: compatible installed versions}.
 HOST_DEPENDENCY_SUCCESSORS = {
-    'pillow': {'12.3.0': '13.0.0'},
-    'filelock': {'3.32.5': '4.3.1', '4.2.10': '4.3.1'},
+    'pillow': {'12.3.0': ('13.0.0',)},
+    'filelock': {'3.32.5': ('4.2.10', '4.3.1'), '4.2.10': ('4.3.1',)},
 }
 
 
@@ -24,7 +24,7 @@ def _recorded_host_version(name, specifier, installed):
     spec = str(specifier).strip()
     if spec.startswith('==') and not spec.startswith('==='):
         previous = spec[2:].strip()
-        if HOST_DEPENDENCY_SUCCESSORS.get(name, {}).get(previous) == installed:
+        if installed in HOST_DEPENDENCY_SUCCESSORS.get(name, {}).get(previous, ()):
             return previous
     return installed
 

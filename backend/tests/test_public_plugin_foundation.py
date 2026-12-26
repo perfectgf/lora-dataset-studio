@@ -355,8 +355,12 @@ def test_packages_recorded_against_the_previous_pillow_and_filelock_keep_loading
     assert host_issues(parsed(filelock='==4.3.1')) == []
     assert [item['field'] for item in host_issues(parsed(filelock='==4.2.9'))] == ['host_dependencies.filelock']
     assert [item['field'] for item in host_issues(parsed(Pillow='==12.2.0'))] == ['host_dependencies.pillow']
+    # A failed dependency update can leave the previous version installed at restart.
     installed['filelock'] = '4.2.10'
+    assert host_issues(parsed(filelock='==3.32.5')) == []
     assert [item['field'] for item in host_issues(parsed(filelock='==4.3.1'))] == ['host_dependencies.filelock']
+    installed['filelock'] = '4.2.9'
+    assert [item['field'] for item in host_issues(parsed(filelock='==3.32.5'))] == ['host_dependencies.filelock']
     installed.update(pillow='12.3.0', filelock='3.32.5')
     assert [item['field'] for item in host_issues(parsed(Pillow='==13.0.0', filelock='==4.2.10'))] == [
         'host_dependencies.pillow', 'host_dependencies.filelock']
