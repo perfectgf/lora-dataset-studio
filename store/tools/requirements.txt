@@ -1,7 +1,7 @@
 # Operator environment only. The LDS client does not require signing libraries.
-# Python 3.11 or newer: Pillow 13 and filelock 4.2 no longer support 3.10.
+# Python 3.11 or newer: Pillow 13 and filelock 4.3 no longer support 3.10.
 tuf==7.0.1
 securesystemslib[crypto]==1.5.1
-filelock==4.2.10
+filelock==4.3.1
 packaging==26.0
 Pillow==13.0.0

@@ -8,7 +8,7 @@ requests==2.34.2
 # intermediate keys were compromised (GHSA-6q48-6c7w-9gw2).
 certifi>=2026.10.19
 python-dotenv==1.2.3
-# Pillow 13 and filelock 4.2 (below) need Python 3.11 or newer.
+# Pillow 13 and filelock 4.3 (below) need Python 3.11 or newer.
 Pillow==13.0.0
 # HEIC/HEIF photos (iPhone, recent Android) at import: pi-heif is pillow-heif's
 # decode-only build (BSD binding; LGPL libheif + libde265 wheels, no encoder).
@@ -39,4 +39,4 @@ packaging==26.0
 # Signed plugin catalog and isolated local metadata cache.
 tuf==7.0.1
 securesystemslib[crypto]==1.5.1
-filelock==4.2.10
+filelock==4.3.1

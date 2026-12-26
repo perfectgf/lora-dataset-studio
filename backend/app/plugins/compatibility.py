@@ -9,17 +9,13 @@ from .api import LDS_PLUGIN_API_MAJOR, LDS_PLUGIN_API_MINOR
 from .package_contract import compatibility_issues
 from .ownership import conflict
 
-# Host libraries this core moved past the exact pin that existing packages
-# recorded: the SDK writes host_dependencies from the backend/requirements.txt of
-# the core a package was built against. Pillow 12.3.0 -> 13.0.0 and filelock
-# 3.32.5 -> 4.2.10 close security advisories, and the official packages were
-# checked on the new releases. A package recorded against the previous pin keeps
-# loading when the core updates instead of turning incompatible; a package built
-# against the new pin still refuses an older core through its own constraint.
+# The SDK records exact host_dependencies from the build core's requirements.
+# Allow known older pins on the current security updates only. A package built
+# against a new pin still refuses an older core through its own constraint.
 # Canonical name -> {previous exact version: the release this core installs}.
 HOST_DEPENDENCY_SUCCESSORS = {
     'pillow': {'12.3.0': '13.0.0'},
-    'filelock': {'3.32.5': '4.2.10'},
+    'filelock': {'3.32.5': '4.3.1', '4.2.10': '4.3.1'},
 }
 
 
