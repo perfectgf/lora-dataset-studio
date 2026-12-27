@@ -2,6 +2,8 @@
 
 **Create and edit images, train your own LoRAs and make videos from your photos in one local AI studio.**
 
+[![Support us on Patreon](https://img.shields.io/badge/Patreon-Support%20us-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/Loraperfectgf) [![Join our Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/RYmF7qMfdh) [![Sign up on Vast.ai](https://img.shields.io/badge/Vast.ai-Sign%20up-F7B32B?style=for-the-badge)](https://cloud.vast.ai/?ref_id=683073)
+
 Build a training dataset from one portrait, remove the background from a photo or turn a still image into a video. Work in your browser with built-in tools and [16 public plugins](#plugins).
 
 - **Try different looks with your LoRA.** Pick three outfits and two poses in [Creative Library](#member-plugins) to generate all six combinations in one batch.
@@ -363,8 +365,6 @@ Use **Settings** for normal configuration. Native installs bind to `127.0.0.1` b
 Optional usage statistics are off by default. Update checks, requested model downloads, configured providers and scraping can contact external services. The [network and privacy guide](docs/guide/network-access.md) describes these connections, the data shared and public-access settings.
 
 ## Support the project
-
-[![Support us on Patreon](https://img.shields.io/badge/Patreon-Support%20us-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/Loraperfectgf) [![Join our Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/RYmF7qMfdh) [![Sign up on Vast.ai](https://img.shields.io/badge/Vast.ai-Sign%20up-F7B32B?style=for-the-badge)](https://cloud.vast.ai/?ref_id=683073)
 
 A [Patreon](https://www.patreon.com/c/Loraperfectgf) membership (LDS Member) funds development and includes new features, exclusive plugins and LDS updates. [GitHub Sponsors](https://github.com/sponsors/perfectgf) also supports development, API testing and rented test GPUs. Bug reports, contributions and sharing the project also help. For support, generate a diagnostic report under **Guide → Getting help**, then use [Discord](https://discord.gg/RYmF7qMfdh) or [GitHub issues](https://github.com/perfectgf/lora-dataset-studio/issues).
 
