@@ -983,10 +983,12 @@ def dataset_import(dataset_id):
     # preserve aspect ratio and skip vision/GPU exclusivity; do not pause
     # ComfyUI unnecessarily.
     stats = {}
+    # A visual match can be a distinct shot. Only an explicit opt-out keeps copies.
+    dedupe = request.form.get('dedupe', '1') != '0'
     want_crop = (not svc.is_conceptual(ds)) and request.form.get('crop', '1') != '0'
     if not want_crop:
         ids, failed = svc.import_images(LOCAL_USER, dataset_id, files, crop=False,
-                                        dedupe=True, stats=stats)
+                                        dedupe=dedupe, stats=stats)
         return jsonify({'ok': True, 'imported': len(ids), 'failed': failed,
                         # Closed cause -> count (svc.IMPORT_FAILURE_CAUSES): what
                         # the usage-statistics hook reports, never a file name.
@@ -998,7 +1000,7 @@ def dataset_import(dataset_id):
         # paused throughout the batch. TTL is only a crash safeguard.
         with gpu_exclusive_vision_window(flag_ttl=600):
             ids, failed = svc.import_images(LOCAL_USER, dataset_id, files, crop=True,  # auto head-crop
-                                            dedupe=True, stats=stats)
+                                            dedupe=dedupe, stats=stats)
     except Exception as e:
         return _map_error(e)
     return jsonify({'ok': True, 'imported': len(ids), 'failed': failed,

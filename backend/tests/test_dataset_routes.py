@@ -211,6 +211,34 @@ def test_import_route_reports_duplicates(client):
     assert body['imported'] == 2 and body['duplicates'] == 1 and body['failed'] == 0
 
 
+@pytest.mark.parametrize('crop', ['0', '1'])
+def test_photo_import_can_keep_similar_shots_and_exact_copies(client, monkeypatch, crop):
+    """One opt-out covers matches in the dataset and in this upload only."""
+    from contextlib import nullcontext
+    import app.routes.datasets as dr
+
+    monkeypatch.setattr(dr, 'gpu_exclusive_vision_window', lambda **kw: nullcontext())
+    monkeypatch.setattr(dr.svc, 'detect_head_bbox', lambda raw: None)
+    ds_id = _create(client, 'Similar', 'similar').get_json()['id']
+
+    def upload(*photos, **options):
+        response = client.post(f'/api/dataset/{ds_id}/import', data={
+            'crop': crop, **options,
+            'files': [(io.BytesIO(photo), f'{i}.png') for i, photo in enumerate(photos)],
+        })
+        assert response.status_code == 200
+        data = response.get_json()
+        return data['imported'], data['duplicates'], data['failed']
+
+    # Different solid colors have the same horizontal gradients.
+    first, second = _png_bytes(), _png_bytes((250, 0, 0))
+    assert upload(first, second) == (1, 1, 0)
+    assert upload(second, second, dedupe='0') == (2, 0, 0)
+    assert upload(second) == (0, 1, 0)
+    images = client.get(f'/api/dataset/{ds_id}').get_json()['images']
+    assert len({image['id'] for image in images}) == 3
+
+
 def test_captions_replace_route(client, app):
     ds_id = _create(client, 'Rep', 'rep').get_json()['id']
     with app.app_context():

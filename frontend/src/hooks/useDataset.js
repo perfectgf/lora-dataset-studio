@@ -535,7 +535,7 @@ export function useDataset() {
   // Sequential, with a progress toast per batch like scrapeImport; the totals
   // are summed so the closing toasts read as one import. A file no batch can
   // carry is named up front rather than sinking the batch it would sit in.
-  const importFiles = useCallback((files, { crop = true, policy = null } = {}) => wrap(async () => {
+  const importFiles = useCallback((files, { crop = true, dedupe = true, policy = null } = {}) => wrap(async () => {
     const { batches, oversized, limits } = planImportBatches(files, policy);
     if (oversized.length) toast.warning(oversizedFilesMessage(oversized, limits));
     if (!batches.length) return;
@@ -545,6 +545,7 @@ export function useDataset() {
       if (batches.length > 1) toast.info(importBatchProgress(sent, batch.length, total));
       const fd = new FormData(); batch.forEach((f) => fd.append('files', f));
       if (!crop) fd.append('crop', '0');   // keep the original framing (no square head-crop)
+      if (!dedupe) fd.append('dedupe', '0');
       const d = await postJson(`/api/dataset/${currentId}/import`, fd, true);
       if (!d.ok) {
         toast.error(d.error || 'Unexpected error');
@@ -561,7 +562,7 @@ export function useDataset() {
     // No numbers here on purpose: the input budget is a setting now, and a
     // copy of it in a toast is exactly how a hint goes stale.
     if (failed) toast.warning(`${failed} image${failed === 1 ? '' : 's'} not imported — use JPEG, PNG, WebP, BMP, HEIC or AVIF within the image size budget (Settings ▸ Captioning & quality ▸ Image size budget); resize a larger file, or raise the budget.`);
-    if (dup && !imported && !failed) toast.warning('All files were already in the dataset (perceptual duplicates).');
+    if (dup && !imported && !failed) toast.warning('All photos matched similar images. To keep them, uncheck “Skip duplicates and near-duplicates” and try again.');
     if (small) toast.warning(`${small} image(s) are under 768 px — training only downscales, they will stay soft.`);
     await refresh();
   }), [wrap, currentId, refresh, toast]);

@@ -30,6 +30,7 @@ export default function ImportDropzone({ onImport, busy, visionBusy = false, cro
   // framing — a bust/body photo stays a bust/body photo (aspect kept, no padding).
   // Body-fidelity datasets pass defaultCrop=false: full frames are the point.
   const [crop, setCrop] = useState(defaultCrop);
+  const [dedupe, setDedupe] = useState(true);
   const autoCropEnabled = cropOption && crop && !visionBusy;
 
   const { maxFiles } = importBatchLimits(importPolicy);
@@ -38,7 +39,7 @@ export default function ImportDropzone({ onImport, busy, visionBusy = false, cro
     if (busy) return; // drop events bypass pointer-events-none — guard here too (I2)
     // `policy` rides along so the hook can split the drop by the SERVER's two
     // limits (files and bytes per request) instead of a copy kept here.
-    if (files && files.length) onImport(files, { crop: cropOption ? crop && !visionBusy : false, policy: importPolicy });
+    if (files && files.length) onImport(files, { crop: autoCropEnabled, dedupe, policy: importPolicy });
   };
 
   return (
@@ -71,6 +72,14 @@ export default function ImportDropzone({ onImport, busy, visionBusy = false, cro
         <SettingsLink section="captioning" focus="dataset-import-encoding">Change storage mode</SettingsLink>
         <SettingsLink section="captioning" focus="image-input-max-pixels">Change size budget</SettingsLink>
       </span>
+      <label onClick={(e) => e.stopPropagation()}
+        className="flex items-center gap-1.5 text-xs text-content cursor-pointer"
+        title="Uncheck to import every photo, even if a similar shot is already in this dataset.">
+        <input type="checkbox" checked={dedupe} disabled={busy} onChange={(e) => setDedupe(e.target.checked)}
+          className="accent-indigo-500 w-3 h-3" />
+        Skip duplicates and near-duplicates
+      </label>
+      {!dedupe && <span className="text-xs text-content-muted">Even exact copies will be imported.</span>}
       {cropOption && (
         <label onClick={(e) => e.stopPropagation()}
           className="flex items-center gap-1.5 text-[0.625rem] text-content-muted cursor-pointer"

@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2026-12-27-import-similar-photos', date: '2026-12-27',
+    title: 'Keep similar shots when you import photos',
+    blurb: 'To keep shots with subtle differences, uncheck “Skip duplicates and near-duplicates” in Import real photos. This also keeps exact copies, so only retry the photos LDS skipped.',
+    to: '/datasets?section=add&panel=import',
+  },
+  {
     id: '2026-12-23-zzzz-node-packs-official-portable', date: '2026-12-23',
     title: 'Detail Daemon installs in one click on the official ComfyUI portable',
     blurb: 'The Install button for Detail Daemon, and for any node pack that brings a Python package, used to stop on the '

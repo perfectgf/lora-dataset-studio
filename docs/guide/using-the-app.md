@@ -41,8 +41,9 @@ captioning rules and a few guards change with the dataset kind.
    OpenRouter, or local Klein) and fire the **variation catalog**: 53 shots
    across expression, angle, lighting, framing, outfit and background, each
    wrapped in an identity guard so the face stays the same person.
-4. **Import** your own photos too (drag & drop) — each is auto-cropped to the
-   face on the way in.
+4. **Import real photos.** Drop your photos into **Add images**. Turn off
+   **Auto head-crop** to keep their framing. You can also
+   [keep similar shots](#keep-similar-photos-on-import).
 5. **Auto-classify framing.** A local vision model tags every image
    **face / bust / body / back**; the badges feed the composition meter.
 6. **Curate** — keep / reject / crop, guided by the live meter targeting
@@ -78,6 +79,16 @@ captioning rules and a few guards change with the dataset kind.
     **Selected** lists all step counts that will run, including those off-screen.
 11. **Export** — at any point, **Export ZIP** gives you the curated, captioned
     set as a standard ai-toolkit dataset. Nothing is locked in.
+
+## Keep similar photos on import
+
+In **Add images → Import real photos**, uncheck **Skip duplicates and
+near-duplicates** to keep small differences between shots, such as a change
+of expression. The choice applies to every batch of the import, including
+photos that match ones already in the dataset.
+
+Exact copies will also be imported. If some photos already went through,
+retry only the ones LDS skipped. Check the box again to resume filtering.
 
 ## Retry a reference edit
 
