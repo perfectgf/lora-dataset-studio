@@ -93,13 +93,13 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
         toast.info(action === 'ollama_model' ? 'Download cancelled.' : 'Install cancelled.')
         onCancelled?.()
       }
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return
       fails.current += 1
       if (fails.current >= MAX_POLL_FAILURES) {
         // Stop hammering a down backend; tell the user to retry.
         setState('error')
-        toast.error('Lost contact with the installer — check the server, then click to try again.')
+        toast.error(e?.body?.error || 'Lost contact with the installer — check the server, then click to try again.')
       } else {
         timer.current = setTimeout(poll, POLL_MS)   // transient poll error — retry
       }
@@ -126,6 +126,17 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action])
 
+  // An install can have started in a second tab since the last status check.
+  const follow = async () => {
+    const now = await apiFetch(`/api/setup/install/${action}/status`).catch(() => null)
+    if (!mountedRef.current) return true
+    if (now?.state !== 'running' && now?.state !== 'queued') return false
+    apply(now)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(poll, POLL_MS)
+    return true
+  }
+
   const start = async () => {
     setLog([]); setReturncode(null); setProgress(null); setStep(null); setState('running')
     setRuntimeNotice(null); setPythonPicker(null); setManualSteps([])
@@ -136,13 +147,7 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
         // Refused before it started. Already running elsewhere (another tab): follow
         // it. Otherwise (a precondition such as a full disk) say its own sentence
         // instead of a runner that silently falls back to idle.
-        const now = await apiFetch(`/api/setup/install/${action}/status`).catch(() => null)
-        if (!mountedRef.current) return
-        if (now && (now.state === 'running' || now.state === 'queued')) {
-          apply(now)
-          timer.current = setTimeout(poll, POLL_MS)
-          return
-        }
+        if (await follow()) return
         setState('error')
         toast.error(s.error || 'Could not start install.')
         return
@@ -150,6 +155,7 @@ export default function InstallRunner({ action, buttonLabel, busyLabel = 'Instal
       if (mountedRef.current && s && s.state) apply(s)  // immediate queued/running feedback
       poll()
     } catch (e) {
+      if (!mountedRef.current || (e.status === 409 && await follow())) return
       setState('error')
       toast.error(e.message || 'Could not start install.')
     }

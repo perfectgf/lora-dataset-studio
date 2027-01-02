@@ -74,6 +74,7 @@ import {
 } from './memorySavingAdvice';
 import SettingsLink from '../common/SettingsLink';
 import HuggingFaceTokenSetup from '../common/HuggingFaceTokenSetup.jsx';
+import TrainingRefusalHelp from './TrainingRefusalHelp.jsx';
 import { DatasetVersionChip, RunIdChip } from './RunIdentityBadges';
 import {
   cloudGroupsFrom, localRunIdentity, runRowDomId,
@@ -1998,6 +1999,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
           <span aria-hidden>⚠️</span> Training not started: {launchErr}
         </p>
       )}
+      {launchErr && !fullMode && <TrainingRefusalHelp message={launchErr} />}
 
       {/* Members previews of training options (free installations only). */}
       <MemberOptions placements={['training.options']} />
@@ -3253,6 +3255,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
           ⚠️ Enqueue refused: {enqErr}
         </p>
       )}
+      {enqErr && <TrainingRefusalHelp message={enqErr} />}
 
       {status.queue_error?.error && (
         <p className="m-0 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-red-300 text-[0.6875rem]">
@@ -3260,6 +3263,7 @@ export default function TrainingPanel({ ds, keptCount, kind, onCheckpointsChange
           left the queue: {status.queue_error.error}
         </p>
       )}
+      {status.queue_error?.error && <TrainingRefusalHelp message={status.queue_error.error} />}
 
       {fullMode
         ? (

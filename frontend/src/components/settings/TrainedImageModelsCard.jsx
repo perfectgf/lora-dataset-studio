@@ -4,12 +4,14 @@ import { Card } from './primitives'
 import ModelFilePicker from './ModelFilePicker'
 import InstallRunner from '../setup/InstallRunner'
 import ComfyNodeRepair from '../setup/ComfyNodeRepair'
+import StudioComfyNotice, { useStudioComfyCheck } from '../setup/StudioComfyNotice'
 
 /** The same resolved files and install actions used by Studio's preflight. */
 export default function TrainedImageModelsCard({ config, setField }) {
   const [families, setFamilies] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const check = useStudioComfyCheck(families.some(family => family.install_actions?.length))
   const load = useCallback(async (force = false) => {
     setLoading(true)
     setError('')
@@ -23,7 +25,7 @@ export default function TrainedImageModelsCard({ config, setField }) {
     }
   }, [])
   useEffect(() => { load() }, [load])
-  const refresh = () => load(true)
+  const refresh = () => Promise.all([check.recheck(), load(true)])
   return (
     <Card title="Test Studio image models" help="Prepare Z-Image, FLUX.1, Anima, Qwen-Image 2.1 and MOSS-Image for generation. MOSS uses Base model only. Downloads start only when you choose Install.">
       <div id="studio-models" className="scroll-mt-24 space-y-3">
@@ -31,6 +33,7 @@ export default function TrainedImageModelsCard({ config, setField }) {
           Leave a file blank to detect it automatically. Existing compatible files are reused,
           including shared model folders. Save changed file selections before checking again.
         </p>
+        <StudioComfyNotice {...check} />
         <button type="button" onClick={refresh} disabled={loading}
           className="min-h-10 rounded-md border border-border px-3 py-1.5 text-xs text-content disabled:opacity-50">
           {loading ? 'Checking models…' : 'Check models again'}
@@ -84,7 +87,7 @@ export default function TrainedImageModelsCard({ config, setField }) {
                       onClick={() => setField('studio_models', family.family, { ...values, [slot.key]: '' })}
                       className="min-h-10 text-xs text-primary underline">Use automatic detection</button>}
                     {missing.has(slot.action) && <div className="mt-2 space-y-1">
-                      <InstallRunner action={slot.action} buttonLabel={`Install ${slot.label}`} onDone={refresh} />
+                      <InstallRunner action={slot.action} disabled={check.needsFolder} buttonLabel={`Install ${slot.label}`} onDone={refresh} />
                       <a href={slot.source_url} target="_blank" rel="noreferrer"
                         className="text-xs text-primary underline">Model details and license</a>
                     </div>}

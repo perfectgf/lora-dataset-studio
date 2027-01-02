@@ -1104,19 +1104,57 @@ def _bundled_pack_state(action) -> str:
     return 'current' if stamp == APP_VERSION else 'stale'
 
 
+def _model_target_dir(dest):
+    """Find the disk of a new download before creating any folders."""
+    probe = os.path.dirname(dest)
+    while probe and not os.path.exists(probe) and os.path.dirname(probe) != probe:
+        probe = os.path.dirname(probe)
+    if not os.path.isdir(probe) or os.path.isdir(dest):
+        raise Precondition('Check the ComfyUI models folder in Settings. A model needs a file '
+                           'inside an accessible folder.', 'comfyui_folder_invalid')
+    return probe
+
+
+def _pending_studio_bytes(action, probe):
+    """The other Studio buttons can start downloads on this same disk in parallel."""
+    pending = 0
+    for other, run in _runs.copy().items():
+        if other == action or other not in _STUDIO_DOWNLOADS or run.get('state') != 'running':
+            continue
+        progress = run.get('progress') or {}
+        size = progress.get('total') or _STUDIO_DOWNLOADS[other].get('expected_bytes')
+        if not size:
+            continue
+        try:
+            dest = _download_dest_path(other)
+            if os.stat(_model_target_dir(dest)).st_dev != os.stat(probe).st_dev:
+                continue
+            # Segmented downloads may preallocate the whole temporary file.
+            # On sparse files the logical length overstates the space in use.
+            used = progress.get('done') or 0
+            if progress and os.path.isfile(dest + '.part'):
+                stat = os.stat(dest + '.part')
+                allocated = stat.st_blocks * 512 if hasattr(stat, 'st_blocks') else stat.st_size
+                used = max(used, allocated)
+            pending += max(0, size - used)
+        except (OSError, Precondition):
+            continue  # A concurrent transfer may finish or its drive disappear.
+    return pending
+
+
 def _check_download_precondition(action):
     dest = _download_dest_path(action)
     spec = model_download_spec(action)
-    # Check the nearest existing ancestor even when nested model folders
-    # do not exist yet on a fresh installation.
-    probe = os.path.dirname(dest)
-    while probe and not os.path.isdir(probe) and os.path.dirname(probe) != probe:
-        probe = os.path.dirname(probe)
+    probe = _model_target_dir(dest)
     try:
+        pending_gb = _pending_studio_bytes(action, probe) / 1e9 if action in _STUDIO_DOWNLOADS else 0
         free_gb = shutil.disk_usage(probe).free / 1e9
-        if free_gb < spec['min_free_gb']:
+        needed_gb = max(spec['min_free_gb'], (spec.get('expected_bytes') or 0) / 1e9)
+        if free_gb < needed_gb + pending_gb:
+            pending = f' and {pending_gb:.1f} GB for downloads in progress' if pending_gb else ''
             raise Precondition(f'not enough disk space: {free_gb:.1f} GB free, '
-                               f"~{spec['min_free_gb']} GB needed for this file",
+                               f'~{needed_gb:g} GB needed for this file{pending}. '
+                               'Free space on the models drive and try again.',
                                'low_disk_space')
     except OSError:
         pass

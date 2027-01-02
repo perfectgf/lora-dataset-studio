@@ -33,8 +33,8 @@ FAMILY_LABELS = {'flux': 'FLUX.1', 'anima': 'Anima', 'qwenimage21': 'Qwen-Image 
 # and declares the published size and SHA256; the installer checks both before a
 # download takes its place, so a moved or replaced file is never swapped in.
 #
-# Destinations: the base model goes under `diffusion_models/z image/` because
-# get_zimage_models lists only files inside a Z-Image folder. The text encoder
+# The base model goes under `diffusion_models/z image/`. The Studio also
+# recognises the original filename in a shared model root. The text encoder
 # keeps ComfyUI's own flat name. The VAE gets a `z image/` folder: FLUX.1's
 # action already writes `vae/ae.safetensors` (the same bytes, same SHA256 on the
 # hub), and two actions on one path would carry different expectations. Each
@@ -262,7 +262,8 @@ def _zimage_status():
             name = models[0] if models else None
             present = bool(models)
             official = _key(os.path.join(spec['folder'], spec['filename']))
-            path = dest if dest and any(_key(m) == official for m in models) else None
+            path = (comfy_model_paths.resolve_model_file(spec['kind'], name)
+                    if name and _key(name) == official else None)
         else:
             resolve = (resolver.resolve_zimage_text_encoder if slot == 'text_encoder'
                        else resolver.resolve_zimage_vae)

@@ -21,6 +21,7 @@
  * own `where` back and can ignore the field. */
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { HelpBadge } from '../../help/HelpMode';
+import TrainingRefusalHelp from './TrainingRefusalHelp.jsx';
 import {
   defaultResumeMode,
   fullStateUnavailableReason,
@@ -584,6 +585,7 @@ export default function ContinueDialog({
             <span className="block text-red-200 text-[0.6875rem] leading-relaxed whitespace-pre-wrap break-words">
               {error}
             </span>
+            <TrainingRefusalHelp message={error} />
             <span className="block text-content-subtle text-[0.625rem] mt-1">
               Your choices are kept — adjust and try again.
             </span>

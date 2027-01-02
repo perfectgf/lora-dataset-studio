@@ -220,6 +220,16 @@ def test_each_step_names_what_it_lacks(app, step, change, expected):
     assert getattr(readiness_usage, step)({**CAPS, **change}) == expected
 
 
+def test_studio_reports_unusable_pinned_files_without_exposing_the_setting(observed):
+    _, service = observed
+    service.activity('studio')
+    readiness_usage.studio_models_seen({'family': 'zimage', 'pin_warnings': [
+        {'slot': 'vae', 'message': 'private-file'}]})
+    assert outcomes(service, 'action', 'result', 'error_reason') == [
+        ('models', 'blocked', 'image_model_setting_invalid')]
+    assert 'private-file' not in service.path.read_text(encoding='utf-8')
+
+
 def test_the_studio_says_which_family_lacks_its_files(observed):
     _, service = observed
     missing = {'family': 'zimage', 'missing_assets': [{'slot': 'vae', 'path': 'private-file'}]}

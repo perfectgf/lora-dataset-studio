@@ -2028,25 +2028,18 @@ def resolve_checkpoint_ckpt_name(name):
     return name
 
 
-def _model_scan_roots(out_dir):
-    """The diffusion-model folders the Studio listers walk: `<ComfyUI>/models/unet`
-    and `.../diffusion_models`, plus any diffusion_models root declared in
-    extra_model_paths.yaml (the `unet` key folds into the same canonical type).
-
-    Derived from the OUTPUT dir rather than from `comfy_model_paths.search_roots`
-    — deliberately, for now: they are two config routes to the same folders, and
-    swapping one for the other here would be a behaviour change on any install
-    where they disagree, not a refactor. Extracted so the two listers cannot drift
-    on the question of WHERE to look, which is half of how four scanners diverge.
-    Additive: no yaml -> nothing appended, list unchanged."""
-    models_root = os.path.normpath(os.path.join(out_dir, "..", "models"))
-    roots = [os.path.join(models_root, b) for b in ("unet", "diffusion_models")]
-    try:
-        from ..services import comfy_model_paths
-        roots += comfy_model_paths.extra_roots("diffusion_models")
-    except Exception:                       # noqa: BLE001 — an absent yaml is normal
-        pass
-    return roots
+def _model_scan_roots():
+    """Use the Studio installer and loader roots even when renders go to another drive."""
+    from ..services import comfy_model_paths
+    roots = comfy_model_paths.search_roots('diffusion_models')
+    if roots:
+        return roots
+    # Legacy output-only configurations have no configured models directory.
+    output = _out_dir()
+    if not output:
+        return []
+    root = os.path.normpath(os.path.join(output, '..', 'models'))
+    return [os.path.join(root, sub) for sub in ('unet', 'diffusion_models')]
 
 
 _zimage_models_cache = {"data": None, "timestamp": 0}
@@ -2059,30 +2052,29 @@ def get_zimage_models():
     tree we walked (os.sep), e.g. 'z image\\bigLove_zt3.safetensors' on Windows
     and 'z image/bigLove_zt3.safetensors' on Linux; the queue respells it against
     the target ComfyUI's own list. Cached with the shared TTL. Returns []
-    when ComfyUI's output dir isn't configured yet."""
+    when no model location is configured. Also accept the exact official
+    filename directly in a shared diffusion_models root."""
     current_time = time.time()
     if (_zimage_models_cache["data"] is not None
             and current_time - _zimage_models_cache["timestamp"] < _MODEL_CACHE_TTL):
         return _zimage_models_cache["data"]
     out = []
-    out_dir = _out_dir()
-    if out_dir:
-        try:
-            from ..services import comfy_model_paths
-            # No `root_file_accept`: this family has no root-filename rule. A
-            # `diffusion_models` root also holds Krea, FLUX and Klein weights, and
-            # nothing in a Z-Image filename separates them reliably — the folder
-            # IS the claim here. (Krea does have such a rule; see get_krea_models.)
-            # 'z-image' too: the retired capabilities scanner accepted the
-            # hyphen spelling (z[ -]?image), so a user's Z-Image/ folder showed
-            # ✓ in Setup while this lister — the one the Studio picker actually
-            # reads — could not see it. Folding the fifth scanner onto this one
-            # (probe == picker == resolver) surfaced the gap; the token list is
-            # where the tolerance belongs.
-            out = comfy_model_paths.scan_family_tree(
-                _model_scan_roots(out_dir), ("z image", "zimage", "z-image"))
-        except Exception as e:
-            logger.error(f"get_zimage_models error: {e}")
+    try:
+        from ..services import comfy_model_paths, model_integrity
+        from ..services.trained_image_models import ZIMAGE_ASSET_SPECS
+        official = ZIMAGE_ASSET_SPECS['diffusion_model']['filename'].casefold()
+
+        def flat_official(name):
+            if name.casefold() != official:
+                return False
+            path = comfy_model_paths.resolve_model_file('diffusion_models', name)
+            return bool(path and not model_integrity.validate_model_file(path)['blocking'])
+
+        out = comfy_model_paths.scan_family_tree(
+            _model_scan_roots(), ("z image", "zimage", "z-image", "z_image"),
+            root_file_accept=flat_official)
+    except Exception as e:
+        logger.error(f"get_zimage_models error: {e}")
     _zimage_models_cache["data"] = out
     _zimage_models_cache["timestamp"] = current_time
     return out
@@ -2126,21 +2118,13 @@ def get_krea_models():
             and current_time - _krea_models_cache["timestamp"] < _MODEL_CACHE_TTL):
         return _krea_models_cache["data"]
     out = []
-    out_dir = _out_dir()
-    if out_dir:
-        try:
-            from ..services import comfy_model_paths
-            # No `accept=`: a Krea file on the user's disk is listed, full stop.
-            # Dropping the ones KREA_INCOMPATIBLE_TOKENS flags meant a build in
-            # their own Krea/ folder was absent with nothing saying why. The
-            # measured fact lives on as a warning next to the name, and in
-            # elect_krea_base, which still will not PREFER a flagged build when
-            # the app is the one choosing.
-            out = comfy_model_paths.scan_family_tree(
-                _model_scan_roots(out_dir), ("krea",),
-                root_file_accept=_krea_root_candidate)
-        except Exception as e:
-            logger.error(f"get_krea_models error: {e}")
+    try:
+        from ..services import comfy_model_paths
+        # elect_krea_base warns about incompatible builds without hiding them.
+        out = comfy_model_paths.scan_family_tree(
+            _model_scan_roots(), ("krea",), root_file_accept=_krea_root_candidate)
+    except Exception as e:
+        logger.error(f"get_krea_models error: {e}")
     _krea_models_cache["data"] = out
     _krea_models_cache["timestamp"] = current_time
     return out

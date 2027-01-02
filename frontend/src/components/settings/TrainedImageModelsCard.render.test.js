@@ -8,6 +8,8 @@ import { createElement, render } from '../../../tests/support/mountJsx.mjs';
 const { Card } = await import('./primitives.jsx');
 const { default: ModelFilePicker } = await import('./ModelFilePicker.jsx');
 const { default: InstallRunner } = await import('../setup/InstallRunner.jsx');
+const { default: StudioComfyNotice, useStudioComfyCheck } = await import('../setup/StudioComfyNotice.jsx');
+const { CapabilitiesContext } = await import('../../context/CapabilitiesContext.jsx');
 
 // Render the real component and children after its data fetch, with only its three local hook
 // values supplied by the test. Effects stay inert: this never contacts ComfyUI or starts installs.
@@ -16,17 +18,18 @@ const source = readFileSync(new URL('./TrainedImageModelsCard.jsx', import.meta.
   .replace('export default function TrainedImageModelsCard', 'function TrainedImageModelsCard');
 const compiled = transformSync(source, { loader: 'jsx', jsxFactory: 'createElement' }).code;
 
-function renderLoaded(families, config = {}) {
+function renderLoaded(families, config = {}, comfyui = { reachable: true, dir_valid: true }) {
   const values = [families, false, ''];
   let next = 0;
   const context = vm.createContext({
-    createElement, Card, ModelFilePicker, InstallRunner,
+    createElement, Card, ModelFilePicker, InstallRunner, StudioComfyNotice, useStudioComfyCheck,
     useState: () => [values[next++], () => {}],
     useCallback: (fn) => fn, useEffect: () => {},
     apiFetch: () => { throw new Error('Render tests must not fetch models.'); },
   });
   vm.runInContext(`${compiled}\nglobalThis.Component = TrainedImageModelsCard;`, context);
-  return render(context.Component, { config, setField: () => {} });
+  return render(() => createElement(CapabilitiesContext.Provider, { value: { known: true, caps: { comfyui } } },
+    createElement(context.Component, { config, setField: () => {} })));
 }
 
 const family = (id, label) => ({
@@ -59,6 +62,13 @@ test('a missing custom pin shows how to repair its selection instead of offering
   assert.match(html, /Use automatic detection/);
   assert.match(html, /value="custom\/anima\.safetensors"/);
   assert.doesNotMatch(html, />Install Diffusion model</);
+});
+
+test('a remote API connection cannot authorize a download to an invalid local folder', () => {
+  const html = renderLoaded([family('qwenimage21', 'Qwen-Image 2.1')], {}, { reachable: true, dir_valid: false });
+  assert.match(html, /href="#\/setup\?step=comfyui"/);
+  assert.match(html, /<button[^>]*\sdisabled=""[^>]*>Install Diffusion model</);
+  assert.match(html, /aria-label="Qwen-Image 2.1 Diffusion model"/);
 });
 
 test('Z-Image shows the files its resolvers found and installs the missing ones, without file fields', () => {

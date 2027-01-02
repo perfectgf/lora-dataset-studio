@@ -69,7 +69,7 @@ _import_locks = {}  # same key -> lock; retained across invalidation for waiters
 #     in-process, inside Flask, which has no ``-s`` of its own — so even a
 #     configured `video.python` must be asked the unisolated question.
 _USER_SITE_IMPORT_KEYS = frozenset((
-    'aitoolkit_torch', 'aitoolkit_alive', 'video_decode'))
+    'aitoolkit_torch', 'aitoolkit_alive', 'aitoolkit_anima', 'video_decode'))
 
 _ZIMAGE_RE = re.compile(r'z[ -]?image', re.IGNORECASE)
 # Aligned with klein_edit_helper / utils.comfyui (was missing '.sft', so the

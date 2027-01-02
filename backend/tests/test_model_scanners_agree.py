@@ -171,9 +171,8 @@ def test_get_zimage_models_is_pinned_file_by_file(tree):
     ]
 
 
-def test_a_zimage_file_at_a_root_is_not_listed(tree):
-    """Unlike Krea, this family has no root-filename rule: the folder is the only
-    claim. Pinned because the two listers look alike and are not."""
+def test_unrelated_root_files_are_not_zimage_models(tree):
+    """A flat name must match the official Z-Image file exactly."""
     from app.utils.comfyui import get_zimage_models
     assert not any(os.sep not in m for m in get_zimage_models())
 

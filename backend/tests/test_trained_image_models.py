@@ -1,5 +1,6 @@
 """Preparation must resolve the same files Studio will load, without a GPU."""
 import json
+import os
 import struct
 
 import pytest
@@ -211,6 +212,40 @@ def zimage_comfy(app, tmp_path, monkeypatch):
         comfyui.clear_model_caches()
         yield base
         comfyui.clear_model_caches()
+
+
+def test_studio_reuses_installer_files_with_separate_models_and_output(zimage_comfy, tmp_path):
+    from app import config, setup_installer
+    from app.utils import comfyui
+
+    shared = tmp_path / 'weights'
+    config.save_config({'comfyui': {'models_dir': str(shared),
+                                    'output_dir': str(tmp_path / 'renders' / 'output')}})
+    for action, (_, _, _, parts) in _ZIMAGE_FILES.items():
+        path = weights(shared.joinpath(*parts))
+        assert str(path) == setup_installer._download_dest_path(action)
+    weights(shared / 'unet' / 'krea2_turbo_fp8.safetensors')
+    weights(tmp_path / 'renders' / 'models' / 'unet' / 'z image' / 'unrelated.safetensors')
+    comfyui.clear_model_caches()
+    status = models.generation_readiness('zimage', check_nodes=False)
+    assert status['models_ready'] and not status['downloads']
+    assert comfyui.get_zimage_models() == [os.path.join('z image', 'z_image_turbo_bf16.safetensors')]
+    assert comfyui.get_krea_models() == ['krea2_turbo_fp8.safetensors']
+
+
+def test_flat_official_zimage_in_extra_root_needs_no_duplicate_download(zimage_comfy, tmp_path):
+    from app.utils import comfyui
+    external = tmp_path / 'shared'
+    filename = _ZIMAGE_FILES['studio_zimage_diffusion_model'][3][-1]
+    weights(external / filename)
+    weights(external / 'other.safetensors')
+    (zimage_comfy / 'extra_model_paths.yaml').write_text(
+        f'shared:\n  diffusion_models: "{external.as_posix()}"\n', encoding='utf-8')
+    models.comfy_model_paths.clear_cache()
+    comfyui.clear_model_caches()
+    assert comfyui.get_zimage_models() == [filename]
+    status = models.generation_readiness('zimage', check_nodes=False)
+    assert 'studio_zimage_diffusion_model' not in status['install_actions']
 
 
 def test_zimage_downloads_are_the_pinned_official_files(monkeypatch):

@@ -568,6 +568,9 @@ def training_subprocess_env(hf_home=None) -> dict:
     """
     env = dict(os.environ, HF_HOME=str(hf_home if hf_home is not None else _hf_home()),
                PYTHONIOENCODING='utf-8')
+    # A native exit on Windows can leave the last preparation messages buffered.
+    env['PYTHONUNBUFFERED'] = '1'
+    env.setdefault('PYTHONFAULTHANDLER', '1')
     token = (cfg.secret('HF_TOKEN') or '').strip()
     if token:
         env['HF_TOKEN'] = token
@@ -588,6 +591,26 @@ def training_subprocess_env(hf_home=None) -> dict:
     except OSError:
         pass                                         # unreadable home: change nothing
     return env
+
+
+def _check_local_training_access(ds, family, variant, base):
+    if family == 'anima':
+        from .training_preparation import anima_problem
+        problem = anima_problem()
+        if problem:
+            raise TrainingRefusal(problem, 'training_toolkit_outdated')
+        return
+    if family != 'krea' or _is_custom_weights(base):
+        return
+    from .. import capabilities
+    from .training_base_access import require_krea_access
+
+    # A rented machine can download through its owner without a local token.
+    if capabilities.cloud_machine() or not cfg.aitoolkit_path('dir'):
+        return
+    selected = _train_context_view(ds, family, variant, base_model=base)
+    require_krea_access(_krea_name_or_path(selected), env=training_subprocess_env(),
+                        toolkit=_aitoolkit_dir())
 
 
 # ComfyUI-side destinations (deploy target for a trained LoRA, and the SDXL base
@@ -6087,8 +6110,8 @@ def _build_job_config_anima(ds, dataset_folder: str, steps: int, training_folder
     Follow ai-toolkit PR #860 (2026-07-15) and options.ts: public ungated
     circlestone-labs/Anima-Base-v1.0-Diffusers, quantize/quantize_te=False, flowmatch,
     weighted timesteps and ANIMA_SAMPLE_NEG preview tags. Require the Anima
-    extension to avoid silent legacy-SD fallback; recent diffusers with
-    AnimaModularPipeline is also needed but is not checked by that source gate.
+    extension to avoid silent legacy-SD fallback. The local launch guard checks
+    the selected interpreter's Anima pipeline imports separately.
     Cache latents and frozen text embeddings, then unload the encoder for smaller
     cards. Guidance 4/25-step previews are extrapolated from undistilled Krea Raw
     because no Anima-specific value was published."""
@@ -7670,6 +7693,21 @@ def _pf_launch_refusals(ds, dataset_id, ttype, label, lane, slider, blockers,
         _machine_warn(message)
         _check('aitoolkit_arch', f'{label} trainer', 'fail', message,
                scope='machine', bypassable=False)
+    if not missing_arch and ttype == 'anima':
+        from .training_preparation import anima_problem
+        problem = anima_problem()
+        if problem:
+            blockers.append(problem)
+            _machine_warn(problem)
+            _check('anima_pipeline', 'Anima dependencies', 'fail', problem,
+                   scope='machine', bypassable=False)
+    if ttype == 'krea':
+        from .training_preparation import windows_low_memory
+        if windows_low_memory():
+            warning = ('Windows reports low system memory before loading Krea. Close other '
+                       'programs and check free space on the page file drive before starting.')
+            _machine_warn(warning)
+            _check('system_memory', 'Available system memory', 'warn', warning, scope='machine')
     try:
         missing_slider = slider and not _aitoolkit_supports_concept_slider()
     except Exception:
@@ -9287,6 +9325,8 @@ def launch_training(user_id, dataset_id, steps: int | None = None, check_caption
         allow_caption_mismatch, allow_uncaptioned, allow_caption_quality,
         allow_not_ready, allow_unverified_weights, training_mode,
         vae_path, te_path, _state_resume_journal)
+    if resumed_from is None:  # continuation already checked before archiving its checkpoint
+        _check_local_training_access(ds, launch_fam, variant, base_model)
     ds.train_base_model = base_model
     ds.train_variant = variant
     # On a machine LDS Cloud rented, with no Hugging Face token there, a gated base comes through
@@ -9987,6 +10027,8 @@ def continue_training(user_id, dataset_id, extra_steps: int = 1000,
             'save cadence or sample cadence; '
             'keep the original trajectory or choose weights-only resume')
 
+    # A refused download must leave the current run and its settings untouched.
+    _check_local_training_access(ds, fam, var, base)
     exact_inspection = None
     exact_bundle_path = None
     exact_model_pins = None
@@ -11191,6 +11233,7 @@ def enqueue_training(user_id, dataset_id, extra_steps=None,
         raise TrainingRefusal(f"training collision with '{clash.name}' (#{clash.id}): "
                               f"same trigger + same base. Change the trigger_word before queuing.",
                               'training_run_collision')
+    _check_local_training_access(ds, ttype, var, base)
     # Snapshot the selected base/variant/type for delayed launch. not_before is
     # an ISO timestamp in server-local time; jobs remain queued until due, then
     # wait their turn if training is active. Store an absolute step target;

@@ -6,8 +6,38 @@ import { MemoryRouter } from 'react-router';
 const { default: StudioGenerationSettings } = await import('./StudioGenerationSettings.jsx');
 const { default: ComparisonStudio } = await import('./ComparisonStudio.jsx');
 const { default: StudioPreflightBanner } = await import('./StudioPreflightBanner.jsx');
+const { default: StudioModelDownloads } = await import('./StudioModelDownloads.jsx');
+const { CapabilitiesContext } = await import('../../../context/CapabilitiesContext.jsx');
 const renderComparison = (props) => render(() => createElement(MemoryRouter, null,
   createElement(ComparisonStudio, props)));
+
+const renderRepairs = (comfyui, readiness) => render(() => createElement(MemoryRouter, null,
+  createElement(CapabilitiesContext.Provider, { value: { known: true, caps: { comfyui } } },
+    createElement(StudioModelDownloads, { readiness }))));
+
+test('Studio separates the live API from the folder needed for local downloads', () => {
+  const readiness = { family: 'zimage', label: 'Z-Image', downloads: [
+    { action: 'studio_zimage_vae', label: 'VAE', filename: 'ae.safetensors' }] };
+  const badFolder = renderRepairs({ reachable: true, dir_valid: false }, readiness);
+  assert.match(badFolder, /href="#\/setup\?step=comfyui"/);
+  assert.match(badFolder, /<button[^>]*\sdisabled=""[^>]*>Download VAE</);
+  const stopped = renderRepairs({ reachable: false, dir_valid: true }, readiness);
+  assert.match(stopped, /href="#\/setup\?step=comfyui"/);
+  assert.match(stopped, /<button(?![^>]*\sdisabled=)[^>]*>Download VAE</);
+  const waiting = renderRepairs({ reachable: false, dir_valid: true, hint: 'Slow node check.' }, null);
+  assert.match(waiting, /Slow node check/);
+  assert.match(waiting, /Check ComfyUI and models again/);
+  assert.equal(renderRepairs({ reachable: true, dir_valid: false }, { models_ready: true }), '');
+});
+
+test('a protected file selection stays visible even when the resolver offers no download', () => {
+  const html = renderRepairs({ reachable: true, dir_valid: true }, {
+    family: 'qwenimage21', pin_warnings: [{ slot: 'vae', message: 'Choose a different VAE.' }],
+  });
+  assert.match(html, /Choose a different VAE/);
+  assert.match(html, /focus=studio-models/);
+  assert.doesNotMatch(html, /Download missing models/);
+});
 
 test('the negative prompt control renders only when the server says the pipeline applies it', () => {
   const original = globalThis.localStorage;

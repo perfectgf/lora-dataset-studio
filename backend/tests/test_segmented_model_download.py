@@ -23,18 +23,32 @@ def server(mode='ranges'):
         def do_GET(self):
             range_header = self.headers.get('Range')
             calls.append(dict(self.headers))
+            if mode == 'gzip':
+                import gzip
+                encoded = gzip.compress(PAYLOAD)
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(encoded)))
+                self.send_header('Content-Encoding', 'gzip')
+                self.end_headers()
+                self.wfile.write(encoded)
+                return
             if mode == 'fallback-denied' and len(calls) > 1:
                 self.send_response(403)
                 self.end_headers()
                 return
-            if not range_header or mode == 'ignore':
+            if not range_header or mode in ('ignore', 'cut-restart'):
                 self.send_response(200)
                 self.send_header('Content-Length', str(len(PAYLOAD)))
                 if mode != 'no-ranges':
                     self.send_header('Accept-Ranges', 'bytes')
-                if mode != 'no-etag':
+                if mode not in ('no-etag', 'cut-unvalidated', 'cut-always'):
                     self.send_header('ETag', 'W/"model"' if mode == 'weak-etag' else '"model"')
                 self.end_headers()
+                if mode.startswith('cut-') and (len(calls) == 1 or mode == 'cut-always'):
+                    # The first response ends early. If this prefix is ever spliced
+                    # with bytes of a different version the final comparison fails.
+                    self.wfile.write(PAYLOAD[:512] if mode == 'cut-resume' else b'x' * 512)
+                    return
                 self.wfile.write(PAYLOAD)
                 return
             start, end = map(int, range_header.removeprefix('bytes=').split('-'))
@@ -53,7 +67,7 @@ def server(mode='ranges'):
             self.send_response(206)
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Content-Range', f'bytes {start + (mode == "bad-range")}-{end}/{len(PAYLOAD)}')
-            self.send_header('ETag', '"changed"' if mode == 'changed' else '"model"')
+            self.send_header('ETag', '"changed"' if mode in ('changed', 'cut-changed') else '"model"')
             self.end_headers()
             self.wfile.write(body)
 
@@ -103,6 +117,14 @@ def test_exact_bytes_and_fallback(tmp_path, monkeypatch, mode):
         assert sum('Range' not in c for c in calls) == 2
 
 
+def test_compressed_reply_uses_decoded_size_without_spurious_retries(tmp_path):
+    part = tmp_path / 'model.part'
+    with server('gzip') as (url, calls), requests.get(url, stream=True, timeout=5) as response:
+        done, _ = dl.stream_model(response, url, part, headers={}, timeout=5,
+                                  progress=lambda *a: None, log=lambda *a: None)
+    assert part.read_bytes() == PAYLOAD and done == len(PAYLOAD) and len(calls) == 1
+
+
 def test_small_file_keeps_single_connection(tmp_path, monkeypatch):
     monkeypatch.setattr(dl, 'SEGMENT_THRESHOLD', len(PAYLOAD) + 1)
     with server() as (url, calls):
@@ -110,6 +132,35 @@ def test_small_file_keeps_single_connection(tmp_path, monkeypatch):
             dl.stream_model(response, url, tmp_path / 'model.part', headers={},
                             timeout=5, progress=lambda *a: None, log=lambda *a: None)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('mode', ['cut-resume', 'cut-restart', 'cut-changed', 'cut-unvalidated'])
+def test_single_connection_recovers_without_splicing_versions(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(dl, '_CHUNK', 128)
+    monkeypatch.setattr(dl, '_RETRY_DELAYS', (0, 0))
+    part = tmp_path / 'model.part'
+    with server(mode) as (url, calls), requests.get(url, stream=True, timeout=5) as response:
+        done, total = dl.stream_model(response, url, part, headers={}, timeout=5,
+                                      progress=lambda *a: None, log=lambda *a: None)
+    assert done == total == len(PAYLOAD)
+    assert part.read_bytes() == PAYLOAD
+    assert len(calls) == (3 if mode == 'cut-changed' else 2)
+    if mode == 'cut-unvalidated':
+        assert 'Range' not in calls[1]
+    else:
+        assert calls[1]['Range'] == f'bytes=512-{len(PAYLOAD) - 1}'
+        assert calls[1]['If-Range'] == '"model"'
+    if mode == 'cut-changed':
+        assert 'Range' not in calls[2]
+
+
+def test_single_connection_stops_after_repeated_cuts(tmp_path, monkeypatch):
+    monkeypatch.setattr(dl, '_RETRY_DELAYS', (0, 0))
+    with server('cut-always') as (url, calls), requests.get(url, stream=True, timeout=5) as response:
+        with pytest.raises(requests.RequestException):
+            dl.stream_model(response, url, tmp_path / 'model.part', headers={}, timeout=5,
+                            progress=lambda *a: None, log=lambda *a: None)
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize('mode', ['ranges', 'fallback-denied'])

@@ -114,7 +114,8 @@ def studio_models_seen(readiness):
     if not isinstance(readiness, dict):
         return      # SDXL and Krea publish no verdict before a launch.
     try:
-        reason = 'image_model_setting_invalid' if readiness.get('config_error') else missing_reason(
+        bad_setting = readiness.get('config_error') or readiness.get('pin_warnings')
+        reason = 'image_model_setting_invalid' if bad_setting else missing_reason(
             files=readiness.get('missing_assets'), invalid=readiness.get('invalid_assets'),
             nodes=readiness.get('missing_nodes'))
         _observe('studio', 'models', _READY if reason == 'none' else ('blocked', reason),

@@ -42,6 +42,7 @@ _RULES = (
         r'CUBLAS_STATUS_ALLOC_FAILED|cudaErrorMemoryAllocation', re.IGNORECASE)),
     ('training_ram_out_of_memory', re.compile(
         r'\bMemoryError\b|DefaultCPUAllocator|alloc_cpu\.cpp|Unable to allocate|'
+        r'not enough (?:virtual )?memory resources|(?:os error|WinError) (?:8|14)\b|'
         r'std::bad_alloc|\bbad allocation\b|paging file is too small|'
         r'(?:os error|WinError) 1455\b|Cannot allocate memory|\[Errno 12\]', re.IGNORECASE)),
     ('training_disk_full', re.compile(
@@ -63,6 +64,7 @@ _RULES = (
         r'\b50[234] Server Error\b', re.IGNORECASE)),
     ('training_dependency_missing', re.compile(
         r'ModuleNotFoundError|No module named|\bImportError\b|cannot import name|'
+        r'Diffusers is out of date|requires the SentencePiece library|'
         r'DLL load failed|cannot open shared object file|WinError 126\b|'
         r'undefined symbol|requires the [\w.-]+ library but it was not found', re.IGNORECASE)),
     ('training_gpu_error', re.compile(
@@ -209,6 +211,14 @@ def _ended_without_exception(rc):
         if unsigned < 0xC0000000:
             return None
         code = f'Windows code 0x{unsigned:08X}'
+        if unsigned == 0xC000013A:  # STATUS_CONTROL_C_EXIT
+            return _verdict('training_process_killed', 'Windows reported an interruption',
+                            f'The training process received a console interrupt ({code}). '
+                            'Keep the training session open. Check saved checkpoints before retrying.')
+        if unsigned == 0xC0000135:  # STATUS_DLL_NOT_FOUND
+            return _verdict('training_dependency_missing', 'A required Windows library was not found',
+                            f'Windows could not load a required DLL ({code}). Check AI Toolkit Python '
+                            'under Settings → Local tools and repair its dependencies.')
         if unsigned in _NT_RAM:
             return _verdict('training_ram_out_of_memory', message=(
                 f'Windows stopped ai-toolkit\'s Python ({code}, {_NT_RAM[unsigned]}): a '
@@ -254,6 +264,10 @@ def classify(log_text, rc) -> dict | None:
     reason = _match(region, _RESOURCE_REASONS)
     if reason:
         return _verdict(reason)
+    if 'Diffusers is out of date' in region and 'AnimaModularPipeline' in region:
+        return _verdict('training_dependency_missing', 'Anima pipeline unavailable',
+                        'Check the AI Toolkit interpreter in Settings → Local tools and update its '
+                        'dependencies from the requirements.txt in your AI Toolkit folder.')
     # The two Hugging Face verdicts the panel already explains in full, before
     # the generic rules: a refused or accelerated download is neither a missing
     # package nor a plain network fault.

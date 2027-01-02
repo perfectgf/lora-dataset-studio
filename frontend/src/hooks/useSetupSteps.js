@@ -137,8 +137,8 @@ function comfyuiStep(caps, runtimeReadiness) {
     ? 'initializing'
     : (skipped ? 'skipped' : gateStatus(c.reachable, hasKlein))
   return {
-    id: 'comfyui', title: 'ComfyUI — local generation & Test Studio', recommended: false,
-    unlocks: ['Klein engine', 'Test Studio'],
+    id: 'comfyui', title: 'ComfyUI connection & Klein model', recommended: false,
+    unlocks: ['Klein engine', 'Studio connection'],
     status, reachable: !!c.reachable,
     managedMode: managed.mode || 'external',
     managedInitializing,
@@ -698,8 +698,8 @@ function coreCapabilitySummary(caps) {
     { label: 'Watermark detector (optional)', what: 'Finds watermarks about ten times faster and marks where they sit', ok: !!c.watermark_detect,
       topic: 'setup-quality' },
     { label: 'LoRA training', what: 'Trains LoRAs with ai-toolkit on your own GPU', ok: !!c.training_visible, topic: 'setup-training' },
-    { label: '🖼️ Test Studio (images)', what: 'Generates test images with a LoRA in your ComfyUI — the Test Studio page', ok: !!c.studio_visible,
-      topic: 'setup-comfyui', waitingTopic: WAITING,
+    { label: '🖼️ Test Studio (images)', what: 'Connects to ComfyUI for LoRA tests. Check model files for each family separately.', ok: !!c.studio_visible,
+      topic: c.studio_visible && cu.dir_valid ? 'studio_models' : 'setup-comfyui', waitingTopic: WAITING,
       ...(!c.studio_visible && comfyOff ? { pending: true, note: NOTE } : {}) },
   ]
 }

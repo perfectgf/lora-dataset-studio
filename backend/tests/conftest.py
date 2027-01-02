@@ -314,6 +314,8 @@ def _no_hugging_face_gate_call(request, monkeypatch):
     """
     if request.node.get_closest_marker('hf_gate'):
         return
+    from app.services import training_base_access
+    monkeypatch.setattr(training_base_access, '_status', lambda url, token: None)
     install_hf_gate_guard(monkeypatch)
 
 

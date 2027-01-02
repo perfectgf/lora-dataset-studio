@@ -666,7 +666,12 @@ export default function SetupPage() {
           {dirVerdictNode}
           {slowComfyuiNode}
           {startComfyuiNode}
-
+          {step.dirValid && configPersisted && (
+            <p className="text-xs text-content-muted">
+              Studio checks each model family separately. Z-Image and Qwen need their own files.{' '}
+              <SettingsLink section="engines" focus="studio-models">Check or download Studio models</SettingsLink>
+            </p>
+          )}
 
           {/* Capability gap on the GRAPH's widget values, not on the files: this
               ComfyUI doesn't offer a value the Klein workflow pins. That is what
@@ -927,7 +932,7 @@ export default function SetupPage() {
               <span aria-hidden="true">{step.hasKlein ? '✓' : '⚠'}</span>{' '}
               ComfyUI is running at <span className="font-mono">{step.apiUrl || 'the configured URL'}</span>.
               {step.hasKlein
-                ? ' Klein is ready — nothing to do here.'
+                ? ' Klein is ready for image variations.'
                 : ' Klein is not usable yet (local generation is optional) — see below.'}
             </div>
             {fields}

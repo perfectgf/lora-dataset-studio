@@ -737,6 +737,36 @@ def test_start_klein_requires_valid_comfyui(app, tmp_path):
             setup_installer.start('klein_lora')
 
 
+def test_studio_download_requires_a_models_folder_not_a_file(app, tmp_path):
+    from app import config, setup_installer as si
+    override = tmp_path / 'models.txt'
+    override.write_bytes(b'keep')
+    with app.app_context():
+        config.save_config({'comfyui': {'base_dir': str(_make_comfyui(tmp_path)),
+                                        'models_dir': str(override)}})
+        with pytest.raises(si.Precondition) as refused:
+            si._check_download_precondition('studio_zimage_vae')
+    assert refused.value.usage_reason == 'comfyui_folder_invalid'
+    assert override.read_bytes() == b'keep'
+
+
+def test_studio_download_reserves_only_unwritten_bytes_of_a_parallel_transfer(app, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app import config, setup_installer as si
+    # 14 GB can take either Z-Image file but not both unless most of the
+    # diffusion model is already on disk and included in disk_usage().
+    monkeypatch.setattr(si.shutil, 'disk_usage', lambda _: SimpleNamespace(free=14 * 10**9))
+    running = si._new_run()
+    monkeypatch.setattr(si, '_runs', {'studio_zimage_diffusion_model': running})
+    with app.app_context():
+        config.save_config({'comfyui': {'base_dir': str(_make_comfyui(tmp_path))}})
+        with pytest.raises(si.Precondition) as refused:
+            si._check_download_precondition('studio_zimage_text_encoder')
+        assert refused.value.usage_reason == 'low_disk_space'
+        running['progress'] = {'done': 10 * 10**9, 'total': 12309866400}
+        si._check_download_precondition('studio_zimage_text_encoder')
+
+
 def test_execute_klein_success_clears_model_caches(monkeypatch):
     from app import setup_installer
     import app.utils.comfyui as comfyui

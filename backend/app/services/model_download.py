@@ -7,6 +7,7 @@ and fetch one complete representation. Callers own validation and publication.
 from concurrent.futures import ThreadPoolExecutor
 import re
 import threading
+import time
 
 import requests
 
@@ -14,28 +15,79 @@ SEGMENT_THRESHOLD = 256 * 1024 * 1024
 SEGMENT_WORKERS = 4
 _CHUNK = 1024 * 1024
 _SLOTS = threading.BoundedSemaphore(8)
+_RETRY_DELAYS = (1, 3)
+_INTERRUPTED = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
 
 
 class _RangeRefused(requests.RequestException):
     pass
 
 
-def _plain(response, part, progress):
-    if response.status_code != 200:
-        response.raise_for_status()
-        raise requests.RequestException('Expected a complete model response')
-    total = int(response.headers.get('content-length') or 0)
-    done = 0
-    progress(0, total)
+def _strong_etag(response):
+    etag = response.headers.get('etag', '')
+    if (response.headers.get('content-encoding', 'identity').lower() == 'identity'
+            and re.fullmatch(r'"[^"\r\n]+"', etag)):
+        return etag
+    return None
+
+
+def _matches_range(reply, start, end, total, etag):
+    return (reply.status_code == 206 and _strong_etag(reply) == etag
+            and reply.headers.get('content-range') == f'bytes {start}-{end}/{total}')
+
+
+def _plain(response, url, part, *, headers, timeout, progress, log):
+    """Keep contiguous bytes across brief outages only within this transfer.
+
+    A strong validator and the exact missing range must agree before appending.
+    A full response to If-Range replaces the prefix, including after a file change.
+    """
+    done = total = 0
+    etag = None
     with open(part, 'wb') as output:
-        for chunk in response.iter_content(chunk_size=_CHUNK):
-            if chunk:
-                output.write(chunk)
-                done += len(chunk)
-                progress(done, total)
-    if total and done != total:
-        raise requests.RequestException('Incomplete model download')
-    return done, total
+        for attempt in range(len(_RETRY_DELAYS) + 1):
+            resume = etag and 0 < done < total
+            sent = {**headers, 'Accept-Encoding': 'identity'}
+            if resume:
+                sent.update({'Range': f'bytes={done}-{total - 1}', 'If-Range': etag})
+            try:
+                reply = response if not attempt else requests.get(
+                    url, headers=sent, stream=True, allow_redirects=True, timeout=timeout)
+                with reply:
+                    if reply.status_code == 200:
+                        done = 0
+                        # requests decodes gzip/deflate during iter_content. Only an
+                        # identity response declares the number of bytes written.
+                        encoded = reply.headers.get('content-encoding', 'identity').lower() != 'identity'
+                        total = 0 if encoded else int(reply.headers.get('content-length') or 0)
+                        etag = _strong_etag(reply)
+                        output.seek(0)
+                        output.truncate()
+                        progress(0, total)
+                    elif reply.status_code >= 400 and not (resume and reply.status_code == 416):
+                        raise requests.HTTPError(f'HTTP {reply.status_code} downloading model', response=reply)
+                    elif not resume or not _matches_range(reply, done, total - 1, total, etag):
+                        raise _RangeRefused('Server did not confirm the requested model bytes')
+                    for chunk in reply.iter_content(chunk_size=_CHUNK):
+                        if not chunk:
+                            continue
+                        if total and done + len(chunk) > total:
+                            raise _RangeRefused('Model download exceeded its declared size')
+                        output.write(chunk)
+                        done += len(chunk)
+                        progress(done, total)
+                    if total and done != total:
+                        raise requests.ConnectionError('Incomplete model download')
+                    return done, total
+            except (*_INTERRUPTED, _RangeRefused) as exc:
+                if attempt == len(_RETRY_DELAYS):
+                    raise
+                if isinstance(exc, _RangeRefused):
+                    etag = None
+                delay = _RETRY_DELAYS[attempt]
+                how = f'resume from byte {done}' if etag and 0 < done < total else 'restart'
+                log(f'Download interrupted. Will {how} in {delay} seconds.')
+                time.sleep(delay)
 
 
 def stream_model(response, url, part, *, headers, timeout, progress, log):
@@ -46,15 +98,14 @@ def stream_model(response, url, part, *, headers, timeout, progress, log):
     its normal cross-host credential stripping to every redirect.
     """
     total = int(response.headers.get('content-length') or 0)
-    etag = response.headers.get('etag', '')
+    etag = _strong_etag(response)
     can_segment = (
         response.status_code == 200 and total >= SEGMENT_THRESHOLD
         and response.headers.get('accept-ranges', '').lower() == 'bytes'
-        and response.headers.get('content-encoding', 'identity').lower() == 'identity'
-        and re.fullmatch(r'"[^"\r\n]+"', etag) is not None
+        and etag is not None
     )
     if not can_segment:
-        return _plain(response, part, progress)
+        return _plain(response, url, part, headers=headers, timeout=timeout, progress=progress, log=log)
 
     response.close()
     log(f'downloading with {SEGMENT_WORKERS} parallel segments')
@@ -71,7 +122,7 @@ def stream_model(response, url, part, *, headers, timeout, progress, log):
         position = start
         try:
             with _SLOTS, open(part, 'r+b') as output:
-                for attempt in range(3):
+                for attempt in range(len(_RETRY_DELAYS) + 1):
                     if stopped.is_set():
                         return
                     segment_headers = {**headers, 'Accept-Encoding': 'identity',
@@ -79,11 +130,7 @@ def stream_model(response, url, part, *, headers, timeout, progress, log):
                     try:
                         with requests.get(url, headers=segment_headers, stream=True,
                                           allow_redirects=True, timeout=timeout) as reply:
-                            expected = f'bytes {position}-{end}/{total}'
-                            if (reply.status_code != 206
-                                    or reply.headers.get('content-range') != expected
-                                    or reply.headers.get('etag') != etag
-                                    or reply.headers.get('content-encoding', 'identity').lower() != 'identity'):
+                            if not _matches_range(reply, position, end, total, etag):
                                 raise _RangeRefused('Server did not return the requested model segment')
                             output.seek(position)
                             for chunk in reply.iter_content(chunk_size=_CHUNK):
@@ -104,8 +151,10 @@ def stream_model(response, url, part, *, headers, timeout, progress, log):
                     except _RangeRefused:
                         raise
                     except requests.RequestException:
-                        if attempt == 2 or position == end + 1:
+                        if attempt == len(_RETRY_DELAYS) or position == end + 1:
                             raise
+                        if stopped.wait(_RETRY_DELAYS[attempt]):
+                            return
         except Exception:
             stopped.set()
             raise
@@ -124,4 +173,4 @@ def stream_model(response, url, part, *, headers, timeout, progress, log):
         log('segmented transfer unavailable; restarting with a single connection')
         with requests.get(url, headers={**headers, 'Accept-Encoding': 'identity'},
                           stream=True, allow_redirects=True, timeout=timeout) as reply:
-            return _plain(reply, part, progress)
+            return _plain(reply, url, part, headers=headers, timeout=timeout, progress=progress, log=log)
