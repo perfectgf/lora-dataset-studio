@@ -1,3 +1,5 @@
+import { settingsLinkHref } from '../components/common/settingsLinkHref.js';
+
 /** Server capabilities own the controls; the fallback only supports older Z-Image payloads. */
 export function supportsNegativePrompt(capabilities, family) {
   return typeof capabilities?.negative_prompt === 'boolean'
@@ -31,7 +33,7 @@ export function defaultModelSelection(models, configuredDefault) {
 /** Families installed by the shared Studio model card in Engines settings. */
 export function studioModelSettingsLink(family) {
   return ['zimage', 'flux', 'anima', 'qwenimage21', 'moss', 'ideogram46'].includes(family)
-    ? '#/settings?section=engines&focus=studio-models' : null;
+    ? settingsLinkHref('engines', 'studio-models') : null;
 }
 
 // These are the families that could own the old, unscoped comparison preferences.

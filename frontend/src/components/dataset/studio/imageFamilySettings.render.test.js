@@ -35,7 +35,7 @@ test('a protected file selection stays visible even when the resolver offers no 
     family: 'qwenimage21', pin_warnings: [{ slot: 'vae', message: 'Choose a different VAE.' }],
   });
   assert.match(html, /Choose a different VAE/);
-  assert.match(html, /focus=studio-models/);
+  assert.ok(html.includes('href="#/settings/engines?focus=studio-models"'));
   assert.doesNotMatch(html, /Download missing models/);
 });
 
@@ -118,7 +118,7 @@ test('a configured missing base is shown and blocks comparison instead of select
   });
   assert.match(html, /Base model unavailable: missing-configured\.safetensors/);
   assert.match(html, /value="missing-configured\.safetensors" selected=""/);
-  assert.match(html, /focus=studio-models/);
+  assert.ok(html.includes('href="#/settings/engines?focus=studio-models"'));
   assert.doesNotMatch(html, /Download missing models/);
   const runButton = html.match(/<button[^>]*aria-label="Run the test"[^>]*>/)?.[0];
   assert.ok(runButton?.includes('disabled'));
@@ -134,7 +134,7 @@ test('invalid model configuration blocks comparison even when another model is i
     generationReadiness: { config_error: 'The selected model is outside the configured folders.' },
   });
   assert.match(html, /The selected model is outside the configured folders/);
-  assert.match(html, /focus=studio-models/);
+  assert.ok(html.includes('href="#/settings/engines?focus=studio-models"'));
   const runButtons = html.match(/<button[^>]*>🚀 Run the test<\/button>/g) || [];
   assert.equal(runButtons.length, 2);
   assert.ok(runButtons.every((button) => button.includes('disabled')));
@@ -146,7 +146,7 @@ test('new-family missing files link to their install controls and identify core 
     nodes: ['AnimaTokenizer'], node_packs: [{ class_type: 'AnimaTokenizer', pack: 'ComfyUI', core: true }],
   } })));
   assert.match(html, /Anima test pipeline/);
-  assert.match(html, /focus=studio-models/);
+  assert.ok(html.includes('href="#/settings/engines?focus=studio-models"'));
   assert.match(html, /Missing ComfyUI node/);
   assert.doesNotMatch(html, /Missing custom node/);
   assert.match(html, /Fix missing ComfyUI nodes/);
