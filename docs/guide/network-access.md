@@ -2,6 +2,8 @@
 
 [Documentation](../README.md) · [Security policy](../../SECURITY.md)
 
+**Patreon support links.** When you open a support link through `lds.perfectgf.fr/patreon/`, the LDS server redirects your browser to Patreon and includes the link source, such as the app or the website. The click log records only the UTC date and source. No installation or account identifier is added to the link. Signing in and connecting your account use separate routes.
+
 Use **Settings** for normal configuration. The complete defaults, `config.json` keys, model locations and environment overrides live in [docs/guide/settings-reference.md](settings-reference.md).
 
 The server binds to `127.0.0.1` by default. Before enabling LAN access or publishing a port, read [SECURITY.md](../../SECURITY.md#the-default-threat-model) and configure the access-token/VPN/reverse-proxy boundary that fits your network. The whole interface also works on a phone or tablet on your own network, so checking a run or triaging a bank does not need the machine that is training.

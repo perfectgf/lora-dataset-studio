@@ -2,7 +2,7 @@
 
 **Create and edit images, train your own LoRAs and make videos from your photos in one local AI studio.**
 
-[![Support us on Patreon](https://img.shields.io/badge/Patreon-Support%20us-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/Loraperfectgf) [![Join our Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/RYmF7qMfdh) [![Sign up on Vast.ai](https://img.shields.io/badge/Vast.ai-Sign%20up-F7B32B?style=for-the-badge)](https://cloud.vast.ai/?ref_id=683073)
+[![Support us on Patreon](https://img.shields.io/badge/Patreon-Support%20us-FF424D?style=for-the-badge&logo=patreon&logoColor=white)](https://lds.perfectgf.fr/patreon/github) [![Join our Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/RYmF7qMfdh) [![Sign up on Vast.ai](https://img.shields.io/badge/Vast.ai-Sign%20up-F7B32B?style=for-the-badge)](https://cloud.vast.ai/?ref_id=683073)
 
 Build a training dataset from one portrait, remove the background from a photo or turn a still image into a video. Work in your browser with built-in tools and [16 public plugins](#plugins).
 
@@ -266,7 +266,7 @@ These estimates use a 24 GB reference card. Training below 16 GB has not been me
 
 ## Latest member updates
 
-**The public core and the public plugins are free for noncommercial use.** You can run them without an account. [Patreon](https://www.patreon.com/c/Loraperfectgf) members receive updates first. Reserved features and plugins require an active, linked **LDS Member**, **New Releases** or **Full Catalogue** subscription. Your files stay yours when it ends.
+**The public core and the public plugins are free for noncommercial use.** You can run them without an account. [Patreon](https://lds.perfectgf.fr/patreon/github) members receive updates first. Reserved features and plugins require an active, linked **LDS Member**, **New Releases** or **Full Catalogue** subscription. Your files stay yours when it ends.
 
 Update LDS in **Settings → Maintenance → Updates** and plugins in **Plugins → Updates**. Open **What’s new** for the changes in your version, including trainer and model support. In the member edition you can also train and test MOSS-Image and MiniMax H3-Image LoRAs. Public downloads have their own [release history](https://github.com/perfectgf/lora-dataset-studio/releases).
 
@@ -366,7 +366,7 @@ Optional usage statistics are off by default. Update checks, requested model dow
 
 ## Support the project
 
-A [Patreon](https://www.patreon.com/c/Loraperfectgf) membership (LDS Member) funds development and includes new features, exclusive plugins and LDS updates. [GitHub Sponsors](https://github.com/sponsors/perfectgf) also supports development, API testing and rented test GPUs. Bug reports, contributions and sharing the project also help. For support, generate a diagnostic report under **Guide → Getting help**, then use [Discord](https://discord.gg/RYmF7qMfdh) or [GitHub issues](https://github.com/perfectgf/lora-dataset-studio/issues).
+A [Patreon](https://lds.perfectgf.fr/patreon/github) membership (LDS Member) funds development and includes new features, exclusive plugins and LDS updates. [GitHub Sponsors](https://github.com/sponsors/perfectgf) also supports development, API testing and rented test GPUs. Bug reports, contributions and sharing the project also help. For support, generate a diagnostic report under **Guide → Getting help**, then use [Discord](https://discord.gg/RYmF7qMfdh) or [GitHub issues](https://github.com/perfectgf/lora-dataset-studio/issues).
 
 **Affiliate disclosure:** the project's [vast.ai links](https://cloud.vast.ai/?ref_id=683073) pay the project 3% of referred users' spending for the lifetime of their account, at no extra cost. Rentals use your own API key and are billed directly by vast.ai. This is separate from optional usage statistics.
 

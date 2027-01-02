@@ -336,6 +336,11 @@ class Site:
 
     def rewrite_links(self, page: Page, body: str) -> str:
         def visit(match: re.Match[str]) -> str:
+            # The site and GitHub render the same support links. Leave tutorial URLs intact.
+            if match.group(1) == 'href' and match.group(2) in (
+                'https://lds.perfectgf.fr/patreon/github', 'https://www.patreon.com/c/Loraperfectgf',
+            ):
+                return 'href="https://lds.perfectgf.fr/patreon/site"'
             target = self.repo_target(match.group(2), page)
             if target is None:
                 return match.group(0)
