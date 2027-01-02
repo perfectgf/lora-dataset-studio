@@ -97,25 +97,33 @@ def test_the_alternatives_list_still_excludes_the_wired_default(comfy):
     assert krea_alt_base_models() == ['Krea_full_x_fp8.safetensors']
 
 
-def test_a_yaml_declared_root_is_seen_too(app, tmp_path, monkeypatch):
-    """A model kept outside <ComfyUI>/models through extra_model_paths.yaml was
-    invisible here while the Z-Image lister has read those roots for a while.
-    Same argument, same fix: the picker must see what ComfyUI sees."""
+def test_a_yaml_declared_root_is_seen_too(app, tmp_path):
+    """The picker reads ComfyUI's extra paths, including when renders go elsewhere."""
+    from app import config
     from app.services import comfy_model_paths
     from app.utils import comfyui
+
     root = tmp_path / 'ComfyUI'
     (root / 'models' / 'diffusion_models').mkdir(parents=True)
-    (root / 'output').mkdir(parents=True)
-    extra = tmp_path / 'elsewhere'
+    extra = tmp_path / 'shared models'
     extra.mkdir()
-    (extra / 'Krea_full_x_fp8.safetensors').write_bytes(b'W')
-    monkeypatch.setattr(comfyui, '_out_dir', lambda: str(root / 'output'))
-    monkeypatch.setattr(comfy_model_paths, 'extra_roots',
-                        lambda folder_type: [str(extra)])
+    _put(extra, 'Krea_full_x_fp8.safetensors')
+    renders = tmp_path / 'renders' / 'output'
+    renders.mkdir(parents=True)
+    unrelated = renders.parent / 'models' / 'diffusion_models'
+    unrelated.mkdir(parents=True)
+    _put(unrelated, 'Krea_unrelated_fp8.safetensors')
+    (root / 'extra_model_paths.yaml').write_text(
+        f'shared:\n  diffusion_models: "{extra.as_posix()}"\n', encoding='utf-8')
+    config.save_config({'comfyui': {'base_dir': str(root), 'output_dir': str(renders)}})
+    comfy_model_paths.clear_cache()
     comfyui.clear_model_caches()
     try:
-        assert 'Krea_full_x_fp8.safetensors' in comfyui.get_krea_models()
+        models = comfyui.get_krea_models()
+        assert 'Krea_full_x_fp8.safetensors' in models
+        assert 'Krea_unrelated_fp8.safetensors' not in models
     finally:
+        comfy_model_paths.clear_cache()
         comfyui.clear_model_caches()
 
 
