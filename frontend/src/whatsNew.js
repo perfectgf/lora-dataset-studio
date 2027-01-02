@@ -84,6 +84,12 @@ import { SETUP_DEEP_LINK_STEPS } from './hooks/useSetupSteps.js';
 // Newest first. Prepend new waves at the top.
 export const WHATS_NEW = [
   {
+    id: '2027-01-02-studio-setup-training', date: '2027-01-02',
+    title: 'Use your existing ComfyUI models in Studio',
+    blurb: 'Studio checks your configured folders for the selected model and shows when it cannot reach ComfyUI. Before local training, LDS checks access to the selected Krea model and looks for missing Anima dependencies.',
+    to: '/studio',
+  },
+  {
     id: '2026-12-27-import-similar-photos', date: '2026-12-27',
     title: 'Keep similar shots when you import photos',
     blurb: 'To keep shots with subtle differences, uncheck “Skip duplicates and near-duplicates” in Import real photos. This also keeps exact copies, so only retry the photos LDS skipped.',
